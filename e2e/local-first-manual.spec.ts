@@ -182,8 +182,14 @@ test.describe("local-first-manual journey", () => {
 
     await page.getByRole("button", { name: "Manual" }).click();
     await expect(page.getByRole("textbox", { name: "Amount" })).toBeVisible();
-    // A discard still checks the authoritative records snapshot for other tabs.
-    await expect.poll(recordReads).toBe(1);
+    // The refresh still checks the snapshot and current organization settings.
+    // The unchanged record version makes a collection read unnecessary.
+    await expect.poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { organizationReads: number }).organizationReads
+      )
+    ).toBeGreaterThan(0);
+    expect(await recordReads()).toBe(0);
     await page.getByRole("textbox", { name: "Amount" }).fill("3.00");
     await expect(page.getByRole("dialog", { name: "Unsaved changes" }))
       .toHaveCount(0);

@@ -1,6 +1,9 @@
 import { deepStrictEqual } from "node:assert/strict";
 import { test } from "vitest";
-import { createProjectCategoryService } from "../../domain/organization.ts";
+import {
+  createProjectCategoryService,
+  PROJECT_ORGANIZATION_SETTINGS_KEY,
+} from "../../domain/organization.ts";
 import { createFakeIdPort } from "../../test-support/fakes/ports.ts";
 import { runCausalExchange } from "../sync/coordinator.ts";
 import {
@@ -801,7 +804,7 @@ test("local-repository: batched refresh validates one snapshot across a queued e
     await repository.transaction("readwrite", async (tx) => {
       for (const record of records) await tx.put("records", record.id, record);
     });
-    const baseline = await service.getState();
+    const baseline = await createProjectCategoryService(repository).getState();
     const last = records.at(-1)!;
     const other = await openLocalRepository({
       databaseName: name,
@@ -850,6 +853,58 @@ test("local-repository: batched refresh validates one snapshot across a queued e
   });
 });
 
+test("local-repository: an unchanged record snapshot still observes another tab's project selection", async () => {
+  let batches = 0;
+  await withRepository(async (repository, name) => {
+    const dataset = datasetFixture();
+    const projects = [
+      ...dataset.projects,
+      { ...dataset.projects[0], id: "project-second", name: "Second" },
+    ];
+    await writeLocalDataset(repository, { ...dataset, projects });
+    const service = createProjectCategoryService(repository);
+    const initial = await service.getState({
+      batchRecords: true,
+      reuseView: true,
+    });
+    assert(batches > 0);
+
+    batches = 0;
+    const otherTab = await openLocalRepository({
+      databaseName: name,
+      indexedDB,
+      keyRange: IDBKeyRange,
+    });
+    try {
+      await otherTab.transaction(
+        "readwrite",
+        (tx) =>
+          tx.put("settings", PROJECT_ORGANIZATION_SETTINGS_KEY, {
+            orderedProjectIds: projects.map(({ id }) => id),
+            lastSelectedProjectId: "project-second",
+          }),
+      );
+      const next = await service.getState({
+        batchRecords: true,
+        reuseView: true,
+      });
+      assertEquals(next.selectedProjectId, "project-second");
+      assertEquals(next.expenses, initial.expenses);
+      assert(next !== initial);
+      assertEquals(batches, 0);
+      const repeated = await service.getState({
+        batchRecords: true,
+        reuseView: true,
+      });
+      assert(repeated === next, "an unchanged view must not rebuild UI state");
+    } finally {
+      otherTab.close();
+    }
+  }, (operation) => {
+    if (operation === "local.records.batch") batches += 1;
+  });
+});
+
 test("local-repository: a committed expense advances only the matching snapshot", async () => {
   let batches = 0;
   let fail = false;
@@ -870,6 +925,10 @@ test("local-repository: a committed expense advances only the matching snapshot"
       first,
     ]);
     assertEquals(batches, 0);
+    assertEquals((await service.getState({ batchRecords: true })).expenses, [
+      first,
+    ]);
+    assertEquals(batches, 0);
 
     fail = true;
     await rejectsWithCode(save(expense("expense-aborted")), "unknown");
@@ -877,7 +936,7 @@ test("local-repository: a committed expense advances only the matching snapshot"
     assertEquals((await service.getState({ batchRecords: true })).expenses, [
       first,
     ]);
-    assert(batches > 0, "a failed write must not publish a commit receipt");
+    assertEquals(batches, 0);
     batches = 0;
 
     const other = await openLocalRepository({

@@ -368,6 +368,8 @@ export type ProjectCategoryService = {
   getState(
     options?: {
       readonly batchRecords?: boolean;
+      /** Reuse an unchanged read-only view across shell refreshes. */
+      readonly reuseView?: boolean;
       readonly signal?: AbortSignal;
     },
   ): Promise<ProjectCategoryState>;
@@ -395,7 +397,14 @@ export function createProjectCategoryService(
   options: ProjectCategoryServiceOptions = {},
 ): ProjectCategoryService {
   let snapshot:
-    | { version: string; records: ParsedRecords; committed?: true }
+    | {
+      version: string;
+      records: ParsedRecords;
+      view?: {
+        settings: ProjectOrganizationSettings;
+        state: ProjectCategoryState;
+      };
+    }
     | undefined;
   const now = options.now ?? (() => new Date().toISOString());
   const deviceId = StableIdSchema.parse(options.deviceId ?? "device-local");
@@ -411,12 +420,21 @@ export function createProjectCategoryService(
     );
   };
 
+  const readSettings = async (transaction: OrganizationTransaction) =>
+    parseSettings(
+      await transaction.get("settings", PROJECT_ORGANIZATION_SETTINGS_KEY),
+    );
+
   const readStateInTransaction = async (
     transaction: OrganizationTransaction,
     ensureSystemCategory: boolean,
     batchRecords = false,
     cached?: ParsedRecords,
-    read?: (records: ParsedRecords) => void,
+    read?: (
+      records: ParsedRecords,
+      settings: ProjectOrganizationSettings,
+    ) => void,
+    currentSettings?: ProjectOrganizationSettings,
   ): Promise<ProjectCategoryState> => {
     const records = cached ?? await readRecords(transaction, batchRecords);
     let categories = records.categories;
@@ -436,12 +454,7 @@ export function createProjectCategoryService(
         records.categories = categories;
       }
     }
-    const settings = parseSettings(
-      await transaction.get(
-        "settings",
-        PROJECT_ORGANIZATION_SETTINGS_KEY,
-      ),
-    );
+    const settings = currentSettings ?? await readSettings(transaction);
     const existingIds = new Set(records.projects.map((project) => project.id));
     const projectOrder = settings.orderedProjectIds.filter((id) =>
       existingIds.has(id)
@@ -454,26 +467,7 @@ export function createProjectCategoryService(
       sortProjects(records.projects, projectOrder),
     );
     const normalizedLastSelected = lastSelected ?? first?.id;
-    if (
-      projectOrder.length !== settings.orderedProjectIds.length ||
-      projectOrder.length !== records.projects.length ||
-      (normalizedLastSelected ?? undefined) !== settings.lastSelectedProjectId
-    ) {
-      const normalizedOrder = [
-        ...projectOrder,
-        ...records.projects
-          .map((project) => project.id)
-          .filter((id) => !projectOrder.includes(id)),
-      ];
-      await writeSettings(transaction, {
-        orderedProjectIds: normalizedOrder,
-        ...(normalizedLastSelected === undefined
-          ? {}
-          : { lastSelectedProjectId: normalizedLastSelected }),
-      });
-    }
-    read?.(records);
-    return buildState(records, {
+    const normalizedSettings: ProjectOrganizationSettings = {
       orderedProjectIds: [
         ...projectOrder,
         ...records.projects
@@ -483,7 +477,16 @@ export function createProjectCategoryService(
       ...(normalizedLastSelected === undefined
         ? {}
         : { lastSelectedProjectId: normalizedLastSelected }),
-    });
+    };
+    if (
+      projectOrder.length !== settings.orderedProjectIds.length ||
+      projectOrder.length !== records.projects.length ||
+      normalizedLastSelected !== settings.lastSelectedProjectId
+    ) {
+      await writeSettings(transaction, normalizedSettings);
+    }
+    read?.(records, normalizedSettings);
+    return buildState(records, normalizedSettings);
   };
 
   const mutate = async (
@@ -974,7 +977,6 @@ export function createProjectCategoryService(
       snapshot = {
         version: change.after,
         records: { ...current.records, expenses },
-        committed: true,
       };
     },
     getState: async (options) => {
@@ -983,26 +985,54 @@ export function createProjectCategoryService(
         "readwrite",
         async (transaction) => {
           const version = await transaction.recordsVersion?.();
-          const known = version !== undefined && snapshot?.committed &&
-              snapshot.version === version
+          // The version belongs to the same transaction as the records.
+          // Reusing an unchanged record snapshot still reads current settings.
+          const known = version !== undefined && snapshot?.version === version
             ? snapshot
             : undefined;
+          const previousView = options?.reuseView ? known?.view : undefined;
+          const settings = previousView
+            ? await readSettings(transaction)
+            : undefined;
+          if (
+            previousView && settings &&
+            settings.lastSelectedProjectId ===
+              previousView.settings.lastSelectedProjectId &&
+            settings.orderedProjectIds.length ===
+              previousView.settings.orderedProjectIds.length &&
+            settings.orderedProjectIds.every((id, i) =>
+              id === previousView.settings.orderedProjectIds[i]
+            )
+          ) {
+            fresh = known;
+            return previousView.state;
+          }
+
           let records: ParsedRecords | undefined;
+          let normalizedSettings: ProjectOrganizationSettings | undefined;
           const output = await readStateInTransaction(
             transaction,
             true,
             options?.batchRecords,
             known && structuredClone(known.records),
-            (value) => records = value,
+            (value, settings) => {
+              records = value;
+              normalizedSettings = settings;
+            },
+            settings,
           );
           const committedVersion = await transaction.recordsVersion?.();
-          if (known && known.version === committedVersion) {
-            fresh = { version: known.version, records: known.records };
-          } else if (committedVersion !== undefined && records) {
+          if (committedVersion !== undefined && records) {
             // Keep the private snapshot separate from the data returned to UI.
+            const unchanged = known?.version === committedVersion;
             fresh = {
               version: committedVersion,
-              records: structuredClone(records),
+              records: unchanged ? known.records : structuredClone(records),
+              view: options?.reuseView && normalizedSettings
+                ? { settings: normalizedSettings, state: output }
+                : unchanged
+                ? known.view
+                : undefined,
             };
           }
           return output;

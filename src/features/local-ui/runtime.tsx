@@ -836,7 +836,13 @@ export function LocalUiRuntime(
                 state={state}
                 request={manualRequest}
                 expenseDayBoundary={expenseDayBoundary}
-                onSaved={(expense) => {
+                onSaved={(expense, change) => {
+                  if (change) {
+                    organization.acceptCommittedExpense?.(
+                      expense,
+                      change,
+                    );
+                  }
                   setWorkflowDirty(false);
                   setDirtyNavigationWorkflow(false);
                   setState((current) => {

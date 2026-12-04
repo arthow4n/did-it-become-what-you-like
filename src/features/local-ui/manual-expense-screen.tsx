@@ -1,3 +1,4 @@
+import type { ExpenseCommitOutput } from "../../actors/contracts/index.ts";
 import { useActorRef, useSelector } from "@xstate/react";
 import type { ActorRefFrom, SnapshotFrom } from "xstate";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -153,7 +154,10 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   state: ProjectCategoryState;
   request: ManualExpenseOpenRequest;
   expenseDayBoundary?: string;
-  onSaved: (expense: Expense) => void;
+  onSaved: (
+    expense: Expense,
+    change?: ExpenseCommitOutput["recordsChange"],
+  ) => void;
   onManualReceipt?: () => void;
   onUsefulAction?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -252,7 +256,7 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
     }
     if (completedSave && savedResultId.current !== savedExpense.id) {
       savedResultId.current = savedExpense.id;
-      onSavedRef.current(savedExpense);
+      onSavedRef.current(savedExpense, snapshot.context.result?.recordsChange);
       send({ type: "expense.finish-save" });
     }
     if (completionHandled.current) return;

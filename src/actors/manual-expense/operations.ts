@@ -227,6 +227,7 @@ export async function commitExpense(
   const draft = validation.draft;
   const ids = dependencies.ids ?? defaultIds();
   let committed: Expense | null = null;
+  let recordsChange: ExpenseCommitOutput["recordsChange"];
   await dependencies.local.transaction("readwrite", async (tx) => {
     const project = ProjectSchema.safeParse(
       await tx.get<JsonValue>("records", draft.projectId),
@@ -265,7 +266,16 @@ export async function commitExpense(
       description: draft.description,
       source: "manual",
     });
+    const before = input.originalExpenseId === undefined && tx.recordsVersion
+      ? await tx.recordsVersion()
+      : undefined;
+    const insertOnly = before !== undefined &&
+      await tx.get("records", expense.id) === undefined;
     await tx.put("records", expense.id, asJsonValue(expense));
+    if (insertOnly && before !== undefined) {
+      const after = await tx.recordsVersion?.();
+      if (after !== undefined) recordsChange = { before, after };
+    }
     if (dependencies.draftStorage !== "memory") {
       await tx.delete("workflow-snapshots", input.key);
     }
@@ -276,6 +286,7 @@ export async function commitExpense(
   }
   return {
     expense: committed,
+    ...(recordsChange ? { recordsChange } : {}),
     operation: input.originalExpenseId === undefined ? "created" : "updated",
   };
 }

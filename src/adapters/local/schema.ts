@@ -84,6 +84,7 @@ export type LocalDocument = {
 
 export type StoredDocument = {
   readonly key: typeof LOCAL_DOCUMENT_KEY;
+  readonly recordsVersion?: string;
   readonly schemaVersion: number;
   readonly savedAt: string;
   readonly bytes: Uint8Array;

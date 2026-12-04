@@ -266,6 +266,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
           key: LOCAL_DOCUMENT_KEY,
           schemaVersion: LOCAL_SCHEMA_VERSION,
           savedAt: this.now(),
+          recordsVersion: globalThis.crypto?.randomUUID?.(),
           bytes,
         };
         await request(
@@ -304,6 +305,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
         key: LOCAL_DOCUMENT_KEY,
         schemaVersion: LOCAL_SCHEMA_VERSION,
         savedAt: this.now(),
+        recordsVersion: globalThis.crypto?.randomUUID?.(),
         bytes,
       };
       await request(
@@ -655,14 +657,18 @@ export class IndexedDbLocalRepository implements LocalRepository {
       backupWritten: false,
       backupSequence: 0,
     };
+    let documentEntry: Promise<StoredDocument | undefined> | undefined;
+    let nextRecordsVersion: string | undefined;
+    const readDocument = () =>
+      documentEntry ??= request(
+        idbTransaction.objectStore(DOCUMENT_STORE).get(LOCAL_DOCUMENT_KEY),
+        "local.document.get",
+        this.options.beforeRequest,
+      ) as Promise<StoredDocument | undefined>;
     let documentLoading: Promise<void> | undefined;
     const loadDocumentForWrite = (): Promise<void> => {
       documentLoading ??= (async () => {
-        const current = await request(
-          idbTransaction.objectStore(DOCUMENT_STORE).get(LOCAL_DOCUMENT_KEY),
-          "local.document.get",
-          this.options.beforeRequest,
-        ) as StoredDocument | undefined;
+        const current = await readDocument();
         context.document = current
           ? this.resolveAutomergeDocument(current.bytes, "local.document.load")
           : emptyDocument(this.deviceId);
@@ -671,6 +677,10 @@ export class IndexedDbLocalRepository implements LocalRepository {
     };
     try {
       const localTransaction: LocalTransaction = {
+        recordsVersion: async () =>
+          recordsChanged
+            ? nextRecordsVersion
+            : (await readDocument())?.recordsVersion,
         mapRecords: <T>(map: (entry: LocalEntry) => T) =>
           this.mapRecords(idbTransaction, map, options?.signal),
         get: async <T extends JsonValue = JsonValue>(
@@ -702,6 +712,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
           if (collection === "records") {
             await loadDocumentForWrite();
             recordsChanged = true;
+            nextRecordsVersion ??= globalThis.crypto?.randomUUID?.();
           }
           await this.writeValue(
             idbTransaction,
@@ -725,6 +736,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
           if (collection === "records") {
             await loadDocumentForWrite();
             recordsChanged = true;
+            nextRecordsVersion ??= globalThis.crypto?.randomUUID?.();
           }
           await this.deleteValue(
             idbTransaction,
@@ -764,6 +776,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
               schemaVersion: LOCAL_SCHEMA_VERSION,
               savedAt: this.now(),
               bytes: committedBytes,
+              recordsVersion: nextRecordsVersion,
             } satisfies StoredDocument,
           ),
           "local.document.put",

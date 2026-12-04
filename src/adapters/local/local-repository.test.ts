@@ -839,3 +839,74 @@ test("local-repository: batched refresh validates one snapshot across a queued e
     start?.();
   });
 });
+
+test("local-repository: a committed expense advances only the matching snapshot", async () => {
+  let batches = 0;
+  let fail = false;
+  await withRepository(async (repository, name) => {
+    const service = createProjectCategoryService(repository);
+    await service.getState();
+    const save = (record: ReturnType<typeof expense>) =>
+      repository.transaction("readwrite", async (tx) => {
+        const before = await tx.recordsVersion?.();
+        await tx.put("records", record.id, record);
+        const after = await tx.recordsVersion?.();
+        assert(before && after && before !== after);
+        return { before, after };
+      });
+    const first = expense("expense-a");
+    service.acceptCommittedExpense?.(first, await save(first));
+    assertEquals((await service.getState({ batchRecords: true })).expenses, [
+      first,
+    ]);
+    assertEquals(batches, 0);
+
+    fail = true;
+    await rejectsWithCode(save(expense("expense-aborted")), "unknown");
+    fail = false;
+    assertEquals((await service.getState({ batchRecords: true })).expenses, [
+      first,
+    ]);
+    assert(batches > 0, "a failed write must not publish a commit receipt");
+    batches = 0;
+
+    const other = await openLocalRepository({
+      databaseName: name,
+      indexedDB,
+      keyRange: IDBKeyRange,
+    });
+    try {
+      const external = { ...first, amount: "-42" };
+      await other.transaction(
+        "readwrite",
+        (tx) => tx.put("records", first.id, external),
+      );
+      const next = expense("expense-b");
+      service.acceptCommittedExpense?.(next, await save(next));
+      assertEquals(
+        (await service.getState({ batchRecords: true })).expenses,
+        [external, next],
+      );
+      assert(batches > 0);
+
+      batches = 0;
+      const third = expense("expense-c");
+      service.acceptCommittedExpense?.(third, await save(third));
+      const late = { ...external, amount: "-43" };
+      await other.transaction(
+        "readwrite",
+        (tx) => tx.put("records", late.id, late),
+      );
+      assertEquals(
+        (await service.getState({ batchRecords: true })).expenses,
+        [late, next, third],
+      );
+      assert(batches > 0, "a write after our commit must also invalidate it");
+    } finally {
+      other.close();
+    }
+  }, (operation) => {
+    if (operation === "local.records.batch") batches += 1;
+    if (fail && operation === "local.document.put") throw new Error("rollback");
+  });
+});

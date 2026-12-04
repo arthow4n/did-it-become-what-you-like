@@ -33,8 +33,21 @@ test.describe("local-first-manual journey", () => {
       .toBeVisible();
 
     await page.evaluate(() => {
-      const state = window as unknown as { recordReads: number };
+      const state = window as unknown as {
+        recordReads: number;
+        organizationReads: number;
+      };
       state.recordReads = 0;
+      state.organizationReads = 0;
+      const get = IDBObjectStore.prototype.get;
+      IDBObjectStore.prototype.get = function (key) {
+        if (
+          this.name === "settings" && key === "project-category-organization"
+        ) {
+          state.organizationReads += 1;
+        }
+        return get.call(this, key);
+      };
       const getAll = IDBObjectStore.prototype.getAll;
       IDBObjectStore.prototype.getAll = function (...args) {
         if (this.name === "records") state.recordReads += 1;
@@ -43,7 +56,12 @@ test.describe("local-first-manual journey", () => {
     });
     const resetRecordReads = () =>
       page.evaluate(() => {
-        (window as unknown as { recordReads: number }).recordReads = 0;
+        const state = window as unknown as {
+          recordReads: number;
+          organizationReads: number;
+        };
+        state.recordReads = 0;
+        state.organizationReads = 0;
       });
     const recordReads = () =>
       page.evaluate(() =>
@@ -95,8 +113,13 @@ test.describe("local-first-manual journey", () => {
     await page.getByRole("button", { name: "Save expense" }).click();
     await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
       .toBeVisible();
-    // Commit validates the selected project and category by key. Only the shell refresh reads the history.
-    await expect.poll(recordReads).toBe(1);
+    // Creating a project changes the snapshot. The first save refreshes it.
+    await expect.poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { organizationReads: number }).organizationReads
+      )
+    ).toBeGreaterThan(0);
+    expect(await recordReads()).toBe(1);
     await page.getByRole("button", { name: "Manual" }).click();
     await expect(page.getByRole("heading", { name: "New expense", level: 1 }))
       .toBeVisible();
@@ -120,7 +143,12 @@ test.describe("local-first-manual journey", () => {
     await expect(page.getByText("Local market", { exact: true })).toBeVisible();
     await expect(page.getByText("Second market", { exact: true }))
       .toBeVisible();
-    await expect.poll(recordReads).toBe(1);
+    await expect.poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { organizationReads: number }).organizationReads
+      )
+    ).toBeGreaterThan(0);
+    expect(await recordReads()).toBe(0);
     await expect(
       page.getByLabel("Expenses").getByText("SEK -12.50", { exact: true }),
     ).toBeVisible();
@@ -147,7 +175,7 @@ test.describe("local-first-manual journey", () => {
 
     await page.getByRole("button", { name: "Manual" }).click();
     await expect(page.getByRole("textbox", { name: "Amount" })).toBeVisible();
-    // The discarded draft stays in memory. Refresh once to see writes from other tabs.
+    // A discard still checks the authoritative records snapshot for other tabs.
     await expect.poll(recordReads).toBe(1);
     await page.getByRole("textbox", { name: "Amount" }).fill("3.00");
     await expect(page.getByRole("dialog", { name: "Unsaved changes" }))

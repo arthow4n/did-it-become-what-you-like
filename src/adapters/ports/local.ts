@@ -36,6 +36,8 @@ export interface LocalQueryPort {
 export interface LocalPort extends LocalTransactionPort, LocalQueryPort {}
 
 export interface LocalTransaction {
+  /** Identifies the records snapshot, including any writes in this transaction. */
+  recordsVersion?(): Promise<string | undefined>;
   /** Maps a consistent records snapshot without materializing it in a single task. */
   mapRecords?<T>(map: (entry: LocalEntry) => T): Promise<readonly T[]>;
   get<T extends JsonValue = JsonValue>(

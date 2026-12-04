@@ -20,6 +20,7 @@ import {
 import {
   asOrganizationJsonValue,
   type CategoryOrganizationCommand,
+  type CommittedExpenseChange,
   DEFAULT_UNCATEGORIZED,
   type OrganizationCommitOutput,
   type OrganizationEntry,
@@ -90,6 +91,7 @@ function parseRecord<T>(
 }
 
 type ParsedRecords = {
+  recordsKeyedById?: boolean;
   projects: Project[];
   categories: Category[];
   expenses: Expense[];
@@ -104,6 +106,7 @@ async function readRecords(
   batchRecords = false,
 ): Promise<ParsedRecords> {
   const records: ParsedRecords = {
+    recordsKeyedById: true,
     projects: [],
     categories: [],
     expenses: [],
@@ -118,6 +121,7 @@ async function readRecords(
     const id = typeof entry.value.id === "string" ? entry.value.id : entry.key;
     if (ids.has(id)) throw new OrganizationError("corrupt-data");
     ids.add(id);
+    if (entry.key !== id) records.recordsKeyedById = false;
     switch (entry.value.type) {
       case "project":
         return [
@@ -357,6 +361,10 @@ export function redirectDeletedCategoryReference(
 }
 
 export type ProjectCategoryService = {
+  acceptCommittedExpense?(
+    expense: Expense,
+    change: CommittedExpenseChange,
+  ): void;
   getState(
     options?: {
       readonly batchRecords?: boolean;
@@ -386,6 +394,9 @@ export function createProjectCategoryService(
   store: OrganizationStore,
   options: ProjectCategoryServiceOptions = {},
 ): ProjectCategoryService {
+  let snapshot:
+    | { version: string; records: ParsedRecords; committed?: true }
+    | undefined;
   const now = options.now ?? (() => new Date().toISOString());
   const deviceId = StableIdSchema.parse(options.deviceId ?? "device-local");
 
@@ -404,8 +415,10 @@ export function createProjectCategoryService(
     transaction: OrganizationTransaction,
     ensureSystemCategory: boolean,
     batchRecords = false,
+    cached?: ParsedRecords,
+    read?: (records: ParsedRecords) => void,
   ): Promise<ProjectCategoryState> => {
-    const records = await readRecords(transaction, batchRecords);
+    const records = cached ?? await readRecords(transaction, batchRecords);
     let categories = records.categories;
     if (
       !categories.some((category) => category.id === UNCATEGORIZED_CATEGORY_ID)
@@ -459,6 +472,7 @@ export function createProjectCategoryService(
           : { lastSelectedProjectId: normalizedLastSelected }),
       });
     }
+    read?.(records);
     return buildState(records, {
       orderedProjectIds: [
         ...projectOrder,
@@ -941,13 +955,63 @@ export function createProjectCategoryService(
   };
 
   return {
-    getState: (options) =>
-      store.transaction(
+    acceptCommittedExpense: (expense, change) => {
+      const current = snapshot;
+      if (
+        current?.version !== change.before ||
+        !current.records.recordsKeyedById ||
+        current.records.expenses.some((record) => record.id === expense.id)
+      ) return;
+      const expenses = [...current.records.expenses];
+      const index = expenses.findIndex((record) =>
+        record.id.localeCompare(expense.id, "en") > 0
+      );
+      expenses.splice(
+        index === -1 ? expenses.length : index,
+        0,
+        structuredClone(expense),
+      );
+      snapshot = {
+        version: change.after,
+        records: { ...current.records, expenses },
+        committed: true,
+      };
+    },
+    getState: async (options) => {
+      let fresh: typeof snapshot;
+      const state = await store.transaction(
         "readwrite",
-        (transaction) =>
-          readStateInTransaction(transaction, true, options?.batchRecords),
+        async (transaction) => {
+          const version = await transaction.recordsVersion?.();
+          const known = version !== undefined && snapshot?.committed &&
+              snapshot.version === version
+            ? snapshot
+            : undefined;
+          let records: ParsedRecords | undefined;
+          const output = await readStateInTransaction(
+            transaction,
+            true,
+            options?.batchRecords,
+            known && structuredClone(known.records),
+            (value) => records = value,
+          );
+          const committedVersion = await transaction.recordsVersion?.();
+          if (known && known.version === committedVersion) {
+            fresh = { version: known.version, records: known.records };
+          } else if (committedVersion !== undefined && records) {
+            // Keep the private snapshot separate from the data returned to UI.
+            fresh = {
+              version: committedVersion,
+              records: structuredClone(records),
+            };
+          }
+          return output;
+        },
         options?.signal ? { signal: options.signal } : undefined,
-      ),
+      );
+      snapshot = fresh;
+      return state;
+    },
     commitProject,
     setProjectDefaultCurrency,
     commitCategory,

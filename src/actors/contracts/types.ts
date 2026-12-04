@@ -170,6 +170,7 @@ export type ExpenseCommitInput = {
 export type ExpenseCommitOutput = {
   readonly expense: Expense;
   readonly operation: "created" | "updated";
+  readonly recordsChange?: { readonly before: string; readonly after: string };
 };
 
 export type ReceiptImageRef = {

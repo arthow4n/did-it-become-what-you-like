@@ -30,7 +30,13 @@ export type OrganizationEntry = {
   readonly value: OrganizationJsonValue;
 };
 
+export type CommittedExpenseChange = {
+  readonly before: string;
+  readonly after: string;
+};
+
 export interface OrganizationTransaction {
+  recordsVersion?(): Promise<string | undefined>;
   mapRecords?<T>(map: (entry: OrganizationEntry) => T): Promise<readonly T[]>;
   get(
     collection: OrganizationCollection,

@@ -71,12 +71,24 @@ import {
   writeProjection,
 } from "./schema.ts";
 
+// Automerge forks can share materialized values. Keep the cached snapshot
+// read-only even for values created by the last change.
+function freezeDocumentValues(value: unknown): void {
+  if (value === null || typeof value !== "object") return;
+  for (const child of Object.values(value)) freezeDocumentValues(child);
+  Object.freeze(value);
+}
+
 export class IndexedDbLocalRepository implements LocalRepository {
   readonly databaseName: string;
   readonly deviceId: string;
   private readonly database: IDBDatabase;
   private readonly options: LocalRepositoryOptions;
   private closed = false;
+  private committedDocument?: {
+    readonly bytes: Uint8Array;
+    readonly document: Automerge.Doc<LocalDocument>;
+  };
   private readonly recordListeners = new Set<() => void>();
 
   subscribeRecords(listener: () => void): () => void {
@@ -595,10 +607,22 @@ export class IndexedDbLocalRepository implements LocalRepository {
           this.options.beforeRequest,
         ) as StoredDocument | undefined;
         if (current) {
-          context.document = loadAutomergeDocument(
-            current.bytes,
-            "local.document.load",
-          );
+          const cached = this.committedDocument;
+          const bytes = current.bytes;
+          // Compare with the document read inside this write transaction.
+          // Other tabs and sync can commit between local writes.
+          if (
+            cached?.bytes.length === bytes.length &&
+            cached.bytes.every((byte, index) => byte === bytes[index])
+          ) {
+            context.document = Automerge.clone(cached.document);
+          } else {
+            this.committedDocument = undefined;
+            context.document = loadAutomergeDocument(
+              bytes,
+              "local.document.load",
+            );
+          }
         }
       })();
       return documentLoading;
@@ -681,14 +705,18 @@ export class IndexedDbLocalRepository implements LocalRepository {
         },
       };
       const result = await work(localTransaction);
-      if (recordsChanged) {
+      const bytes = recordsChanged
+        ? documentBytes(context.document)
+        : undefined;
+      if (bytes !== undefined) {
+        freezeDocumentValues(context.document);
         await request(
           idbTransaction.objectStore(DOCUMENT_STORE).put(
             {
               key: LOCAL_DOCUMENT_KEY,
               schemaVersion: LOCAL_SCHEMA_VERSION,
               savedAt: this.now(),
-              bytes: documentBytes(context.document),
+              bytes,
             } satisfies StoredDocument,
           ),
           "local.document.put",
@@ -696,6 +724,9 @@ export class IndexedDbLocalRepository implements LocalRepository {
         );
       }
       await done;
+      if (bytes !== undefined && !this.closed) {
+        this.committedDocument = { bytes, document: context.document };
+      }
       if (recordsChanged && options?.origin !== "sync") {
         // A subscriber failure cannot turn an already committed save into a
         // reported transaction failure.
@@ -897,6 +928,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.committedDocument = undefined;
     this.recordListeners.clear();
     this.database.close();
   }

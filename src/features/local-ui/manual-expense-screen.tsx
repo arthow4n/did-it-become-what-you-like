@@ -226,19 +226,6 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
     }
     return recents;
   }, [state.expenses]);
-  const recentMerchants = useMemo(() => {
-    const seen = new Set<string>();
-    const recents: string[] = [];
-    for (let i = state.expenses.length - 1; i >= 0; i--) {
-      const merchant = state.expenses[i]?.merchant?.trim();
-      if (merchant && !seen.has(merchant.toLowerCase())) {
-        seen.add(merchant.toLowerCase());
-        recents.push(merchant);
-        if (recents.length >= 5) break;
-      }
-    }
-    return recents;
-  }, [state.expenses]);
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
   const onClosedRef = useRef(onClosed);
@@ -379,7 +366,6 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
       state={state}
       actor={actor}
       recentCategoryIds={recentCategoryIds}
-      recentMerchants={recentMerchants}
       onManualReceipt={onManualReceipt ? handleManualReceipt : undefined}
     />
   );
@@ -413,7 +399,6 @@ function ManualExpenseFormContent({
   state,
   actor,
   recentCategoryIds,
-  recentMerchants,
   onManualReceipt,
 }: {
   snapshot: ManualExpenseSnapshot;
@@ -421,7 +406,6 @@ function ManualExpenseFormContent({
   state: ProjectCategoryState;
   actor: ManualExpenseActor;
   recentCategoryIds: string[];
-  recentMerchants: string[];
   onManualReceipt?: () => void;
 }) {
   const handleSubmit = useCallback(() => {
@@ -591,7 +575,6 @@ function ManualExpenseFormContent({
               validation={validation}
               isDisabled={formLocked}
               recentCategoryIds={recentCategoryIds}
-              recentMerchants={recentMerchants}
             />
           </ExpenseForm>
         </div>

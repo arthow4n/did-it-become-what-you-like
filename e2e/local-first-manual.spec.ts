@@ -101,6 +101,12 @@ test.describe("local-first-manual journey", () => {
     await expect(page.getByRole("heading", { name: "New expense", level: 1 }))
       .toBeVisible();
     await expect(page.getByRole("textbox", { name: "Amount" })).toHaveValue("");
+    await expect(
+      page.getByRole("group", { name: "Recent merchant suggestions" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Local market", exact: true }),
+    ).toHaveCount(0);
 
     await page.getByRole("textbox", { name: "Amount" }).fill("7.25");
     await page.getByRole("searchbox", { name: "Merchant" }).fill(
@@ -161,5 +167,27 @@ test.describe("local-first-manual journey", () => {
       .toBeVisible();
     await expect(page.getByRole("group", { name: "Money summary" }))
       .toContainText("SEK -19.75");
+
+    await page.getByLabel("Expenses").getByRole("button", {
+      name: /Second market/,
+    }).click();
+    const merchant = page.getByRole("searchbox", {
+      name: "Merchant",
+      exact: true,
+    });
+    await expect(merchant).toHaveValue("Second market");
+    await merchant.fill("Edited market");
+    await page.getByRole("button", { name: "Save expense" }).click();
+    const feed = page.getByLabel("Expenses");
+    await expect(feed.getByText("Edited market", { exact: true }))
+      .toBeVisible();
+
+    const find = page.getByRole("searchbox", { name: "Find" });
+    await find.fill("Edited market");
+    await expect(feed.getByText("Local market", { exact: true })).toHaveCount(
+      0,
+    );
+    await find.fill("");
+    await expect(feed.getByText("Local market", { exact: true })).toBeVisible();
   });
 });

@@ -56,14 +56,12 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
   validation,
   isDisabled,
   recentCategoryIds,
-  recentMerchants,
 }: {
   actor: ManualExpenseActor;
   state: ProjectCategoryState;
   validation: ManualExpenseValidationErrors;
   isDisabled: boolean;
   recentCategoryIds: string[];
-  recentMerchants: string[];
 }) {
   const categoryId = useSelector(actor, (s) => s.context.draft?.categoryId);
   const projectId = useSelector(actor, (s) => s.context.draft?.projectId);
@@ -113,7 +111,6 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
           <MerchantPicker
             value={value ?? ""}
             onValueChange={onChange}
-            recentMerchants={recentMerchants}
             isDisabled={isDisabled}
           />
         )}

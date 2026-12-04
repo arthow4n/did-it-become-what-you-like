@@ -5,6 +5,11 @@ test.describe("local-first-manual journey", () => {
 
   test("local-first-manual saves a first local expense and restores it after reload", async ({ isolatedContext }) => {
     const page = await isolatedContext.newPage();
+    // The default expense date rolls back before the day boundary.
+    const localNoon = await page.evaluate(() =>
+      new Date().setHours(12, 0, 0, 0)
+    );
+    await page.clock.setFixedTime(localNoon);
     await page.goto("/");
 
     await expect(page.getByRole("heading", { name: "Start tracking expenses" }))
@@ -37,7 +42,14 @@ test.describe("local-first-manual journey", () => {
     await page.getByRole("searchbox", { name: "Merchant" }).fill(
       "Local market",
     );
-    await page.getByRole("button", { name: "Save and add another" }).click();
+    await page.getByRole("button", { name: "Save expense" }).click();
+    await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
+      .toBeVisible();
+    await page.getByRole("status").filter({ hasText: "Local market saved." })
+      .getByRole("button", { name: "Dismiss notification" }).click();
+    await expect(page.getByText("Local market", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Manual" }).click();
     await expect(page.getByRole("heading", { name: "New expense", level: 1 }))
       .toBeVisible();
     await expect(page.getByRole("textbox", { name: "Amount" })).toHaveValue("");
@@ -48,13 +60,13 @@ test.describe("local-first-manual journey", () => {
     );
     await page.getByRole("button", { name: "Save expense" }).click();
 
-    await expect(page.getByRole("heading", { name: "Expense saved" }))
-      .toBeVisible();
-    await page.getByRole("button", { name: "Continue to expenses" }).click();
     await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
       .toBeVisible();
-    await expect(page.getByText("Local market")).toBeVisible();
-    await expect(page.getByText("Second market")).toBeVisible();
+    await page.getByRole("status").filter({ hasText: "Second market saved." })
+      .getByRole("button", { name: "Dismiss notification" }).click();
+    await expect(page.getByText("Local market", { exact: true })).toBeVisible();
+    await expect(page.getByText("Second market", { exact: true }))
+      .toBeVisible();
     await expect(
       page.getByLabel("Expenses").getByText("SEK -12.50", { exact: true }),
     ).toBeVisible();
@@ -91,6 +103,10 @@ test.describe("local-first-manual journey", () => {
     await page.reload();
     await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
       .toBeVisible();
-    await expect(page.getByText("Local market")).toBeVisible();
+    await expect(page.getByText("Local market", { exact: true })).toBeVisible();
+    await expect(page.getByText("Second market", { exact: true }))
+      .toBeVisible();
+    await expect(page.getByRole("group", { name: "Money summary" }))
+      .toContainText("SEK -19.75");
   });
 });

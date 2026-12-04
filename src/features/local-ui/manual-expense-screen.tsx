@@ -17,6 +17,7 @@ import {
   type ManualExpenseEvent,
   type ManualExpenseOpenRequest,
   type ManualExpenseValidationErrors,
+  newExpenseDraft,
 } from "../../actors/manual-expense.ts";
 import type { LocalPort } from "../../adapters/ports/local.ts";
 import { CurrencyCodeSchema, type Expense } from "../../domain/index.ts";
@@ -177,17 +178,30 @@ export function ManualExpenseScreen({
   const persistenceKey = request.expense
     ? `workflow:manual-expense:edit:${request.expense.id}`
     : undefined;
+  const project = state.projects.find((candidate) =>
+    !candidate.archived && candidate.id ===
+      (request.projectId ?? state.selectedProjectId ?? state.firstProjectId)
+  );
+  const isNew = request.expense === undefined;
+  const initialDraft = useMemo(
+    () =>
+      isNew && project && expenseDayBoundary !== undefined
+        ? newExpenseDraft(project, expenseDayBoundary, new Date())
+        : undefined,
+    [isNew, project, expenseDayBoundary],
+  );
   const machine = useMemo(
     () =>
       createManualExpenseMachine({
         local: repository,
         organization: service,
         expenseDayBoundary,
+        draftStorage: isNew ? "memory" : undefined,
       }),
-    [repository, service, expenseDayBoundary, machineKey],
+    [repository, service, expenseDayBoundary, machineKey, isNew],
   );
   const [snapshot, send] = useActor(machine, {
-    input: { persistenceKey, request },
+    input: { persistenceKey, request, initialDraft },
   });
   const completionHandled = useRef(false);
   const usefulActionHandled = useRef(false);

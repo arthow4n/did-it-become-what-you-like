@@ -101,9 +101,9 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
   initial: "idle",
   context: ({ input }) => ({
     persistenceKey: input?.persistenceKey ?? DEFAULT_PERSISTENCE_KEY,
-    draft: initialDraftFromRequest(input?.request),
+    draft: input?.initialDraft ?? initialDraftFromRequest(input?.request),
     originalExpense: input?.request?.expense ?? null,
-    openRequest: input?.request ?? null,
+    openRequest: input?.initialDraft ? null : input?.request ?? null,
     validation: {},
     persistenceRevision: 0,
     result: null,
@@ -113,6 +113,12 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
   states: {
     idle: {
       always: [
+        {
+          target: "editing",
+          guard: ({ context }) =>
+            context.openRequest === null &&
+            context.draft !== null,
+        },
         {
           target: "opening",
           guard: ({ context }) => context.openRequest !== null,
@@ -795,15 +801,21 @@ export function createManualExpenseMachine(
       openExpense: fromPromise((
         { input }: { input: ManualExpenseOpenRequest },
       ) => openExpense(dependencies, input)),
-      persistDraft: fromPromise(({ input }: { input: PersistDraftInput }) =>
-        persistDraft(dependencies.local, input)
+      persistDraft: fromPromise(
+        async ({ input }: { input: PersistDraftInput }) => {
+          if (dependencies.draftStorage !== "memory") {
+            await persistDraft(dependencies.local, input);
+          }
+        },
       ),
       commitExpense: fromPromise((
         { input }: { input: CommitManualExpenseInput },
       ) => commitExpense(dependencies, input)),
-      clearDraft: fromPromise(({ input }: { input: ClearDraftInput }) =>
-        clearDraft(dependencies.local, input)
-      ),
+      clearDraft: fromPromise(async ({ input }: { input: ClearDraftInput }) => {
+        if (dependencies.draftStorage !== "memory") {
+          await clearDraft(dependencies.local, input);
+        }
+      }),
       deleteExpense: fromPromise((
         { input }: { input: DeleteManualExpenseInput },
       ) => deleteExpense(dependencies.local, input)),

@@ -102,6 +102,7 @@ export type ManualExpenseContext = {
 };
 
 export type ManualExpenseMachineInput = {
+  readonly initialDraft?: ManualExpenseDraft;
   readonly persistenceKey?: string;
   readonly request?: ManualExpenseOpenRequest;
 };
@@ -112,6 +113,7 @@ export type ManualExpenseDependencies = {
   readonly clock?: Pick<ClockPort, "now">;
   readonly ids?: Pick<IdPort, "next">;
   readonly expenseDayBoundary?: string;
+  readonly draftStorage?: "memory";
 };
 
 export type PersistedManualExpense = {

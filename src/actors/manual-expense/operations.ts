@@ -6,9 +6,12 @@ import {
   type LocalPort,
 } from "../../adapters/ports/index.ts";
 import {
+  CategorySchema,
   type Expense,
   ExpenseSchema,
   PortableSettingsSchema,
+  type Project,
+  ProjectSchema,
   StableIdSchema,
   UNCATEGORIZED_CATEGORY_ID,
 } from "../../domain/index.ts";
@@ -103,7 +106,6 @@ export async function openExpense(
   readonly draft: ManualExpenseDraft;
   readonly originalExpense: Expense | null;
 }> {
-  const state = await dependencies.organization.getState();
   if (request.expense !== undefined) {
     const expense = ExpenseSchema.parse(request.expense);
     return {
@@ -111,28 +113,31 @@ export async function openExpense(
       originalExpense: expense,
     };
   }
+  const state = await dependencies.organization.getState();
   const project = currentProject(state, request.projectId);
   const boundary = dependencies.expenseDayBoundary ??
     await expenseDayBoundary(dependencies.local);
   const clock = dependencies.clock ?? defaultClock();
-  const now = new Date(clock.now());
-  const date = expenseDateForLocalNow(
-    now,
-    boundary,
-  );
-  const time = expenseTimeForLocalNow(now);
   return {
-    draft: {
-      projectId: project.id,
-      categoryId: UNCATEGORIZED_CATEGORY_ID,
-      date,
-      time,
-      amount: "",
-      currency: project.defaultCurrency,
-      description: "",
-      direction: "spent",
-    },
+    draft: newExpenseDraft(project, boundary, new Date(clock.now())),
     originalExpense: null,
+  };
+}
+
+export function newExpenseDraft(
+  project: Pick<Project, "id" | "defaultCurrency">,
+  boundary: string,
+  now: Date,
+): ManualExpenseDraft {
+  return {
+    projectId: project.id,
+    categoryId: UNCATEGORIZED_CATEGORY_ID,
+    date: expenseDateForLocalNow(now, boundary),
+    time: expenseTimeForLocalNow(now),
+    amount: "",
+    currency: project.defaultCurrency,
+    description: "",
+    direction: "spent",
   };
 }
 
@@ -212,8 +217,7 @@ export async function commitExpense(
   dependencies: ManualExpenseDependencies,
   input: CommitManualExpenseInput,
 ): Promise<ExpenseCommitOutput> {
-  const state = await dependencies.organization.getState();
-  const validation = validateManualExpenseDraft(input.draft, state);
+  const validation = validateManualExpenseDraft(input.draft);
   if (!validation.valid) {
     throw adapterError("invalid-request", "manual-expense.commit");
   }
@@ -221,6 +225,19 @@ export async function commitExpense(
   const ids = dependencies.ids ?? defaultIds();
   let committed: Expense | null = null;
   await dependencies.local.transaction("readwrite", async (tx) => {
+    const project = ProjectSchema.safeParse(
+      await tx.get<JsonValue>("records", draft.projectId),
+    );
+    const category = CategorySchema.safeParse(
+      await tx.get<JsonValue>("records", draft.categoryId),
+    );
+    if (
+      !project.success || project.data.id !== draft.projectId ||
+      project.data.archived ||
+      !category.success || category.data.id !== draft.categoryId
+    ) {
+      throw adapterError("invalid-request", "manual-expense.commit");
+    }
     const existingValue = input.originalExpenseId === undefined
       ? undefined
       : await tx.get<JsonValue>("records", input.originalExpenseId);
@@ -246,7 +263,9 @@ export async function commitExpense(
       source: "manual",
     });
     await tx.put("records", expense.id, asJsonValue(expense));
-    await tx.delete("workflow-snapshots", input.key);
+    if (dependencies.draftStorage !== "memory") {
+      await tx.delete("workflow-snapshots", input.key);
+    }
     committed = expense;
   });
   if (committed === null) {

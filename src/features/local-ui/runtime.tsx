@@ -754,8 +754,6 @@ export function LocalUiRuntime(
                       );
                     return { ...current, expenses };
                   });
-                  sendShell({ type: "shell.repository.refresh" });
-                  void organization.getState().then(setState);
                   setAppNotice(`${expense.merchant ?? "Expense"} saved.`);
                 }}
                 onManualReceipt={() => requestNavigation("/receipt/manual")}
@@ -899,6 +897,13 @@ export function LocalUiRuntime(
             // Its teardown cancels an active request before releasing bytes.
             if (contentPath === "/receipt/scan") {
               imageStore.clear();
+              finishDirtyNavigation("/expenses");
+              return;
+            }
+            if (contentPath === "/expense/new") {
+              // This form keeps its draft in memory. Leave directly and keep
+              // the refresh that picks up changes made in another tab.
+              void organization.getState().then(setState);
               finishDirtyNavigation("/expenses");
               return;
             }

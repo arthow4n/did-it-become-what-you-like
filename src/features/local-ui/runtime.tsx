@@ -298,8 +298,15 @@ export function LocalUiRuntime(
   }, [path]);
   useEffect(() => {
     const nextState = shellView.projectState;
-    if (nextState) setState(nextState);
-  }, [shellView.projectState]);
+    // A newer refresh can start after this render, including after a local save.
+    const latest = shellActor.getSnapshot();
+    if (
+      nextState && latest.context.projectState === nextState &&
+      !latest.hasTag("refreshing")
+    ) {
+      setState(nextState);
+    }
+  }, [shellActor, shellView.projectState]);
   useEffect(() => {
     if (!shellReady || state === null || path !== "") {
       return;

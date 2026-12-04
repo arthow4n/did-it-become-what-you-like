@@ -290,7 +290,11 @@ export function createLocalShellMachine(
         } satisfies RestoreShellOutput;
       }),
       refreshProjectState: fromPromise(
-        async () => await dependencies.organization.getState(),
+        async ({ signal }) =>
+          await dependencies.organization.getState({
+            batchRecords: true,
+            signal,
+          }),
       ),
       switchProject: fromPromise(
         async ({ input }: { input: string }) =>

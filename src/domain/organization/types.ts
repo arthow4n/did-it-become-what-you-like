@@ -31,6 +31,7 @@ export type OrganizationEntry = {
 };
 
 export interface OrganizationTransaction {
+  mapRecords?<T>(map: (entry: OrganizationEntry) => T): Promise<readonly T[]>;
   get(
     collection: OrganizationCollection,
     key: string,
@@ -50,6 +51,7 @@ export interface OrganizationStore {
   transaction<T>(
     mode: OrganizationTransactionMode,
     work: (transaction: OrganizationTransaction) => Promise<T>,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<T>;
 }
 

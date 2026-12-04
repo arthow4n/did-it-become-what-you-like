@@ -170,6 +170,7 @@ test(
   async () => {
     const harness = await createShellHarness();
     let callCount = 0;
+    let firstSignal: AbortSignal | undefined;
     let resolveFirst!: (
       state: Awaited<ReturnType<ProjectCategoryService["getState"]>>,
     ) => void;
@@ -182,10 +183,17 @@ test(
     const originalGetState = harness.service.getState.bind(harness.service);
     const wrappedService: ProjectCategoryService = {
       ...harness.service,
-      getState: () => {
+      getState: (options) => {
         callCount += 1;
         // call 1 is restoreShell on boot, call 2 is first refresh, call 3 is re-entered refresh
-        if (callCount === 2) return firstRead;
+        if (callCount === 2) {
+          firstSignal = options?.signal;
+          assert(
+            options?.batchRecords,
+            "foreground refresh must batch record work",
+          );
+          return firstRead;
+        }
         return originalGetState();
       },
     };
@@ -206,6 +214,7 @@ test(
       project: projectThree,
     });
     actor.send({ type: "shell.repository.refresh" });
+    assert(firstSignal?.aborted, "superseded refresh must cancel its read");
     resolveFirst(staleState);
     await settle();
 

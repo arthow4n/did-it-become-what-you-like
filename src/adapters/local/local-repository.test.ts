@@ -1,5 +1,6 @@
 import { deepStrictEqual } from "node:assert/strict";
 import { test } from "vitest";
+import { createProjectCategoryService } from "../../domain/organization.ts";
 import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 import {
   deleteLocalRepositoryDatabase,
@@ -775,4 +776,66 @@ test("local-repository: v2 records and projections survive adding the record ind
     repo.close();
     await deleteLocalRepositoryDatabase(name, indexedDB);
   }
+});
+
+test("local-repository: batched refresh validates one snapshot across a queued external write", async () => {
+  let scheduleWrite: (() => void) | undefined;
+  let pageCount = 0;
+  await withRepository(async (repository, name) => {
+    const service = createProjectCategoryService(repository);
+    await service.getState();
+    const records = Array.from(
+      { length: 125 },
+      (_, i) => expense(`expense-batch-${i}`),
+    );
+    await repository.transaction("readwrite", async (tx) => {
+      for (const record of records) await tx.put("records", record.id, record);
+    });
+    const baseline = await service.getState();
+    const last = records.at(-1)!;
+    const other = await openLocalRepository({
+      databaseName: name,
+      indexedDB,
+      keyRange: IDBKeyRange,
+    });
+    try {
+      let write: Promise<unknown> | undefined;
+      scheduleWrite = () => {
+        write = other.transaction(
+          "readwrite",
+          (tx) => tx.put("records", last.id, { ...last, amount: "-41" }),
+        );
+      };
+      const first = await service.getState({ batchRecords: true });
+      assert(pageCount > 1);
+      assertEquals(first.expenses, baseline.expenses);
+      assert(write);
+      await write;
+      const latest = await service.getState({ batchRecords: true });
+      assertEquals(
+        latest.expenses.find(({ id }) => id === last.id)?.amount,
+        "-41",
+      );
+
+      await other.transaction(
+        "readwrite",
+        (tx) => tx.put("records", last.id, { ...last, amount: "invalid" }),
+      );
+      let rejected = false;
+      try {
+        await service.getState({ batchRecords: true });
+      } catch {
+        rejected = true;
+      }
+      assert(rejected, "an invalid later record must reject the whole refresh");
+    } finally {
+      other.close();
+    }
+  }, (operation) => {
+    if (operation !== "local.records.batch") return;
+    pageCount += 1;
+    const start = scheduleWrite;
+    scheduleWrite = undefined;
+    start?.();
+  });
 });

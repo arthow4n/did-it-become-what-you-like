@@ -671,6 +671,8 @@ export class IndexedDbLocalRepository implements LocalRepository {
     };
     try {
       const localTransaction: LocalTransaction = {
+        mapRecords: <T>(map: (entry: LocalEntry) => T) =>
+          this.mapRecords(idbTransaction, map, options?.signal),
         get: async <T extends JsonValue = JsonValue>(
           collection: LocalCollection,
           key: LocalKey,
@@ -792,6 +794,40 @@ export class IndexedDbLocalRepository implements LocalRepository {
     } finally {
       options?.signal?.removeEventListener("abort", abort);
     }
+  }
+
+  private async mapRecords<T>(
+    transaction: IDBTransaction,
+    map: (entry: LocalEntry) => T,
+    signal?: AbortSignal,
+  ): Promise<readonly T[]> {
+    const keyRange = this.options.keyRange ?? globalThis.IDBKeyRange;
+    if (!keyRange) {
+      return (await this.queryInTransaction(transaction, "records", {})).map(
+        map,
+      );
+    }
+    const store = transaction.objectStore(RECORD_STORE);
+    const mapped: Array<{ key: string; value: T }> = [];
+    let range: IDBKeyRange | undefined;
+    const batchSize = 120;
+    while (true) {
+      throwIfAborted(signal);
+      // Each IndexedDB response is a separate task. The next request stays in
+      // this transaction, so all pages see the same state.
+      const entries = await request(
+        store.getAll(range, batchSize),
+        "local.records.batch",
+        this.options.beforeRequest,
+      ) as StoredEntry[];
+      for (const item of entries) {
+        mapped.push({ key: item.key, value: map(item) });
+      }
+      if (entries.length < batchSize) break;
+      range = keyRange.lowerBound(entries[entries.length - 1].key, true);
+    }
+    return mapped.sort((left, right) => left.key.localeCompare(right.key, "en"))
+      .map((entry) => entry.value);
   }
 
   private async queryInTransaction<T extends JsonValue>(

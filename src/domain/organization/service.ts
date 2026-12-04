@@ -22,6 +22,7 @@ import {
   type CategoryOrganizationCommand,
   DEFAULT_UNCATEGORIZED,
   type OrganizationCommitOutput,
+  type OrganizationEntry,
   OrganizationError,
   type OrganizationJsonValue,
   type OrganizationStore,
@@ -100,6 +101,7 @@ type ParsedRecords = {
 
 async function readRecords(
   transaction: OrganizationTransaction,
+  batchRecords = false,
 ): Promise<ParsedRecords> {
   const records: ParsedRecords = {
     projects: [],
@@ -110,42 +112,77 @@ async function readRecords(
     receiptAdjustments: [],
     tombstones: [],
   };
-  const entries = await transaction.query("records");
   const ids = new Set<string>();
-  for (const entry of entries) {
-    if (!isObject(entry.value) || typeof entry.value.type !== "string") {
-      continue;
-    }
+  const parse = (entry: OrganizationEntry) => {
+    if (!isObject(entry.value) || typeof entry.value.type !== "string") return;
     const id = typeof entry.value.id === "string" ? entry.value.id : entry.key;
     if (ids.has(id)) throw new OrganizationError("corrupt-data");
     ids.add(id);
     switch (entry.value.type) {
       case "project":
-        records.projects.push(parseRecord(ProjectSchema, entry.value));
+        return [
+          entry.value.type,
+          parseRecord(ProjectSchema, entry.value),
+        ] as const;
+      case "category":
+        return [
+          entry.value.type,
+          parseRecord(CategorySchema, entry.value),
+        ] as const;
+      case "expense":
+        return [
+          entry.value.type,
+          parseRecord(ExpenseSchema, entry.value),
+        ] as const;
+      case "receipt":
+        return [
+          entry.value.type,
+          parseRecord(ReceiptParentSchema, entry.value),
+        ] as const;
+      case "receipt-purchase-line":
+        return [
+          entry.value.type,
+          parseRecord(ReceiptPurchaseLineSchema, entry.value),
+        ] as const;
+      case "receipt-adjustment":
+        return [
+          entry.value.type,
+          parseRecord(ReceiptAdjustmentSchema, entry.value),
+        ] as const;
+      case "tombstone":
+        return [
+          entry.value.type,
+          parseRecord(TombstoneSchema, entry.value),
+        ] as const;
+    }
+  };
+  const parsed = batchRecords && transaction.mapRecords
+    ? await transaction.mapRecords(parse)
+    : (await transaction.query("records")).map(parse);
+  for (const entry of parsed) {
+    if (!entry) continue;
+    const [type, record] = entry;
+    switch (type) {
+      case "project":
+        records.projects.push(record);
         break;
       case "category":
-        records.categories.push(parseRecord(CategorySchema, entry.value));
+        records.categories.push(record);
         break;
       case "expense":
-        records.expenses.push(parseRecord(ExpenseSchema, entry.value));
+        records.expenses.push(record);
         break;
       case "receipt":
-        records.receipts.push(parseRecord(ReceiptParentSchema, entry.value));
+        records.receipts.push(record);
         break;
       case "receipt-purchase-line":
-        records.receiptPurchaseLines.push(
-          parseRecord(ReceiptPurchaseLineSchema, entry.value),
-        );
+        records.receiptPurchaseLines.push(record);
         break;
       case "receipt-adjustment":
-        records.receiptAdjustments.push(
-          parseRecord(ReceiptAdjustmentSchema, entry.value),
-        );
+        records.receiptAdjustments.push(record);
         break;
       case "tombstone":
-        records.tombstones.push(parseRecord(TombstoneSchema, entry.value));
-        break;
-      default:
+        records.tombstones.push(record);
         break;
     }
   }
@@ -320,7 +357,12 @@ export function redirectDeletedCategoryReference(
 }
 
 export type ProjectCategoryService = {
-  getState(): Promise<ProjectCategoryState>;
+  getState(
+    options?: {
+      readonly batchRecords?: boolean;
+      readonly signal?: AbortSignal;
+    },
+  ): Promise<ProjectCategoryState>;
   commitProject(
     command: ProjectOrganizationCommand,
     options?: { readonly confirmed?: boolean },
@@ -361,8 +403,9 @@ export function createProjectCategoryService(
   const readStateInTransaction = async (
     transaction: OrganizationTransaction,
     ensureSystemCategory: boolean,
+    batchRecords = false,
   ): Promise<ProjectCategoryState> => {
-    const records = await readRecords(transaction);
+    const records = await readRecords(transaction, batchRecords);
     let categories = records.categories;
     if (
       !categories.some((category) => category.id === UNCATEGORIZED_CATEGORY_ID)
@@ -898,10 +941,12 @@ export function createProjectCategoryService(
   };
 
   return {
-    getState: () =>
+    getState: (options) =>
       store.transaction(
         "readwrite",
-        (transaction) => readStateInTransaction(transaction, true),
+        (transaction) =>
+          readStateInTransaction(transaction, true, options?.batchRecords),
+        options?.signal ? { signal: options.signal } : undefined,
       ),
     commitProject,
     setProjectDefaultCurrency,

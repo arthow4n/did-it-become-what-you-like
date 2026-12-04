@@ -1046,12 +1046,14 @@ Deno.test(
           mismatches: [],
         };
         let abortCount = 0;
+        let providerStarts = 0;
         let resolveExtraction: (() => void) | undefined;
         let lastImageRef: ReceiptImageRef | undefined;
         const ai: ReceiptAiPort = {
           listModels: () => Promise.resolve([model]),
           extractReceipt: (_request, options) =>
             new Promise((resolve, reject) => {
+              providerStarts += 1;
               const signal = options?.signal;
               const onAbort = () => {
                 abortCount += 1;
@@ -1131,6 +1133,7 @@ Deno.test(
         await waitFor(() =>
           assert(view.getByRole("button", { name: "Cancel scan" }))
         );
+        await waitFor(() => assert(providerStarts === 1));
         fireEvent.click(view.getByRole("button", { name: "Close" }));
         await waitFor(() => assert(closed === 1));
         resolveExtraction?.();
@@ -1183,6 +1186,7 @@ Deno.test(
         await waitFor(() =>
           assert(remountedView.getByRole("button", { name: "Cancel scan" }))
         );
+        await waitFor(() => assert(providerStarts === 2));
         remounted.unmount();
         await waitFor(() => assert(abortCount === 2));
         assert(lastImageRef !== undefined);
@@ -1232,11 +1236,13 @@ Deno.test(
           mismatches: [],
         };
         let abortCount = 0;
+        let providerStarts = 0;
         let resolveExtraction: (() => void) | undefined;
         const ai: ReceiptAiPort = {
           listModels: () => Promise.resolve([model]),
           extractReceipt: (_request, options) =>
             new Promise((resolve, reject) => {
+              providerStarts += 1;
               const signal = options?.signal;
               const onAbort = () => {
                 abortCount += 1;
@@ -1312,6 +1318,7 @@ Deno.test(
           assert(view.getByRole("button", { name: "Cancel scan" }))
         );
 
+        await waitFor(() => assert(providerStarts === 1));
         // Click "Cancel scan" - this must NOT exit the scan scene
         fireEvent.click(view.getByRole("button", { name: "Cancel scan" }));
         await waitFor(() => assert(abortCount === 1));
@@ -1343,6 +1350,7 @@ Deno.test(
         await waitFor(() =>
           assert(view.getByRole("button", { name: "Cancel scan" }))
         );
+        await waitFor(() => assert(providerStarts === 2));
         resolveExtraction?.();
         await waitFor(() => assert(reviewed));
         assert(closed === 0);

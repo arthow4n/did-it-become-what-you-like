@@ -63,45 +63,47 @@ export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
     throw new Error("image bytes are not a JPEG");
   }
 
-  const kept: number[] = [0xff, 0xd8];
+  const kept = [bytes.subarray(0, 2)];
+  let keptLength = 2;
+  const keep = (start: number, end: number) => {
+    kept.push(bytes.subarray(start, end));
+    keptLength += end - start;
+  };
   let position = 2;
   while (position < bytes.length) {
     if (bytes[position] !== 0xff) throw new Error("JPEG marker is invalid");
     while (position < bytes.length && bytes[position] === 0xff) position += 1;
     if (position >= bytes.length) throw new Error("JPEG marker is truncated");
     const marker = bytes[position++];
+    const markerStart = position - 2;
 
     if (marker === 0xd9) {
-      kept.push(0xff, marker);
+      keep(markerStart, position);
       break;
     }
     if (marker === 0xda) {
-      const length = readJpegSegmentLength(bytes, position);
-      for (let index = position - 2; index < position + length; index += 1) {
-        kept.push(bytes[index]);
-      }
-      for (let index = position + length; index < bytes.length; index += 1) {
-        kept.push(bytes[index]);
-      }
+      readJpegSegmentLength(bytes, position);
+      keep(markerStart, bytes.length);
       break;
     }
 
     if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7)) {
-      kept.push(0xff, marker);
+      keep(markerStart, position);
       continue;
     }
 
     const length = readJpegSegmentLength(bytes, position);
-    if (!isMetadataJpegMarker(marker)) {
-      kept.push(0xff, marker);
-      for (let index = position; index < position + length; index += 1) {
-        kept.push(bytes[index]);
-      }
-    }
+    if (!isMetadataJpegMarker(marker)) keep(markerStart, position + length);
     position += length;
   }
 
-  return Uint8Array.from(kept);
+  const output = new Uint8Array(keptLength);
+  let offset = 0;
+  for (const segment of kept) {
+    output.set(segment, offset);
+    offset += segment.length;
+  }
+  return output;
 }
 
 const PNG_SIGNATURE = Uint8Array.from([

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import {
   compareExpenseTimelineEntries,
@@ -581,65 +581,13 @@ export function ExpensesScreen({
                 </EmptyState>
               )
               : (
-                <>
-                  <div data-expenses-list-heading tabIndex={-1}>
-                    <Heading size="sm">Expense list</Heading>
-                  </div>
-                  <div data-expenses-feed="true">
-                    <List label="Expenses">
-                      {expenseFeed.map((entry) =>
-                        entry.kind === "expense"
-                          ? (
-                            <ExpenseRow
-                              key={entry.item.id}
-                              expense={{
-                                ...expenseViewModel(entry.item),
-                                category:
-                                  categoryById.get(entry.item.categoryId) ??
-                                    entry.item.categoryId,
-                              }}
-                              onSelect={(id) => {
-                                const expense = state.expenses.find((
-                                  candidate,
-                                ) => candidate.id === id);
-                                if (expense) onEdit(expense);
-                              }}
-                            />
-                          )
-                          : (
-                            <li
-                              key={entry.group.id}
-                              data-receipt-group-id={entry.group.id}
-                            >
-                              <Card as="section">
-                                <ReceiptGroup
-                                  merchant={entry.group.receipt.merchant ??
-                                    "Receipt"}
-                                  date={entry.group.receipt.date}
-                                  lines={entry.group.lines.map((item) => ({
-                                    ...expenseViewModel(item),
-                                    category:
-                                      categoryById.get(item.categoryId) ??
-                                        item.categoryId,
-                                  }))}
-                                  total={{
-                                    amount: entry.group.total,
-                                    currency: entry.group.receipt.currency,
-                                  }}
-                                  defaultExpanded
-                                  onViewReceipt={() =>
-                                    onViewReceipt(entry.group.id)}
-                                  onSelectLine={(id) => {
-                                    onViewReceipt(entry.group.id, id);
-                                  }}
-                                />
-                              </Card>
-                            </li>
-                          )
-                      )}
-                    </List>
-                  </div>
-                </>
+                <ExpenseFeed
+                  entries={expenseFeed}
+                  categoryById={categoryById}
+                  expenses={state.expenses}
+                  onEdit={onEdit}
+                  onViewReceipt={onViewReceipt}
+                />
               )}
           </Stack>
         </ResponsiveGrid>
@@ -647,3 +595,76 @@ export function ExpensesScreen({
     </ContentContainer>
   );
 }
+
+const ExpenseFeed = memo(function ExpenseFeed({
+  entries,
+  categoryById,
+  expenses,
+  onEdit,
+  onViewReceipt,
+}: {
+  entries: readonly ExpenseFeedEntry[];
+  categoryById: ReadonlyMap<string, string>;
+  expenses: readonly Expense[];
+  onEdit: (expense: Expense) => void;
+  onViewReceipt: (receiptId: string, focusedLineId?: string) => void;
+}) {
+  return (
+    <>
+      <div data-expenses-list-heading tabIndex={-1}>
+        <Heading size="sm">Expense list</Heading>
+      </div>
+      <div data-expenses-feed="true">
+        <List label="Expenses">
+          {entries.map((entry) =>
+            entry.kind === "expense"
+              ? (
+                <ExpenseRow
+                  key={entry.item.id}
+                  expense={{
+                    ...expenseViewModel(entry.item),
+                    category: categoryById.get(entry.item.categoryId) ??
+                      entry.item.categoryId,
+                  }}
+                  onSelect={(id) => {
+                    const expense = expenses.find((
+                      candidate,
+                    ) => candidate.id === id);
+                    if (expense) onEdit(expense);
+                  }}
+                />
+              )
+              : (
+                <li
+                  key={entry.group.id}
+                  data-receipt-group-id={entry.group.id}
+                >
+                  <Card as="section">
+                    <ReceiptGroup
+                      merchant={entry.group.receipt.merchant ??
+                        "Receipt"}
+                      date={entry.group.receipt.date}
+                      lines={entry.group.lines.map((item) => ({
+                        ...expenseViewModel(item),
+                        category: categoryById.get(item.categoryId) ??
+                          item.categoryId,
+                      }))}
+                      total={{
+                        amount: entry.group.total,
+                        currency: entry.group.receipt.currency,
+                      }}
+                      defaultExpanded
+                      onViewReceipt={() => onViewReceipt(entry.group.id)}
+                      onSelectLine={(id) => {
+                        onViewReceipt(entry.group.id, id);
+                      }}
+                    />
+                  </Card>
+                </li>
+              )
+          )}
+        </List>
+      </div>
+    </>
+  );
+});

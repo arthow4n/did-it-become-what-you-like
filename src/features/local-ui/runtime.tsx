@@ -853,10 +853,14 @@ export function LocalUiRuntime(
                 onDirtyChange={handleWorkflowDirtyChange}
                 discardRequest={discardRequest}
                 onClosed={(status) => {
-                  if (status === "deleted") {
+                  if (
+                    status === "deleted" || (
+                      status === undefined && contentPath === "/expense/new"
+                    )
+                  ) {
                     sendShell({ type: "shell.repository.refresh" });
-                    setAppNotice("deleted.");
                   }
+                  if (status === "deleted") setAppNotice("deleted.");
                   setWorkflowDirty(false);
                   finishDirtyNavigation("/expenses");
                 }}

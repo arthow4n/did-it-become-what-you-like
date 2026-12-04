@@ -802,10 +802,19 @@ test("local UI expenses keeps project and sync status compact", async () => {
   });
 });
 
+async function seededManualRepository() {
+  const repository = createFakeLocalPort();
+  await repository.transaction("readwrite", async (tx) => {
+    await tx.put("records", project.id, project);
+    await tx.put("records", category.id, category);
+  });
+  return repository;
+}
+
 test("local UI manual saves notify when Drive authorization has expired", async () => {
   await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
     await withAriaDomGlobals(window, async () => {
-      const local = createFakeLocalPort();
+      const local = await seededManualRepository();
       const { service } = createTestService(state);
       let notices = 0;
       let closed = 0;
@@ -856,21 +865,24 @@ test("local UI manual saves notify when Drive authorization has expired", async 
 test("local UI locks manual controls while a save is in flight", async () => {
   await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
     await withAriaDomGlobals(window, async () => {
-      const local = createFakeLocalPort();
-      let deferCommit = false;
-      let releaseCommit!: (state: ProjectCategoryState) => void;
-      const pendingCommit = new Promise<ProjectCategoryState>((resolve) => {
+      const local = await seededManualRepository();
+      let releaseCommit!: () => void;
+      const pendingCommit = new Promise<void>((resolve) => {
         releaseCommit = resolve;
       });
-      const { service } = createTestService(
-        state,
-        () => deferCommit ? pendingCommit : Promise.resolve(state),
-      );
+      const repository: typeof local = {
+        ...local,
+        transaction: async (mode, work, options) => {
+          if (mode === "readwrite") await pendingCommit;
+          return local.transaction(mode, work, options);
+        },
+      };
+      const { service } = createTestService(state);
       let savedExpense: Expense | undefined;
       let closed = 0;
       render(
         createElement(ManualExpenseScreen, {
-          repository: local,
+          repository,
           service,
           state,
           request: { projectId: project.id },
@@ -885,7 +897,6 @@ test("local UI locks manual controls while a save is in flight", async () => {
       fireEvent.input(view.getByRole("textbox", { name: "Amount" }), {
         target: { value: "4" },
       });
-      deferCommit = true;
       fireEvent.click(view.getByRole("button", { name: "Save expense" }));
       await waitFor(() =>
         assert(
@@ -902,7 +913,7 @@ test("local UI locks manual controls while a save is in flight", async () => {
       if (closeButton) {
         assert((closeButton as HTMLButtonElement).disabled);
       }
-      releaseCommit(state);
+      releaseCommit();
       await waitFor(() => assert(savedExpense !== undefined && closed === 1));
     });
   });
@@ -911,7 +922,7 @@ test("local UI locks manual controls while a save is in flight", async () => {
 test("local UI exposes save failure retry without discarding input", async () => {
   await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
     await withAriaDomGlobals(window, async () => {
-      const local = createFakeLocalPort();
+      const local = await seededManualRepository();
       const { service } = createTestService(state);
       let savedExpense: Expense | undefined;
       let closed = 0;
@@ -946,7 +957,7 @@ test("local UI exposes save failure retry without discarding input", async () =>
 test("local UI keeps money back optional and exposes one save action", async () => {
   await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
     await withAriaDomGlobals(window, async () => {
-      const local = createFakeLocalPort();
+      const local = await seededManualRepository();
       const { service } = createTestService(state);
       let notices = 0;
       let savedExpense: Expense | undefined;

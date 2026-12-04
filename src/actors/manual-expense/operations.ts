@@ -6,9 +6,11 @@ import {
   type LocalPort,
 } from "../../adapters/ports/index.ts";
 import {
+  CategorySchema,
   type Expense,
   ExpenseSchema,
   PortableSettingsSchema,
+  ProjectSchema,
   StableIdSchema,
   UNCATEGORIZED_CATEGORY_ID,
 } from "../../domain/index.ts";
@@ -218,8 +220,7 @@ export async function commitExpense(
   dependencies: ManualExpenseDependencies,
   input: CommitManualExpenseInput,
 ): Promise<ExpenseCommitOutput> {
-  const state = await dependencies.organization.getState();
-  const validation = validateManualExpenseDraft(input.draft, state);
+  const validation = validateManualExpenseDraft(input.draft);
   if (!validation.valid) {
     throw adapterError("invalid-request", "manual-expense.commit");
   }
@@ -227,6 +228,19 @@ export async function commitExpense(
   const ids = dependencies.ids ?? defaultIds();
   let committed: Expense | null = null;
   await dependencies.local.transaction("readwrite", async (tx) => {
+    const project = ProjectSchema.safeParse(
+      await tx.get<JsonValue>("records", draft.projectId),
+    );
+    const category = CategorySchema.safeParse(
+      await tx.get<JsonValue>("records", draft.categoryId),
+    );
+    if (
+      !project.success || project.data.id !== draft.projectId ||
+      project.data.archived ||
+      !category.success || category.data.id !== draft.categoryId
+    ) {
+      throw adapterError("invalid-request", "manual-expense.commit");
+    }
     const existingValue = input.originalExpenseId === undefined
       ? undefined
       : await tx.get<JsonValue>("records", input.originalExpenseId);
@@ -252,7 +266,9 @@ export async function commitExpense(
       source: "manual",
     });
     await tx.put("records", expense.id, asJsonValue(expense));
-    await tx.delete("workflow-snapshots", input.key);
+    if (dependencies.draftStorage !== "memory") {
+      await tx.delete("workflow-snapshots", input.key);
+    }
     committed = expense;
   });
   if (committed === null) {

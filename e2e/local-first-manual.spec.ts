@@ -5,6 +5,9 @@ test.describe("local-first-manual journey", () => {
 
   test("local-first-manual saves a first local expense and restores it after reload", async ({ isolatedContext }) => {
     const page = await isolatedContext.newPage();
+    await page.clock.setFixedTime(
+      await page.evaluate(() => new Date().setHours(12, 0, 0, 0)),
+    );
     await page.goto("/");
 
     await expect(page.getByRole("heading", { name: "Start tracking expenses" }))
@@ -92,8 +95,8 @@ test.describe("local-first-manual journey", () => {
     await page.getByRole("button", { name: "Save expense" }).click();
     await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
       .toBeVisible();
-    // One read validates the commit; one shell refresh reconciles the saved data.
-    await expect.poll(recordReads).toBe(2);
+    // Commit validates the selected project and category by key. Only the shell refresh reads the history.
+    await expect.poll(recordReads).toBe(1);
     await page.getByRole("button", { name: "Manual" }).click();
     await expect(page.getByRole("heading", { name: "New expense", level: 1 }))
       .toBeVisible();
@@ -111,7 +114,7 @@ test.describe("local-first-manual journey", () => {
     await expect(page.getByText("Local market", { exact: true })).toBeVisible();
     await expect(page.getByText("Second market", { exact: true }))
       .toBeVisible();
-    await expect.poll(recordReads).toBe(2);
+    await expect.poll(recordReads).toBe(1);
     await expect(
       page.getByLabel("Expenses").getByText("SEK -12.50", { exact: true }),
     ).toBeVisible();
@@ -138,8 +141,8 @@ test.describe("local-first-manual journey", () => {
 
     await page.getByRole("button", { name: "Manual" }).click();
     await expect(page.getByRole("textbox", { name: "Amount" })).toBeVisible();
-    // Discard changes only clears the local draft; records did not change.
-    expect(await recordReads()).toBe(0);
+    // The discarded draft stays in memory. Refresh once to see writes from other tabs.
+    await expect.poll(recordReads).toBe(1);
     await page.getByRole("textbox", { name: "Amount" }).fill("3.00");
     await expect(page.getByRole("dialog", { name: "Unsaved changes" }))
       .toHaveCount(0);
@@ -154,5 +157,9 @@ test.describe("local-first-manual journey", () => {
     await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
       .toBeVisible();
     await expect(page.getByText("Local market", { exact: true })).toBeVisible();
+    await expect(page.getByText("Second market", { exact: true }))
+      .toBeVisible();
+    await expect(page.getByRole("group", { name: "Money summary" }))
+      .toContainText("SEK -19.75");
   });
 });

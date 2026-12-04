@@ -74,5 +74,16 @@
   "packageManager": "npm@11.9.0",
   "engines": {
     "node": ">=24.19.0 <25"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.0",
+    "workbox-build": {
+      "glob": "14.0.6"
+    },
+    "glob": {
+      "minimatch": "11.0.8"
+    },
+    "terser": "5.51.3",
+    "ws": "8.23.0"
   }
 }

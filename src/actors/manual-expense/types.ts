@@ -113,6 +113,7 @@ export type ManualExpenseDependencies = {
   readonly clock?: Pick<ClockPort, "now">;
   readonly ids?: Pick<IdPort, "next">;
   readonly expenseDayBoundary?: string;
+  readonly draftStorage?: "memory";
 };
 
 export type PersistedManualExpense = {

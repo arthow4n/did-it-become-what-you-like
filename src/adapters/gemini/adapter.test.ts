@@ -1038,3 +1038,50 @@ trailer
     "quota",
   );
 });
+
+test("gemini adapter: JPEG metadata stripping preserves the scan bytes verbatim", () => {
+  const scan = [
+    0xff,
+    0xda,
+    0x00,
+    0x02,
+    0x12,
+    0xff,
+    0x00,
+    0xe1,
+    0xff,
+    0xd0,
+    0x34,
+    0xff,
+    0xd9,
+  ];
+  const structuralSegment = [0xff, 0xdb, 0x00, 0x03, 0x44];
+  const bytes = Uint8Array.from([
+    0xff,
+    0xd8,
+    0xff,
+    0xe1,
+    0x00,
+    0x04,
+    0x45,
+    0x58,
+    ...structuralSegment,
+    0xff,
+    0xfe,
+    0x00,
+    0x03,
+    0x21,
+    ...scan,
+  ]);
+  const stripped = stripJpegMetadata(bytes);
+  assertEquals(
+    stripped,
+    Uint8Array.from([
+      0xff,
+      0xd8,
+      ...structuralSegment,
+      ...scan,
+    ]),
+  );
+  assert(stripped.buffer !== bytes.buffer);
+});

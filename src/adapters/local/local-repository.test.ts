@@ -1,3 +1,4 @@
+import { deepStrictEqual } from "node:assert/strict";
 import { test } from "vitest";
 import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 import {
@@ -5,6 +6,7 @@ import {
   LOCAL_DATABASE_VERSION,
   openLocalRepository,
 } from "./index.ts";
+import { createStores, PROJECTION_STORE, projectionId } from "./schema.ts";
 import { type AdapterError, isAdapterError } from "../ports/errors.ts";
 import {
   CURRENT_SCHEMA_VERSION,
@@ -606,4 +608,171 @@ test("local-repository: indexed matches are queued together with stable order an
     reads += 1;
     if (reads === 1) queueMicrotask(() => firstBatchReads = reads);
   });
+});
+
+test("local-repository: editing a record replaces only its projections and rolls back atomically", async () => {
+  let fail = false;
+  const operations: string[] = [];
+  await withRepository(async (repository) => {
+    await repository.transaction("readwrite", async (tx) => {
+      await tx.put("records", "expense-a", expense("expense-a"));
+      await tx.put("records", "expense-b", expense("expense-b"));
+    });
+    const byProject = (projectId: string) =>
+      repository.query("records", { index: "projectId", equals: projectId });
+    const move = (projectId: string) =>
+      repository.transaction(
+        "readwrite",
+        (tx) => tx.put("records", "expense-a", expense("expense-a", projectId)),
+      );
+
+    operations.length = 0;
+    await move("project-2");
+    assert(operations.includes("local.projection.keys"));
+    assert(!operations.includes("local.projection.list"));
+    assertEquals((await byProject("project-1")).map((entry) => entry.key), [
+      "expense-b",
+    ]);
+    assertEquals((await byProject("project-2")).map((entry) => entry.key), [
+      "expense-a",
+    ]);
+
+    const metadata = await repository.query("sync-metadata");
+    assert(
+      metadata.some((entry) =>
+        entry.key === "revision:records:expense-a" &&
+        (entry.value as { revision?: number }).revision === 2
+      ),
+    );
+    fail = true;
+    await rejectsWithCode(move("project-3"), "unknown");
+    assertEquals(await byProject("project-3"), []);
+    assertEquals((await byProject("project-2")).map((entry) => entry.key), [
+      "expense-a",
+    ]);
+    assertEquals(await repository.query("sync-metadata"), metadata);
+  }, (operation) => {
+    operations.push(operation);
+    if (fail && operation === "local.document.put") {
+      throw new Error(
+        "injected failure after projections and revisions changed",
+      );
+    }
+  });
+});
+
+test("local-repository: a committed document can be reused after rollback and concurrent writes", async () => {
+  let fail = false;
+  await withRepository(async (first, name) => {
+    // Both connections deliberately use the same clock. The stored bytes
+    // must identify the document even if the modification times match.
+    const second = await openLocalRepository({
+      databaseName: name,
+      indexedDB,
+      keyRange: IDBKeyRange,
+      now: () => "2026-08-24T02:40:00.000Z",
+    });
+    const save = (
+      repository: typeof first,
+      id: string,
+      projectId = "project-1",
+    ) =>
+      repository.transaction(
+        "readwrite",
+        (tx) => tx.put("records", id, expense(id, projectId)),
+      );
+    try {
+      await save(first, "expense-a");
+      fail = true;
+      await rejectsWithCode(
+        save(first, "expense-a", "failed-project"),
+        "unknown",
+      );
+      fail = false;
+      await save(first, "expense-b");
+
+      await Promise.all([
+        save(second, "expense-c"),
+        save(first, "expense-d"),
+      ]);
+      const reopened = await openLocalRepository({
+        databaseName: name,
+        indexedDB,
+      });
+      try {
+        const stored = (await reopened.query("records")).map(({ key, value }) =>
+          [JSON.stringify(["records", key]), value] as const
+        );
+        const document = await reopened.loadDocument();
+        assertEquals(
+          Object.keys(document.records).sort(),
+          stored.map(([key]) => key),
+        );
+        for (const [key, value] of stored) {
+          deepStrictEqual(document.records[key], value);
+        }
+        assertEquals(stored.map(([, value]) => value), [
+          expense("expense-a"),
+          expense("expense-b"),
+          expense("expense-c"),
+          expense("expense-d"),
+        ]);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      second.close();
+    }
+  }, (operation) => {
+    if (fail && operation === "local.document.put") throw new Error("rollback");
+  });
+});
+
+test("local-repository: v2 records and projections survive adding the record index", async () => {
+  const name = databaseName();
+  const stored = expense("expense-upgrade");
+  const open = indexedDB.open(name, 2);
+  open.onupgradeneeded = () => {
+    const tx = open.transaction!;
+    createStores(open.result, tx, 0);
+    const projections = tx.objectStore(PROJECTION_STORE);
+    projections.deleteIndex("by-record");
+    tx.objectStore("records").put({ key: stored.id, value: stored });
+    projections.put({
+      id: projectionId("records", "projectId", stored.projectId, stored.id),
+      collection: "records",
+      index: "projectId",
+      value: stored.projectId,
+      key: stored.id,
+    });
+  };
+  (await requestResult(open)).close();
+  const repo = await openLocalRepository({
+    databaseName: name,
+    indexedDB,
+    keyRange: IDBKeyRange,
+  });
+  try {
+    const byProject = (projectId: string) =>
+      repo.query("records", { index: "projectId", equals: projectId });
+    assertEquals(
+      (await byProject(stored.projectId)).map(({ value }) => value),
+      [stored],
+    );
+    await repo.transaction(
+      "readwrite",
+      (tx) =>
+        tx.put("records", stored.id, {
+          ...stored,
+          projectId: "project-upgraded",
+        }),
+    );
+    assertEquals(await byProject(stored.projectId), []);
+    assertEquals((await byProject("project-upgraded")).map(({ key }) => key), [
+      stored.id,
+    ]);
+  } finally {
+    repo.close();
+    await deleteLocalRepositoryDatabase(name, indexedDB);
+  }
 });

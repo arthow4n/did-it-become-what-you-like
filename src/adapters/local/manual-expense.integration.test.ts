@@ -159,3 +159,85 @@ test("manual-save integration: repository failure retains draft and retry commit
     }
   });
 });
+
+test("manual-save integration: a project archived after opening blocks the commit", async () => {
+  await withRepository(async (repository, service) => {
+    await service.commitProject({ type: "create", project });
+    const key = "workflow:integration-archive";
+    const actor = createActorFor(repository, service, key);
+    actor.send({ type: "expense.open" });
+    await waitForActorState(actor, "editing");
+    const draft = actor.getSnapshot().context.draft;
+    assert(draft !== null);
+    actor.send({ type: "expense.change", draft: { ...draft, amount: "2.00" } });
+    await waitForActorState(actor, "editing");
+
+    await repository.transaction(
+      "readwrite",
+      (tx) => tx.put("records", project.id, { ...project, archived: true }),
+    );
+    actor.send({ type: "expense.submit" });
+    await waitForActorState(actor, "saveFailed");
+    assertEquals(actor.getSnapshot().context.draft?.amount, "2.00");
+    assertEquals((await service.getState()).expenses, []);
+    actor.stop();
+  });
+});
+
+test("manual-save integration: a new in-memory form leaves a legacy draft untouched", async () => {
+  await withRepository(async (repository, service) => {
+    await service.commitProject({ type: "create", project });
+    const key = "workflow:manual-expense";
+    const legacy = {
+      version: 1,
+      kind: "manual-expense-draft",
+      revision: 3,
+      draft: {
+        projectId: project.id,
+        categoryId: UNCATEGORIZED_CATEGORY_ID,
+        date: "2026-08-24",
+        amount: "10",
+        currency: "SEK",
+        description: "Existing draft",
+        direction: "spent",
+      },
+    };
+    await repository.transaction(
+      "readwrite",
+      (tx) => tx.put("workflow-snapshots", key, legacy),
+    );
+    const machine = createManualExpenseMachine({
+      local: repository,
+      organization: service,
+      draftStorage: "memory",
+    });
+    const discard = createActor(machine, {
+      input: {
+        request: {
+          initialDraft: { ...legacy.draft, amount: "2", direction: "spent" },
+        },
+      },
+    }).start();
+    discard.send({ type: "expense.discard" });
+    discard.send({ type: "expense.confirm-discard" });
+    await waitForActorState(discard, "discarded");
+    discard.stop();
+
+    const save = createActor(machine, {
+      input: {
+        request: {
+          initialDraft: { ...legacy.draft, amount: "3", direction: "spent" },
+        },
+      },
+    }).start();
+    save.send({ type: "expense.submit" });
+    await waitForActorState(save, "saved");
+    const entry = await repository.transaction(
+      "readonly",
+      (tx) => tx.get("workflow-snapshots", key),
+    );
+    assertEquals(entry, legacy);
+    assertEquals((await service.getState()).expenses[0]?.amount, "-3");
+    save.stop();
+  });
+});

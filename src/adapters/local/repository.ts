@@ -32,7 +32,7 @@ import {
   BACKUP_STORE,
   datasetRecords,
   defaultDeviceId,
-  deleteProjectionsForValue,
+  deleteProjections,
   DOCUMENT_STORE,
   documentBytes,
   documentFromEntries,
@@ -452,13 +452,12 @@ export class IndexedDbLocalRepository implements LocalRepository {
     if (collection === RECORD_STORE) {
       await this.backupCurrent(transaction, context);
     }
-    const { revision, previousValue: previousRevisionValue } =
-      await readRevision(
-        transaction,
-        collection,
-        key,
-        this.options,
-      );
+    const { revision } = await readRevision(
+      transaction,
+      collection,
+      key,
+      this.options,
+    );
     const recordedAt = this.now();
     const revisionValue: LocalRevision = {
       type: "local-revision",
@@ -469,24 +468,16 @@ export class IndexedDbLocalRepository implements LocalRepository {
       recordedAt,
     };
     const store = transaction.objectStore(publicStore(collection));
-    const previousEntry = revision > 1
-      ? await request(
-        store.get(key),
-        "local.projection.previous-get",
-        this.options.beforeRequest,
-      ) as StoredEntry | undefined
-      : undefined;
     const entry: StoredEntry = { key, value: cloneJson(value) };
     await request(
       store.put(entry),
       "local.value.put",
       this.options.beforeRequest,
     );
-    await deleteProjectionsForValue(
+    await deleteProjections(
       transaction,
       collection,
       key,
-      previousEntry?.value,
       this.options,
     );
     await writeProjection(transaction, collection, key, value, this.options);
@@ -500,11 +491,10 @@ export class IndexedDbLocalRepository implements LocalRepository {
       "local.revision.put",
       this.options.beforeRequest,
     );
-    await deleteProjectionsForValue(
+    await deleteProjections(
       transaction,
       SYNC_METADATA_STORE,
       revisionKey(collection, key),
-      previousRevisionValue,
       this.options,
     );
     await writeProjection(
@@ -537,13 +527,12 @@ export class IndexedDbLocalRepository implements LocalRepository {
     if (collection === RECORD_STORE) {
       await this.backupCurrent(transaction, context);
     }
-    const { revision, previousValue: previousRevisionValue } =
-      await readRevision(
-        transaction,
-        collection,
-        key,
-        this.options,
-      );
+    const { revision } = await readRevision(
+      transaction,
+      collection,
+      key,
+      this.options,
+    );
     const deletedAt = this.now();
     const tombstone: LocalTombstone = {
       type: "local-tombstone",
@@ -554,23 +543,15 @@ export class IndexedDbLocalRepository implements LocalRepository {
       deletedAt,
     };
     const store = transaction.objectStore(publicStore(collection));
-    const previousEntry = revision > 1
-      ? await request(
-        store.get(key),
-        "local.projection.previous-get",
-        this.options.beforeRequest,
-      ) as StoredEntry | undefined
-      : undefined;
     await request(
       store.delete(key),
       "local.value.delete",
       this.options.beforeRequest,
     );
-    await deleteProjectionsForValue(
+    await deleteProjections(
       transaction,
       collection,
       key,
-      previousEntry?.value,
       this.options,
     );
     await request(
@@ -598,11 +579,10 @@ export class IndexedDbLocalRepository implements LocalRepository {
       deviceId: this.deviceId,
       recordedAt: deletedAt,
     };
-    await deleteProjectionsForValue(
+    await deleteProjections(
       transaction,
       SYNC_METADATA_STORE,
       revisionKey(collection, key),
-      previousRevisionValue,
       this.options,
     );
     await writeProjection(
@@ -613,13 +593,6 @@ export class IndexedDbLocalRepository implements LocalRepository {
       this.options,
     );
     const syncStore = transaction.objectStore(SYNC_METADATA_STORE);
-    const previousTombstone = revision > 1
-      ? await request(
-        syncStore.get(tombstoneKey(collection, key)),
-        "local.projection.previous-get",
-        this.options.beforeRequest,
-      ) as StoredEntry | undefined
-      : undefined;
     await request(
       syncStore.put(
         {
@@ -630,11 +603,10 @@ export class IndexedDbLocalRepository implements LocalRepository {
       "local.tombstone.put",
       this.options.beforeRequest,
     );
-    await deleteProjectionsForValue(
+    await deleteProjections(
       transaction,
       SYNC_METADATA_STORE,
       tombstoneKey(collection, key),
-      previousTombstone?.value,
       this.options,
     );
     await writeProjection(

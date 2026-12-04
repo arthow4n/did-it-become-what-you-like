@@ -31,51 +31,13 @@ export function dependencyVersions(lock: PackageLock) {
   return versions;
 }
 
-export function classifyAdvisories(
-  versions: Record<string, string[]>,
-  response: unknown,
-) {
+export function classifyAdvisories(response: unknown): string[] {
   const advisories: AdvisoryResponse = responseSchema.parse(response);
-  const blocked: string[] = [];
-  const accepted: string[] = [];
-  for (const [name, findings] of Object.entries(advisories)) {
-    for (const advisory of findings) {
-      const message =
-        `${name}: ${advisory.title} (${advisory.severity}) ${advisory.url}`;
-      // Unpatched build-tool dependencies of vite-plugin-pwa -> workbox-build.
-      // None of these packages enter the browser runtime bundle, and none process
-      // attacker-controlled input at build time. Remove exceptions when upstream ships
-      // patched releases.
-      const isAcceptedDeepmerge = name === "deepmerge" &&
-        versions[name]?.length === 1 && versions[name][0] === "4.3.1" &&
-        advisory.severity === "low" &&
-        advisory.url ===
-          "https://github.com/advisories/GHSA-gcqx-w48m-w2h4";
-      const isAcceptedGlob = name === "glob" &&
-        versions[name]?.length === 1 && versions[name][0] === "11.1.0" &&
-        advisory.severity === "moderate" &&
-        advisory.url ===
-          "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4";
-      const isAcceptedMinimatch = name === "minimatch" &&
-        versions[name]?.length === 2 &&
-        versions[name]?.includes("10.2.6") &&
-        versions[name]?.includes("5.1.9") &&
-        advisory.severity === "moderate" &&
-        advisory.url ===
-          "https://github.com/advisories/GHSA-g3hv-75wg-m249";
-      // All callers use project-owned glob patterns during build and testing.
-      const isAcceptedPicomatch = name === "picomatch" &&
-        versions[name]?.length === 1 && versions[name][0] === "4.0.7" &&
-        advisory.severity === "high" &&
-        advisory.url === "https://github.com/advisories/GHSA-fc5q-39xc-vjpf";
-      const acceptedBuildToolFinding = isAcceptedDeepmerge ||
-        isAcceptedGlob ||
-        isAcceptedMinimatch ||
-        isAcceptedPicomatch;
-      (acceptedBuildToolFinding ? accepted : blocked).push(message);
-    }
-  }
-  return { blocked, accepted };
+  return Object.entries(advisories).flatMap(([name, findings]) =>
+    findings.map((advisory) =>
+      `${name}: ${advisory.title} (${advisory.severity}) ${advisory.url}`
+    )
+  );
 }
 
 export async function auditDependencies(
@@ -97,19 +59,16 @@ export async function auditDependencies(
       `Dependency audit registry failed: HTTP ${response.status}`,
     );
   }
-  return classifyAdvisories(versions, await response.json());
+  return classifyAdvisories(await response.json());
 }
 
 if (import.meta.main) {
   const lock = JSON.parse(await readFile("package-lock.json", "utf8"));
-  const { blocked, accepted } = await auditDependencies(lock);
-  for (const finding of accepted) {
-    console.log(`Accepted build-tool exception: ${finding}`);
-  }
+  const blocked = await auditDependencies(lock);
   for (const finding of blocked) console.error(finding);
   if (blocked.length) {
     console.error(`Dependency audit failed: ${blocked.length} advisories.`);
     process.exit(1);
   }
-  console.log("Dependency audit passed; no unaccepted advisories.");
+  console.log("Dependency audit passed; no known advisories.");
 }

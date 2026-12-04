@@ -24,7 +24,7 @@ import {
 } from "../../domain/index.ts";
 
 export const LOCAL_DATABASE_NAME = "did-it-become-what-you-like";
-export const LOCAL_DATABASE_VERSION = 2;
+export const LOCAL_DATABASE_VERSION = 3;
 export const LOCAL_DOCUMENT_KEY = "current";
 export const LOCAL_SCHEMA_VERSION = 1;
 
@@ -286,7 +286,11 @@ export function idbDone(
   });
 }
 
-export function createStores(database: IDBDatabase, oldVersion: number): void {
+export function createStores(
+  database: IDBDatabase,
+  transaction: IDBTransaction,
+  oldVersion: number,
+): void {
   if (oldVersion < 1) {
     for (const storeName of PUBLIC_STORES) {
       database.createObjectStore(storeName, { keyPath: "key" });
@@ -309,6 +313,13 @@ export function createStores(database: IDBDatabase, oldVersion: number): void {
       keyPath: "id",
     });
     backups.createIndex("by-sequence", "sequence", { unique: true });
+  }
+  if (oldVersion < 3) {
+    transaction.objectStore(PROJECTION_STORE).createIndex(
+      "by-record",
+      ["collection", "key"],
+      { unique: false },
+    );
   }
 }
 
@@ -333,9 +344,11 @@ export function openDatabase(
       try {
         createStores(
           openRequest.result,
+          openRequest.transaction!,
           (event as IDBVersionChangeEvent).oldVersion,
         );
       } catch (error) {
+        openRequest.transaction?.abort();
         reject(mapAdapterError(error, "local.database.migrate"));
       }
     };
@@ -472,27 +485,6 @@ export async function writeProjection(
   }
 }
 
-export async function deleteProjectionsForValue(
-  transaction: IDBTransaction,
-  collection: LocalCollection,
-  key: string,
-  previousValue: JsonValue | undefined,
-  options: LocalRepositoryOptions,
-): Promise<void> {
-  const object = toJsonObject(previousValue);
-  if (!object) return;
-  const store = transaction.objectStore(PROJECTION_STORE);
-  for (const [index] of Object.entries(object)) {
-    const scalar = projectionValue(previousValue as JsonValue, index);
-    if (scalar === undefined) continue;
-    await request(
-      store.delete(projectionId(collection, index, scalar, key)),
-      "local.projection.delete",
-      options.beforeRequest,
-    );
-  }
-}
-
 export async function deleteProjections(
   transaction: IDBTransaction,
   collection: LocalCollection,
@@ -500,19 +492,17 @@ export async function deleteProjections(
   options: LocalRepositoryOptions,
 ): Promise<void> {
   const store = transaction.objectStore(PROJECTION_STORE);
-  const entries = await request(
-    store.index("by-collection").getAll(collection),
-    "local.projection.list",
+  const ids = await request(
+    store.index("by-record").getAllKeys([collection, key]),
+    "local.projection.keys",
     options.beforeRequest,
-  ) as ProjectionEntry[];
-  for (const entry of entries) {
-    if (entry.key === key) {
-      await request(
-        store.delete(entry.id),
-        "local.projection.delete",
-        options.beforeRequest,
-      );
-    }
+  );
+  for (const id of ids) {
+    await request(
+      store.delete(id),
+      "local.projection.delete",
+      options.beforeRequest,
+    );
   }
 }
 

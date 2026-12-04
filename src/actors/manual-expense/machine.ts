@@ -825,15 +825,21 @@ export function createManualExpenseMachine(
       openExpense: fromPromise((
         { input }: { input: ManualExpenseOpenRequest },
       ) => openExpense(dependencies, input)),
-      persistDraft: fromPromise(({ input }: { input: PersistDraftInput }) =>
-        persistDraft(dependencies.local, input)
+      persistDraft: fromPromise(
+        async ({ input }: { input: PersistDraftInput }) => {
+          if (dependencies.draftStorage !== "memory") {
+            await persistDraft(dependencies.local, input);
+          }
+        },
       ),
       commitExpense: fromPromise((
         { input }: { input: CommitManualExpenseInput },
       ) => commitExpense(dependencies, input)),
-      clearDraft: fromPromise(({ input }: { input: ClearDraftInput }) =>
-        clearDraft(dependencies.local, input)
-      ),
+      clearDraft: fromPromise(async ({ input }: { input: ClearDraftInput }) => {
+        if (dependencies.draftStorage !== "memory") {
+          await clearDraft(dependencies.local, input);
+        }
+      }),
       deleteExpense: fromPromise((
         { input }: { input: DeleteManualExpenseInput },
       ) => deleteExpense(dependencies.local, input)),

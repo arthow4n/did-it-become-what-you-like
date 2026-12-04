@@ -196,8 +196,9 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
         local: repository,
         organization: service,
         expenseDayBoundary,
+        draftStorage: request.expense ? undefined : "memory",
       }),
-    [repository, service, expenseDayBoundary, machineKey],
+    [repository, service, expenseDayBoundary, machineKey, request.expense],
   );
   const actor = useActorRef(machine, {
     input: { persistenceKey, request: effectiveRequest },

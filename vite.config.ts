@@ -33,6 +33,8 @@ export default defineConfig({
   define: {
     __APP_COMMIT__: JSON.stringify(buildCommit()),
   },
+  // The sync worker imports Automerge, which initializes WASM with top-level await.
+  worker: { format: "es" },
   optimizeDeps: {
     // Automerge's bundled WASM entrypoint must remain a native Vite module;
     // the dependency optimizer's generated wrapper throws during browser init.

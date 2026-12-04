@@ -159,6 +159,13 @@ export class IndexedDbLocalRepository implements LocalRepository {
     }
   }
 
+  /** A peer connection to the app's already initialized database. */
+  static async connect(databaseName: string, deviceId: string) {
+    const name = safeDatabaseName(databaseName);
+    const database = await openDatabase(indexedDB, name, undefined, false);
+    return new IndexedDbLocalRepository(database, { databaseName, deviceId });
+  }
+
   private ensureOpen(): void {
     if (this.closed) throw adapterError("unavailable", "local.database.closed");
   }

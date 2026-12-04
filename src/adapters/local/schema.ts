@@ -328,6 +328,7 @@ export function openDatabase(
   factory: IDBFactory,
   name: string,
   beforeRequest?: (operation: string) => void,
+  allowUpgrade = true,
 ): Promise<IDBDatabase> {
   let openRequest: IDBOpenDBRequest;
   try {
@@ -342,6 +343,10 @@ export function openDatabase(
   }
   return new Promise<IDBDatabase>((resolve, reject) => {
     openRequest.onupgradeneeded = (event) => {
+      if (!allowUpgrade) {
+        openRequest.transaction?.abort();
+        return;
+      }
       try {
         createStores(
           openRequest.result,

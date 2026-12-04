@@ -22,7 +22,9 @@ import {
   type KnownDeviceProjection,
 } from "../../adapters/sync/device-registry.ts";
 import {
-  type CausalExchangeResult,
+  type CausalExchangeOptions,
+  type CausalExchangeStatus,
+  causalExchangeStatus,
   rebuildPersistedCausalState,
   runCausalExchange,
 } from "../../adapters/sync/coordinator.ts";
@@ -30,6 +32,10 @@ import {
 export type SyncActorDependencies = {
   readonly local: LocalPort;
   readonly causal: CausalSyncPort;
+  readonly runExchange?: (
+    input: CausalExchangeOptions,
+    options?: OperationOptions,
+  ) => Promise<CausalExchangeStatus>;
   readonly recovery?: CausalSyncRecoveryPort;
   readonly rebuildLocalCausalState?: (
     options?: OperationOptions,
@@ -158,7 +164,7 @@ export function createSyncMachine(dependencies: SyncActorDependencies) {
         async ({ input, signal }: {
           input: SyncActorDependencies;
           signal: AbortSignal;
-        }): Promise<CausalExchangeResult> => {
+        }): Promise<CausalExchangeStatus> => {
           const device = input.registry.portableDevices().find((entry) =>
             entry.id === input.deviceId
           );
@@ -169,7 +175,10 @@ export function createSyncMachine(dependencies: SyncActorDependencies) {
           ) {
             await input.registry.touch();
           }
-          const result = await runCausalExchange(
+          const exchange = input.runExchange ??
+            (async (request, options) =>
+              causalExchangeStatus(await runCausalExchange(request, options)));
+          const result = await exchange(
             {
               local: input.local,
               remote: input.causal,
@@ -180,7 +189,7 @@ export function createSyncMachine(dependencies: SyncActorDependencies) {
             },
             { signal },
           );
-          await input.registry.merge(result.snapshot.dataset.devices);
+          await input.registry.merge(result.devices);
           return result;
         },
       ),
@@ -684,6 +693,7 @@ export async function hydrateSyncDependencies(
 export function createDefaultSyncDependencies(input: {
   readonly local: LocalPort;
   readonly causal: CausalSyncPort;
+  readonly runExchange?: SyncActorDependencies["runExchange"];
   readonly recovery?: CausalSyncRecoveryPort;
   readonly rebuildLocalCausalState?: (
     options?: OperationOptions,

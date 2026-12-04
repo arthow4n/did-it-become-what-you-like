@@ -44,6 +44,24 @@ export type CausalExchangeResult = {
   readonly pushedChangeIds: readonly StableId[];
 };
 
+export type CausalExchangeStatus =
+  & Pick<
+    CausalExchangeResult,
+    "lastSyncedAt" | "pendingChangeCount" | "conflicts"
+  >
+  & { readonly devices: readonly Device[] };
+
+export function causalExchangeStatus(
+  result: CausalExchangeResult,
+): CausalExchangeStatus {
+  return {
+    lastSyncedAt: result.lastSyncedAt,
+    pendingChangeCount: result.pendingChangeCount,
+    conflicts: result.conflicts,
+    devices: result.snapshot.dataset.devices,
+  };
+}
+
 function asJsonValue(value: unknown): JsonValue {
   return value as JsonValue;
 }

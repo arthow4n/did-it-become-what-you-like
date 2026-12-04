@@ -55,6 +55,7 @@ import {
   type LocalRepository,
 } from "../adapters/local/index.ts";
 import { runCausalExchange } from "../adapters/sync/coordinator.ts";
+import { runBrowserCausalExchange } from "../adapters/sync/exchange-worker.ts";
 import { StableIdSchema } from "../domain/index.ts";
 import {
   clearDeleteEverywhereProgress,
@@ -264,6 +265,15 @@ export function SyncPortabilityRuntime({
       createDefaultSyncDependencies({
         local: repository,
         causal,
+        runExchange: (input, options) =>
+          runBrowserCausalExchange(
+            input,
+            repository.databaseName,
+            runtimeBoundary.causal === undefined
+              ? driveAdapter ?? undefined
+              : undefined,
+            options,
+          ),
         recovery: runtimeBoundary.recovery ??
           ("resetRemoteSyncFile" in causal
             ? causal as CausalSyncRecoveryPort
@@ -275,7 +285,14 @@ export function SyncPortabilityRuntime({
           ? "offline"
           : "online",
       }),
-    [causal, ids, repository, runtimeBoundary.recovery],
+    [
+      causal,
+      driveAdapter,
+      ids,
+      repository,
+      runtimeBoundary.causal,
+      runtimeBoundary.recovery,
+    ],
   );
   const importAdapter = useMemo(
     () =>

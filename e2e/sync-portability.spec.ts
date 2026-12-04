@@ -3,13 +3,30 @@ import type { Page } from "@playwright/test";
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
+type PendingDriveFixture = {
+  releaseFirstRead?: () => void;
+  attemptedBody?: string;
+  uploadedBody?: string;
+};
+const fixtureKey = "__DID_IT_DRIVE_TEST_FIXTURE__";
+
 const BOUNDARY_KEY = "__DID_IT_BECAME_WHAT_YOU_LIKE_SYNC_BOUNDARY__";
 
 async function installFakeDrive(
   page: Page,
-  options: { readonly withConflict?: boolean } = {},
+  options: {
+    readonly withConflict?: boolean;
+    readonly pauseAndFailFirstExchange?: boolean;
+  } = {},
 ): Promise<void> {
-  await page.addInitScript(({ boundaryKey, withConflict }) => {
+  const config = {
+    boundaryKey: BOUNDARY_KEY,
+    fixtureKey,
+    pauseAndFail: options.pauseAndFailFirstExchange === true,
+    withConflict: options.withConflict === true,
+  };
+  await page.addInitScript((config) => {
+    const { boundaryKey, fixtureKey, withConflict, pauseAndFail } = config;
     // This fixture exercises the injected browser authorization boundary, not
     // the persisted-session server redirect.
     localStorage.setItem("did_it_drive_connection_mode", "direct");
@@ -17,6 +34,9 @@ async function installFakeDrive(
     let authorized = false;
     let writeCount = 0;
     let conflictReturned = false;
+    let firstRead = true;
+    let firstWrite = true;
+    const testFixture: PendingDriveFixture = {};
     const files = new Map<string, {
       readonly id: string;
       readonly name: string;
@@ -115,12 +135,25 @@ async function installFakeDrive(
       deleteEverywhere: () => Promise.resolve(),
       readRetirementMarker: () => Promise.resolve(undefined),
       listAppData: () => Promise.resolve([...files.values()]),
-      readAppData: (name: string) => Promise.resolve(files.get(name)),
+      readAppData: (name: string) => {
+        if (pauseAndFail && firstRead) {
+          firstRead = false;
+          return new Promise<ReturnType<typeof files.get>>((resolve) => {
+            testFixture.releaseFirstRead = () => resolve(files.get(name));
+          });
+        }
+        return Promise.resolve(files.get(name));
+      },
       writeAppData: (request: {
         readonly name: string;
         readonly body: string;
         readonly expectedEtag?: string;
       }) => {
+        if (pauseAndFail && firstWrite) {
+          firstWrite = false;
+          testFixture.attemptedBody = request.body;
+          return Promise.reject({ code: "unavailable" });
+        }
         const current = files.get(request.name);
         if (
           request.expectedEtag !== undefined &&
@@ -137,6 +170,7 @@ async function installFakeDrive(
           updatedAt: new Date().toISOString(),
         };
         files.set(request.name, file);
+        testFixture.uploadedBody = file.body;
         return Promise.resolve(file);
       },
       deleteAppData: (name: string) => {
@@ -145,11 +179,9 @@ async function installFakeDrive(
       },
     };
     const globals = globalThis as unknown as Record<string, unknown>;
-    globals[boundaryKey] = { drive, causal };
-  }, {
-    boundaryKey: BOUNDARY_KEY,
-    withConflict: options.withConflict === true,
-  });
+    globals[boundaryKey] = pauseAndFail ? { drive } : { drive, causal };
+    if (pauseAndFail) globals[fixtureKey] = testFixture;
+  }, config);
 }
 
 async function createProject(page: Page, name: string): Promise<void> {
@@ -217,4 +249,78 @@ test("conflict-resolution routes field candidates and clears the global banner o
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByText("Connected account")).toBeVisible();
   await expect(page.getByText("Conflicts need review")).toHaveCount(0);
+});
+
+test("background sync retries a failed Drive upload and retains a concurrent local expense", async ({ isolatedContext }) => {
+  test.setTimeout(60_000);
+  const synced = await isolatedContext.newPage();
+  await installFakeDrive(synced, { pauseAndFailFirstExchange: true });
+  await createProject(synced, "Concurrent project");
+  await synced.goto("/#/settings/sync");
+
+  // The second page shares IndexedDB but has no Drive boundary installed.
+  const writer = await isolatedContext.newPage();
+  await writer.goto("/#/expenses");
+  await writer.getByRole("button", { name: "Manual" }).click();
+  await writer.getByRole("textbox", { name: "Amount" }).fill("12.50");
+  const currency = writer.getByRole("combobox", {
+    name: "Currency",
+    exact: true,
+  });
+  await currency.click();
+  await currency.fill("SEK");
+  await writer.getByRole("option", { name: "SEK", exact: true }).click();
+  await writer.getByRole("searchbox", { name: "Merchant" }).fill(
+    "Concurrent market",
+  );
+
+  const workers: string[] = [];
+  synced.on("worker", (worker) => workers.push(worker.url()));
+  await synced.getByRole("button", { name: "Connect Google Drive" }).click();
+  await synced.waitForFunction(
+    (key) =>
+      typeof (globalThis as unknown as Record<string, PendingDriveFixture>)[key]
+        ?.releaseFirstRead === "function",
+    fixtureKey,
+  );
+  expect(workers.some((url) => url.includes("exchange.worker"))).toBe(true);
+  await writer.getByRole("button", { name: "Save expense" }).click();
+  await expect(writer.getByText("Concurrent market", { exact: true }))
+    .toBeVisible();
+
+  await synced.evaluate((key) => {
+    (globalThis as unknown as Record<string, PendingDriveFixture>)[key]
+      .releaseFirstRead?.();
+  }, fixtureKey);
+  const retry = synced.getByRole("button", { name: "Retry synchronization" });
+  await expect(retry).toBeVisible();
+  const attempted = await synced.evaluate(
+    (key) =>
+      (globalThis as unknown as Record<string, PendingDriveFixture>)[key]
+        .attemptedBody,
+    fixtureKey,
+  );
+  expect(attempted).toContain("Concurrent market");
+  await retry.click();
+  await expect(synced.getByText("Status: Synced")).toBeVisible();
+  const uploaded = await synced.evaluate(
+    (key) =>
+      (globalThis as unknown as Record<string, PendingDriveFixture>)[key]
+        .uploadedBody,
+    fixtureKey,
+  );
+  expect(uploaded).toContain("Concurrent market");
+
+  await synced.goto("/#/expenses");
+  await expect(synced.getByText("Concurrent market", { exact: true }))
+    .toHaveCount(1);
+  await expect(synced.getByLabel("Money summary")).toContainText(
+    /Net spent · SEK\s*SEK -12\.50/,
+  );
+  await synced.reload();
+  await expect(synced.getByText("Concurrent market", { exact: true }))
+    .toHaveCount(1);
+  await expect(synced.getByLabel("Money summary")).toContainText(
+    /Net spent · SEK\s*SEK -12\.50/,
+  );
 });

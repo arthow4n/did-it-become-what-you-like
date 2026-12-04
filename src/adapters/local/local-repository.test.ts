@@ -1,6 +1,16 @@
 import { deepStrictEqual } from "node:assert/strict";
 import { test } from "vitest";
 import { createProjectCategoryService } from "../../domain/organization.ts";
+import { createFakeIdPort } from "../../test-support/fakes/ports.ts";
+import { runCausalExchange } from "../sync/coordinator.ts";
+import {
+  CAUSAL_STATE_KEY,
+  createDatasetChange,
+  createInMemoryCausalSyncPort,
+  initialCausalSnapshot,
+  readLocalDataset,
+  writeLocalDataset,
+} from "../sync/causal.ts";
 import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 import {
   deleteLocalRepositoryDatabase,
@@ -908,5 +918,60 @@ test("local-repository: a committed expense advances only the matching snapshot"
   }, (operation) => {
     if (operation === "local.records.batch") batches += 1;
     if (fail && operation === "local.document.put") throw new Error("rollback");
+  });
+});
+
+test("sync reconciliation rolls back records and causal metadata together", async () => {
+  let rejectCommit = false;
+  await withRepository(async (repository) => {
+    await writeLocalDataset(repository, datasetFixture());
+    const baseline = await readLocalDataset(repository);
+    const incoming = expense("expense-remote");
+    const dataset = { ...baseline, expenses: [...baseline.expenses, incoming] };
+    const base = initialCausalSnapshot(dataset);
+    const change = createDatasetChange({
+      id: "change-remote",
+      actorId: "device-remote",
+      sequence: 1,
+      parents: [],
+      dataset,
+    });
+    const transport = createInMemoryCausalSyncPort({
+      initialSnapshot: { ...base, heads: [change.id], changes: [change] },
+    });
+    const readMetadata = () =>
+      repository.transaction(
+        "readonly",
+        (tx) => tx.get("sync-metadata", CAUSAL_STATE_KEY),
+      );
+    let beforePull: Awaited<ReturnType<typeof readMetadata>>;
+    const exchange = {
+      local: repository,
+      remote: {
+        ...transport,
+        read: async () => {
+          beforePull = await readMetadata();
+          rejectCommit = true;
+          return transport.read();
+        },
+      },
+      deviceId: repository.deviceId,
+      ids: createFakeIdPort(repository.deviceId),
+      now: () => "2026-08-24T02:40:00.000Z",
+    };
+    await rejectsWithCode(runCausalExchange(exchange), "unknown");
+    assertEquals(await readLocalDataset(repository), baseline);
+    assertEquals(await readMetadata(), beforePull);
+    rejectCommit = false;
+    await runCausalExchange({ ...exchange, remote: transport });
+    const after = await readLocalDataset(repository);
+    assertEquals(after.expenses.filter(({ id }) => id === incoming.id), [
+      incoming,
+    ]);
+    assert(after.expenses.length === baseline.expenses.length + 1);
+  }, (operation) => {
+    if (rejectCommit && operation === "local.document.put") {
+      throw new Error("rollback sync");
+    }
   });
 });

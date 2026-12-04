@@ -834,7 +834,11 @@ export function createManualExpenseMachine(
       ),
       commitExpense: fromPromise((
         { input }: { input: CommitManualExpenseInput },
-      ) => commitExpense(dependencies, input)),
+      ) =>
+        input.originalExpenseId === undefined && dependencies.commitNewExpense
+          ? dependencies.commitNewExpense(input)
+          : commitExpense(dependencies, input)
+      ),
       clearDraft: fromPromise(async ({ input }: { input: ClearDraftInput }) => {
         if (dependencies.draftStorage !== "memory") {
           await clearDraft(dependencies.local, input);

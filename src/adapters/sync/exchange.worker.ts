@@ -1,7 +1,6 @@
-import { IndexedDbLocalRepository } from "../local/repository.ts";
+import { openVerifiedLocalPeer } from "../local/peer-connection.ts";
 import {
   AdapterError,
-  adapterError,
   type CausalSyncPort,
   throwIfAborted,
 } from "../ports/index.ts";
@@ -12,7 +11,6 @@ import {
   exchangeWorkerError,
   type ExchangeWorkerReply,
   type ExchangeWorkerRequest,
-  SYNC_DATABASE_ID_KEY,
 } from "./exchange-worker-protocol.ts";
 
 const controller = new AbortController();
@@ -34,19 +32,11 @@ function transport<T>(request: ExchangeTransportRequest): Promise<T> {
 async function run(
   input: Extract<ExchangeWorkerRequest, { type: "start" }>,
 ): Promise<void> {
-  const repository = await IndexedDbLocalRepository.connect(
-    input.databaseName,
-    input.deviceId,
+  const repository = await openVerifiedLocalPeer(
+    input.database,
+    { signal: controller.signal },
   );
   try {
-    const databaseId = await repository.transaction(
-      "readonly",
-      (tx) => tx.get("settings", SYNC_DATABASE_ID_KEY),
-      { signal: controller.signal },
-    );
-    if (databaseId !== input.databaseId) {
-      throw adapterError("unavailable", "sync.worker.database-changed");
-    }
     const remote: CausalSyncPort = input.transport === "drive"
       ? createDriveCausalSyncPort({
         drive: {
@@ -72,7 +62,7 @@ async function run(
     const result = await runCausalExchange({
       local: repository,
       remote,
-      deviceId: input.deviceId,
+      deviceId: input.database.deviceId,
       ids: { next: (kind) => `${kind}-${crypto.randomUUID()}` },
       now: () => new Date().toISOString(),
       deviceRecords: input.devices === undefined

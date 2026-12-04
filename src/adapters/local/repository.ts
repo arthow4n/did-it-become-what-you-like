@@ -115,6 +115,15 @@ export class IndexedDbLocalRepository implements LocalRepository {
     };
   }
 
+  private notifyRecordListeners(): void {
+    for (const listener of this.recordListeners) queueMicrotask(listener);
+  }
+
+  observePeerCommit(): void {
+    this.cachedDocument = undefined;
+    this.notifyRecordListeners();
+  }
+
   subscribeRecords(listener: () => void): () => void {
     this.recordListeners.add(listener);
     return () => {
@@ -797,7 +806,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
       if (recordsChanged && options?.origin !== "sync") {
         // A subscriber failure cannot turn an already committed save into a
         // reported transaction failure.
-        for (const listener of this.recordListeners) queueMicrotask(listener);
+        this.notifyRecordListeners();
       }
       return result;
     } catch (error) {

@@ -1,4 +1,4 @@
-import type { Device, StableId } from "../../domain/index.ts";
+import type { Device } from "../../domain/index.ts";
 import {
   type AdapterErrorJson,
   type CausalSyncPacket,
@@ -8,7 +8,7 @@ import {
 } from "../ports/index.ts";
 import type { CausalExchangeStatus } from "./coordinator.ts";
 
-export const SYNC_DATABASE_ID_KEY = "sync-worker-database-id";
+import type { PeerDatabaseIdentity } from "../local/peer-connection.ts";
 
 export type ExchangeTransportRequest =
   | { readonly type: "causal-read" }
@@ -26,9 +26,7 @@ export type ExchangeTransportRequest =
 export type ExchangeWorkerRequest =
   | {
     readonly type: "start";
-    readonly databaseName: string;
-    readonly databaseId: string;
-    readonly deviceId: StableId;
+    readonly database: PeerDatabaseIdentity;
     readonly devices?: readonly Device[];
     readonly transport: "drive" | "causal";
     readonly retry?: OperationOptions["retry"];

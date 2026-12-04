@@ -114,6 +114,9 @@ export type ManualExpenseDependencies = {
   readonly ids?: Pick<IdPort, "next">;
   readonly expenseDayBoundary?: string;
   readonly draftStorage?: "memory";
+  readonly commitNewExpense?: (
+    input: CommitManualExpenseInput,
+  ) => Promise<ExpenseCommitOutput>;
 };
 
 export type PersistedManualExpense = {

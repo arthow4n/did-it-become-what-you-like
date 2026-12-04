@@ -1,3 +1,4 @@
+import { identifyLocalDatabase } from "../local/peer-connection.ts";
 import type { DriveAdapter } from "../drive/index.ts";
 import {
   AdapterError,
@@ -17,7 +18,6 @@ import {
   exchangeWorkerError,
   type ExchangeWorkerReply,
   type ExchangeWorkerRequest,
-  SYNC_DATABASE_ID_KEY,
 } from "./exchange-worker-protocol.ts";
 
 function handleTransport(
@@ -66,16 +66,12 @@ export async function runBrowserCausalExchange(
     return causalExchangeStatus(await runCausalExchange(input, options));
   }
 
-  // The original connection establishes the identity. If the database was
-  // deleted and recreated while a worker was starting, the new database must
-  // not receive an exchange belonging to the old one.
-  const databaseId = await input.local.transaction("readwrite", async (tx) => {
-    const current = await tx.get("settings", SYNC_DATABASE_ID_KEY);
-    if (typeof current === "string") return current;
-    const id = crypto.randomUUID();
-    await tx.put("settings", SYNC_DATABASE_ID_KEY, id);
-    return id;
-  }, options);
+  const database = await identifyLocalDatabase(
+    input.local,
+    databaseName,
+    input.deviceId,
+    options,
+  );
   throwIfAborted(signal);
 
   let worker: Worker;
@@ -137,9 +133,7 @@ export async function runBrowserCausalExchange(
             throwIfAborted(signal);
             post({
               type: "start",
-              databaseName,
-              databaseId,
-              deviceId: input.deviceId,
+              database,
               devices: input.deviceRecords?.(),
               transport: drive === undefined ? "causal" : "drive",
               retry: options?.retry,

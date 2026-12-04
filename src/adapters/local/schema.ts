@@ -126,6 +126,7 @@ export type LocalRepository = LocalPort & {
   readonly deviceId: string;
   readonly recovery: LocalRecoveryState;
   subscribeRecords?(listener: () => void): () => void;
+  observePeerCommit?(): void;
   loadDocument(): Promise<Automerge.Doc<LocalDocument>>;
   rebuildProjections(options?: OperationOptions): Promise<void>;
   exportDataset(options?: OperationOptions): Promise<string>;

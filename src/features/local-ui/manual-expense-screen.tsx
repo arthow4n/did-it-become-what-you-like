@@ -1,3 +1,4 @@
+import type { ManualExpenseDependencies } from "../../actors/manual-expense/types.ts";
 import type { ExpenseCommitOutput } from "../../actors/contracts/index.ts";
 import { useActorRef, useSelector } from "@xstate/react";
 import type { ActorRefFrom, SnapshotFrom } from "xstate";
@@ -138,6 +139,7 @@ export function SavedExpenseCompletionScreen({
 }
 export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   repository,
+  commitNewExpense,
   service,
   state,
   request,
@@ -150,6 +152,7 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   expenseDayBoundary,
 }: {
   repository: LocalPort;
+  commitNewExpense?: ManualExpenseDependencies["commitNewExpense"];
   service: ProjectCategoryService;
   state: ProjectCategoryState;
   request: ManualExpenseOpenRequest;
@@ -201,8 +204,16 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
         organization: service,
         expenseDayBoundary,
         draftStorage: request.expense ? undefined : "memory",
+        commitNewExpense: request.expense ? undefined : commitNewExpense,
       }),
-    [repository, service, expenseDayBoundary, machineKey, request.expense],
+    [
+      repository,
+      service,
+      expenseDayBoundary,
+      machineKey,
+      request.expense,
+      commitNewExpense,
+    ],
   );
   const actor = useActorRef(machine, {
     input: { persistenceKey, request: effectiveRequest },

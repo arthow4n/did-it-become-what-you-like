@@ -8,6 +8,12 @@ test.describe("local-first-manual journey", () => {
     await page.clock.setFixedTime(
       await page.evaluate(() => new Date().setHours(12, 0, 0, 0)),
     );
+    const saveWorkers: string[] = [];
+    page.on("worker", (worker) => {
+      if (worker.url().includes("manual-save.worker")) {
+        saveWorkers.push(worker.url());
+      }
+    });
     await page.goto("/");
 
     await expect(page.getByRole("heading", { name: "Start tracking expenses" }))
@@ -149,6 +155,7 @@ test.describe("local-first-manual journey", () => {
       )
     ).toBeGreaterThan(0);
     expect(await recordReads()).toBe(0);
+    expect(saveWorkers).toHaveLength(1);
     await expect(
       page.getByLabel("Expenses").getByText("SEK -12.50", { exact: true }),
     ).toBeVisible();
@@ -218,4 +225,93 @@ test.describe("local-first-manual journey", () => {
     await find.fill("");
     await expect(feed.getByText("Local market", { exact: true })).toBeVisible();
   });
+});
+
+test.describe("manual worker failures", () => {
+  // Requests must reach the fault injector instead of the precache.
+  test.use({ serviceWorkers: "block" });
+  for (const fault of ["transaction", "reply"] as const) {
+    test(`manual save can retry a worker ${fault} failure without duplicating a row`, async ({ isolatedContext }) => {
+      const page = await isolatedContext.newPage();
+      let inject = true;
+      await page.route(
+        /^http:\/\/127\.0\.0\.1:5173\/.*\/manual-save\.worker(?:-[^/?]+)?\.(?:js|ts)(?:\?|$)/,
+        async (route) => {
+          if (!inject) {
+            await route.continue();
+            return;
+          }
+          inject = false;
+          const response = await route.fetch();
+          const injection = fault === "transaction"
+            ? `
+            const originalPut = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (...args) {
+              if (this.name === "repository-documents") {
+                throw new DOMException("fixture", "QuotaExceededError");
+              }
+              return Reflect.apply(originalPut, this, args);
+            };
+          `
+            : `
+            const emit = globalThis.postMessage.bind(globalThis);
+            globalThis.postMessage = (message) => emit(message.type === "saved"
+              ? { type: "failed", error: { code: "unavailable", operation: "manual-expense.worker" } }
+              : message);
+          `;
+          await route.fulfill({
+            status: response.status(),
+            contentType: "application/javascript",
+            headers: { "Cache-Control": "no-store" },
+            body: injection + await response.text(),
+          });
+        },
+      );
+
+      await page.goto("/");
+      await page.getByRole("button", { name: /Create first project/ }).click();
+      await page.getByRole("textbox", { name: "Project name" }).fill(
+        "Retry project",
+      );
+      await page.getByRole("button", { name: "Save project" }).click();
+      await page.getByRole("button", { name: "Manual" }).click();
+      const amount = page.getByRole("textbox", { name: "Amount" });
+      await amount.fill("12.50");
+      const currency = page.getByRole("combobox", {
+        name: "Currency",
+        exact: true,
+      });
+      await currency.click();
+      await currency.fill("SEK");
+      await page.getByRole("option", { name: "SEK", exact: true }).click();
+      await page.getByRole("searchbox", { name: "Merchant" }).fill(
+        "Retry market",
+      );
+      await page.getByRole("button", { name: "Save expense" }).click();
+
+      const retry = page.getByRole("button", { name: "Retry save" });
+      await expect(retry).toBeVisible();
+      await expect(amount).toHaveValue("12.50");
+      const reader = await isolatedContext.newPage();
+      await reader.goto("/#/expenses");
+      await expect(
+        reader.getByRole("heading", { name: "Expenses", exact: true }),
+      )
+        .toBeVisible();
+      await expect(reader.getByText("Retry market", { exact: true }))
+        .toHaveCount(fault === "transaction" ? 0 : 1);
+      await reader.close();
+      await retry.click();
+      await expect(page.getByText("Retry market", { exact: true })).toHaveCount(
+        1,
+      );
+      await expect(page.getByLabel("Money summary")).toContainText(
+        /Net spent · SEK\s*SEK -12\.50/,
+      );
+      await page.reload();
+      await expect(page.getByText("Retry market", { exact: true })).toHaveCount(
+        1,
+      );
+    });
+  }
 });

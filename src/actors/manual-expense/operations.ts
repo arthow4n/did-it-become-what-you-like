@@ -11,6 +11,7 @@ import {
   ExpenseSchema,
   PortableSettingsSchema,
   ProjectSchema,
+  type StableId,
   StableIdSchema,
   UNCATEGORIZED_CATEGORY_ID,
 } from "../../domain/index.ts";
@@ -217,8 +218,12 @@ export async function persistDraft(
 }
 
 export async function commitExpense(
-  dependencies: ManualExpenseDependencies,
+  dependencies: Pick<
+    ManualExpenseDependencies,
+    "local" | "ids" | "draftStorage"
+  >,
   input: CommitManualExpenseInput,
+  newExpenseId?: StableId,
 ): Promise<ExpenseCommitOutput> {
   const validation = validateManualExpenseDraft(input.draft);
   if (!validation.valid) {
@@ -251,7 +256,7 @@ export async function commitExpense(
     if (input.originalExpenseId !== undefined && existing === null) {
       throw adapterError("not-found", "manual-expense.commit");
     }
-    const id = existing?.id ?? ids.next("expense");
+    const id = existing?.id ?? newExpenseId ?? ids.next("expense");
     const expense = ExpenseSchema.parse({
       schemaVersion: 1,
       type: "expense",
@@ -269,8 +274,20 @@ export async function commitExpense(
     const before = input.originalExpenseId === undefined && tx.recordsVersion
       ? await tx.recordsVersion()
       : undefined;
-    const insertOnly = before !== undefined &&
-      await tx.get("records", expense.id) === undefined;
+    const previous = before !== undefined || newExpenseId !== undefined
+      ? await tx.get("records", expense.id)
+      : undefined;
+    // Retry a peer Save with the same ID if the transaction committed but its
+    // reply was lost. An intervening edit must never be overwritten.
+    if (newExpenseId !== undefined && previous !== undefined) {
+      const saved = expenseFromValue(previous);
+      if (!saved || JSON.stringify(saved) !== JSON.stringify(expense)) {
+        throw adapterError("conflict", "manual-expense.commit");
+      }
+      committed = saved;
+      return;
+    }
+    const insertOnly = before !== undefined && previous === undefined;
     await tx.put("records", expense.id, asJsonValue(expense));
     if (insertOnly && before !== undefined) {
       const after = await tx.recordsVersion?.();

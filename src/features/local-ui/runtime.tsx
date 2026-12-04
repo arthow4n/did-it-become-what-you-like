@@ -94,6 +94,7 @@ import {
 import { ExpensesScreen } from "./expenses-screen.tsx";
 import { OrganizeScreen } from "./organize-screen.tsx";
 import { SettingsScreen } from "./settings-screen.tsx";
+import { createManualExpenseCommitter } from "./manual-save.ts";
 import { ManualExpenseScreen } from "./manual-expense-screen.tsx";
 import { selectLocalShellView } from "./shell-view.ts";
 function FoundationExpensesPlaceholder() {
@@ -118,6 +119,11 @@ export function LocalUiRuntime(
     () => createProjectCategoryService(repository),
     [repository],
   );
+  const manualCommitter = useMemo(
+    () => createManualExpenseCommitter(repository),
+    [repository],
+  );
+  useEffect(() => () => manualCommitter.dispose(), [manualCommitter]);
   const receiptManagement = useMemo(
     () => createReceiptManagementService(repository),
     [repository],
@@ -554,6 +560,37 @@ export function LocalUiRuntime(
         : manualReceiptReviewForState(state, expenseDayBoundary),
     [expenseDayBoundary, state],
   );
+  const applyManualSave = useCallback((
+    expense: Parameters<
+      NonNullable<typeof organization.acceptCommittedExpense>
+    >[0],
+    change?: Parameters<
+      NonNullable<typeof organization.acceptCommittedExpense>
+    >[1],
+  ) => {
+    if (change) organization.acceptCommittedExpense?.(expense, change);
+    setState((current) => {
+      if (current === null) return current;
+      const existingIndex = current.expenses.findIndex((entry) =>
+        entry.id === expense.id
+      );
+      const expenses = existingIndex === -1
+        ? [...current.expenses, expense]
+        : current.expenses.map((entry, index) =>
+          index === existingIndex ? expense : entry
+        );
+      return { ...current, expenses };
+    });
+    sendShell({ type: "shell.repository.refresh" });
+    setAppNotice(`${expense.merchant ?? "Expense"} saved.`);
+  }, [organization, sendShell]);
+  const commitNewExpense = useCallback(async (
+    input: Parameters<typeof manualCommitter.commit>[0],
+  ) => {
+    const saved = await manualCommitter.commit(input);
+    applyManualSave(saved.expense, saved.recordsChange);
+    return saved;
+  }, [manualCommitter, applyManualSave]);
   if (shellView.booting || state === null) {
     return <LoadingScreen />;
   }
@@ -833,32 +870,14 @@ export function LocalUiRuntime(
                 key={contentPath}
                 repository={repository}
                 service={organization}
+                commitNewExpense={commitNewExpense}
                 state={state}
                 request={manualRequest}
                 expenseDayBoundary={expenseDayBoundary}
                 onSaved={(expense, change) => {
-                  if (change) {
-                    organization.acceptCommittedExpense?.(
-                      expense,
-                      change,
-                    );
-                  }
+                  if (manualRequest.expense) applyManualSave(expense, change);
                   setWorkflowDirty(false);
                   setDirtyNavigationWorkflow(false);
-                  setState((current) => {
-                    if (current === null) return current;
-                    const existingIndex = current.expenses.findIndex((entry) =>
-                      entry.id === expense.id
-                    );
-                    const expenses = existingIndex === -1
-                      ? [...current.expenses, expense]
-                      : current.expenses.map((entry, index) =>
-                        index === existingIndex ? expense : entry
-                      );
-                    return { ...current, expenses };
-                  });
-                  sendShell({ type: "shell.repository.refresh" });
-                  setAppNotice(`${expense.merchant ?? "Expense"} saved.`);
                 }}
                 onManualReceipt={() => requestNavigation("/receipt/manual")}
                 onUsefulAction={() =>

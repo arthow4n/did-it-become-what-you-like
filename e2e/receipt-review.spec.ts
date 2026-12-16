@@ -356,7 +356,7 @@ test(
     expect(
       requests.every((request) =>
         request.url.startsWith(
-          "https://generativelanguage.googleapis.com/v1beta/",
+          "https://generativelanguage.googleapis.com/v1/",
         ) &&
         (request.method === "GET" || request.method === "POST")
       ),
@@ -386,6 +386,16 @@ test(
       "generationConfig",
       "systemInstruction",
     ]);
+    expect(requestBody.generationConfig).toMatchObject({
+      responseMimeType: "application/json",
+      responseJsonSchema: {
+        type: "object",
+        properties: {
+          lines: { type: "array" },
+          schemaVersion: { enum: ["receipt.v2"] },
+        },
+      },
+    });
     expect(requestBody.contents).toHaveLength(1);
     expect(requestBody.contents[0].role).toBe("user");
     expect(requestBody.contents[0].parts).toHaveLength(2);

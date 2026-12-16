@@ -1,3 +1,4 @@
+import { StableIdSchema } from "../../domain/schema/primitives.ts";
 import { encodeImageBase64 } from "../receipt-ai/image-encoding.ts";
 import {
   type AdapterError,
@@ -294,7 +295,10 @@ function validateRequest(request: ReceiptExtractionRequest): void {
   }
   const ids = new Set<string>();
   for (const category of request.categories) {
-    if (!SAFE_MODEL_ID.test(category.id) || category.name.trim().length === 0) {
+    if (
+      !StableIdSchema.safeParse(category.id).success ||
+      category.name.trim().length === 0
+    ) {
       throw adapterError("invalid-request", "gemini.extract");
     }
     if (ids.has(category.id)) {
@@ -389,7 +393,12 @@ export class GeminiAdapter implements ReceiptAiPort {
     throwIfAborted(options?.signal);
     const prompt = buildReceiptPrompt(request);
     const images = extractionImages(request);
-    const configuredThinking = this.#getThinkingLevel?.();
+    // A saved level can outlive a model switch. Gemini versions before 3
+    // reject thinkingLevel, so leave those models on their default behavior.
+    const configuredThinking =
+      /^(?:models\/)?gemini-[12](?:[.-]|$)/.test(request.modelId)
+        ? undefined
+        : this.#getThinkingLevel?.();
     const thinkingLevel = configuredThinking === "minimal"
       ? "MINIMAL" as const
       : configuredThinking === "low"

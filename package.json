@@ -28,19 +28,19 @@
   },
   "dependencies": {
     "@automerge/automerge": "3.5.0",
-    "@google/genai": "2.27.0",
+    "@google/genai": "3.10.0",
     "@mantine/core": "9.5.0",
     "@mantine/dates": "9.5.0",
     "@mantine/dropzone": "9.5.0",
     "@mantine/hooks": "9.5.0",
     "@mantine/notifications": "9.5.0",
-    "@openrouter/sdk": "1.2.82",
+    "@openrouter/sdk": "1.5.245",
     "@xstate/react": "6.1.0",
     "big.js": "7.0.1",
     "lucide-react": "1.52.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "xstate": "5.33.2",
+    "xstate": "5.33.5",
     "zod": "4.6.7"
   },
   "devDependencies": {

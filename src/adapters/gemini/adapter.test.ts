@@ -713,6 +713,50 @@ test("gemini adapter: malformed or hostile model output is rejected and redacted
   assert(!JSON.stringify(error).includes(hostile));
 });
 
+test("gemini adapter: a saved thinking level does not break earlier models", async () => {
+  const { adapter, requests } = createStorageAndAdapter(
+    (captured) =>
+      clientWithModels(
+        [],
+        { text: RECEIPT_OUTPUT },
+        (request) => captured.push(request),
+      ),
+    { getThinkingLevel: () => "high" },
+  );
+  await adapter.setApiKey("AIza.synthetic-model-switch");
+  for (
+    const modelId of [
+      "gemini-2.5-flash",
+      "models/gemini-2.0-flash",
+      "gemini-3.7-flash",
+    ]
+  ) {
+    await adapter.extractReceipt({ ...extractionRequest(), modelId });
+  }
+  assertEquals(requests.map((request) => request.config.thinkingLevel), [
+    undefined,
+    undefined,
+    "HIGH",
+  ]);
+});
+
+test("gemini adapter: accepts stable category IDs containing a tilde", async () => {
+  const { adapter, requests } = createStorageAndAdapter(
+    (captured) =>
+      clientWithModels(
+        [],
+        { text: RECEIPT_OUTPUT },
+        (request) => captured.push(request),
+      ),
+  );
+  await adapter.setApiKey("AIza.synthetic-category");
+  await adapter.extractReceipt({
+    ...extractionRequest(),
+    categories: [{ id: "food~groceries", name: "Groceries" }],
+  });
+  assert(requests[0].config.systemInstruction.includes("food~groceries"));
+});
+
 test("gemini adapter: forwards thinking level to generateContent config", async () => {
   const { adapter, requests } = createStorageAndAdapter(
     (captured) =>

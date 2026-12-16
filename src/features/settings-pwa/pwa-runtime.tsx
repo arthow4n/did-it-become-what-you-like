@@ -376,8 +376,7 @@ export function PwaRuntime({
             onDismiss={controller.dismissInstall}
           >
             <Text>
-              Keep Dibwyl available from your home screen. Installation is
-              optional and does not change local data.
+              Add Dibwyl to your home screen.
             </Text>
             <FormActions>
               <Button variant="quiet" onPress={controller.dismissInstall}>

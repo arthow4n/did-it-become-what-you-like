@@ -77,18 +77,17 @@ export function ReceiptDisclosure({
     <>
       <Card as="section">
         <Stack gap={4}>
-          <Heading size="sm">Before sending this receipt</Heading>
+          <Heading size="sm">What scanning shares</Heading>
           <Text>
-            This receipt image, the extraction schema and instructions, active
-            category IDs and names, your device locale, and the project currency
-            code may be sent to {providerName} for extraction.
+            {providerName}{" "}
+            receives your receipt or menu, scan instructions, active category
+            names, IDs and descriptions, device locale, project currency and,
+            for menus, today’s date. {receiptDisclosureDetails(provider)}
           </Text>
-          <Text>{receiptDisclosureDetails(provider)}</Text>
+
           <Text tone="secondary">
-            Expense history, project names, Drive data, other device identifiers
-            or details, and sync metadata are excluded. The image remains only
-            in memory while this scan is open and is removed when you leave or
-            complete it; it is never saved to this app.
+            Dibwyl doesn’t save or publish the file. The scan excludes your
+            expense history, project names and Drive data.
           </Text>
           <Inline>
             <Button variant="quiet" onPress={onDecline}>Cancel</Button>
@@ -892,8 +891,7 @@ export function ReceiptScanScreen({
               tone="warning"
               title="Scanning is unavailable offline"
             >
-              Connect to the internet to send a receipt to{" "}
-              {activeProviderName}. The selected image is not queued for later.
+              Reconnect and start the scan again.
               <Inline>
                 <Button
                   variant="secondary"
@@ -1077,9 +1075,7 @@ export function ReceiptScanScreen({
           emptyTitle={scanMode === "menu"
             ? "No menu pages selected"
             : "No receipt selected"}
-          emptyDescription={scanMode === "menu"
-            ? null
-            : "Choose an image, PDF, or take a photo."}
+          emptyDescription="JPEG, PNG, WebP or PDF"
           takePhotoLabel={scanMode === "menu" && selectedImages.length > 0
             ? "Add photo"
             : "Take photo"}
@@ -1102,14 +1098,10 @@ export function ReceiptScanScreen({
         />
         {selectedImages.length > 0
           ? (
-            <InlineNotice
-              tone="info"
-              title={`${
-                scanMode === "menu" ? "Menu is" : "Receipt is"
-              } sent to ${receiptDisclosureName(activeProvider)}.`}
-            >
-              In-memory processing only. Embedded metadata is removed before
-              sending.
+            <InlineNotice tone="info">
+              Scanning sends {scanMode === "menu" ? "the menu" : "the receipt"}
+              {" "}
+              to {receiptDisclosureName(activeProvider)}.
             </InlineNotice>
           )
           : null}
@@ -1192,7 +1184,7 @@ export function ReceiptScanScreen({
                         imagePreparationEnabled,
                       })}
                   >
-                    Prepare image before sending (resize and compress)
+                    Resize and compress images
                   </Switch>
                   <Button
                     variant="quiet"

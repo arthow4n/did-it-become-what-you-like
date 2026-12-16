@@ -20,12 +20,7 @@ import {
   Text,
   TextField,
 } from "../../design-system/index.ts";
-import {
-  canSyncNow,
-  configuredModeLabel,
-  syncNowDisabledReason,
-  syncStatusCopy,
-} from "./sync-status.ts";
+import { canSyncNow, syncStatusCopy } from "./sync-status.ts";
 import type { SyncAccountPanelProps } from "./types.ts";
 
 function LastSync({ value }: { readonly value: string | null }) {
@@ -62,7 +57,7 @@ function DisconnectedPanel(
             <InlineNotice
               title={props.syncError.startsWith("Access Denied")
                 ? "Access Denied"
-                : "Connection Error"}
+                : "Connection error"}
               tone="danger"
             >
               {props.syncError}
@@ -77,18 +72,17 @@ function DisconnectedPanel(
           onChange={(val) =>
             props.onConnectionModeChange?.(val as "persisted" | "direct")}
           options={[
-            { id: "persisted", label: "Persisted (Server-backed)" },
-            { id: "direct", label: "Direct (In-Browser)" },
+            { id: "persisted", label: "Via server" },
+            { id: "direct", label: "Direct" },
           ]}
         />
 
         {mode === "persisted"
           ? (
             <Stack gap={3}>
-              <InlineNotice title="Persisted connection" tone="info">
-                Syncs automatically in the background via your Google Drive sync
-                server.
-              </InlineNotice>
+              <Text tone="secondary">
+                The sync server keeps you signed in across sessions.
+              </Text>
               <TextField
                 label="Sync Server URL"
                 value={props.syncServerUrl ?? ""}
@@ -104,11 +98,9 @@ function DisconnectedPanel(
           )
           : (
             <Stack gap={3}>
-              <InlineNotice title="Direct browser connection" tone="info">
-                Access tokens stay in browser memory and are lost when the app
-                is closed. Synchronization is on-demand only (no automatic
-                background sync).
-              </InlineNotice>
+              <Text tone="secondary">
+                Sign in again after closing or reloading the app.
+              </Text>
               <Inline>
                 <Button onPress={() => props.onConnect("direct")}>
                   Connect Google Drive
@@ -127,12 +119,12 @@ function ConnectingPanel(props: { readonly syncError?: string | null }) {
       <Stack gap={4}>
         <StatusPanel
           title="Connecting to Google Drive"
-          detail="Complete the Google authorization window to continue."
+          detail="Finish signing in with Google."
           tone="info"
         />
         {props.syncError
           ? (
-            <InlineNotice title="Connection Error" tone="danger">
+            <InlineNotice title="Connection error" tone="danger">
               {props.syncError}
             </InlineNotice>
           )
@@ -157,11 +149,9 @@ function AccountSwitchPanel({
       <InlineNotice title="Switch Google account?" tone="warning">
         <Stack gap={3}>
           <Text>
-            The current account is{" "}
-            <strong>{view.currentAccountEmail}</strong>. Switching to{" "}
-            <strong>{view.requestedAccountEmail}</strong>{" "}
-            requires explicit confirmation and never merges accounts
-            automatically.
+            Switch from <strong>{view.currentAccountEmail}</strong> to{"  "}
+            <strong>{view.requestedAccountEmail}</strong>? The accounts stay
+            separate.
           </Text>
           <Inline>
             <Button
@@ -189,7 +179,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
   if (view.mode !== "configured") return null;
   const copy = syncStatusCopy(view);
   const syncNowAllowed = canSyncNow(view);
-  const disabledReason = syncNowDisabledReason(view);
+
   const hasConflicts = view.unresolvedConflictCount > 0 ||
     view.sync === "conflict";
 
@@ -197,26 +187,19 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
     <Section className="sync-ui-account-panel">
       <Stack gap={5}>
         <StatusPanel
-          title="Connected account"
+          title="Google account"
           detail={view.accountEmail}
-          tone="positive"
-          action={<StatusDot tone="positive">Connected</StatusDot>}
+          tone={copy.tone}
+          action={<StatusDot tone={copy.tone}>{copy.label}</StatusDot>}
         />
 
         {props.syncError
           ? (
-            <InlineNotice title="Sync Notice" tone="warning">
+            <InlineNotice title="Sync notice" tone="warning">
               {props.syncError}
             </InlineNotice>
           )
           : null}
-
-        <StatusPanel
-          title={`Status: ${configuredModeLabel(view.sync)}`}
-          detail={copy.detail}
-          tone={copy.tone}
-          action={<StatusDot tone={copy.tone}>{copy.label}</StatusDot>}
-        />
 
         <DefinitionList
           items={[
@@ -224,8 +207,8 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
               ? [{
                 term: "Connection type",
                 description: props.connectionMode === "persisted"
-                  ? "Persisted (Server-backed with auto-sync)"
-                  : "Direct (In-Browser GIS)",
+                  ? "Via server"
+                  : "Direct",
               }]
               : []),
             {
@@ -251,37 +234,16 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
                 indeterminate
               />
               <Text tone="secondary">
-                Removing only the hidden causal sync file. Local data stays on
-                this device.
+                {copy.detail}
               </Text>
             </Stack>
           )
           : null}
 
-        {view.network === "offline"
+        {view.network !== "online"
           ? (
-            <InlineNotice title="Offline" tone="warning">
-              Locally saved changes remain pending and will sync when you are
-              back online.
-              {props.onCheckConnection
-                ? (
-                  <Inline>
-                    <Button
-                      variant="secondary"
-                      onPress={() => props.onCheckConnection?.()}
-                    >
-                      Check connection
-                    </Button>
-                  </Inline>
-                )
-                : null}
-            </InlineNotice>
-          )
-          : null}
-        {view.network === "reconnecting"
-          ? (
-            <InlineNotice title="Reconnecting" tone="warning">
-              Synchronization is waiting for the connection to return.
+            <InlineNotice tone="warning">
+              Sync needs an internet connection.
               {props.onCheckConnection
                 ? (
                   <Inline>
@@ -324,7 +286,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
               }
             >
               {view.message ??
-                "Reconnect to authorize synchronization again. Local data stays on this device."}
+                "Reconnect Google Drive to resume sync."}
             </ErrorState>
           )
           : null}
@@ -370,7 +332,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
               }
             >
               {view.message ??
-                "No local changes were lost. Review the error and retry when ready."}
+                "Your changes are still on this device."}
               {view.diagnosticOperation
                 ? (
                   <>
@@ -386,7 +348,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
           ? (
             <ErrorState title="This dataset is retired">
               {view.message ??
-                "This device will not upload to the retired dataset. Disconnect it or follow the deletion workflow."}
+                "Disconnect this device or finish deleting your data."}
             </ErrorState>
           )
           : null}
@@ -399,9 +361,6 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
           >
             Sync now
           </Button>
-          {disabledReason
-            ? <Text tone="secondary" size="caption">{disabledReason}</Text>
-            : null}
         </Stack>
 
         {hasConflicts
@@ -418,8 +377,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
                   {view.unresolvedConflictCount}{" "}
                   unresolved conflict{view.unresolvedConflictCount === 1
                     ? ""
-                    : "s"}{" "}
-                  remain. Non-conflicting data can continue synchronizing.
+                    : "s"}. Other changes can still sync.
                 </Text>
                 <Button
                   variant="secondary"
@@ -448,7 +406,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
                   variant="quiet"
                   onPress={() => props.onConnect("persisted")}
                 >
-                  Switch to Persisted mode
+                  Switch to server sync
                 </Button>
               )
               : props.connectionMode === "persisted"
@@ -460,7 +418,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
                     props.onConnect("direct");
                   }}
                 >
-                  Switch to Direct mode
+                  Switch to direct sync
                 </Button>
               )
               : null}

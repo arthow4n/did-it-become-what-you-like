@@ -87,9 +87,6 @@ export function AboutScreen({
             <InlineNotice tone="info" title="Update status">
               {updateStatusLabel(pwa)}
               {pwa.error ? " " + pwa.error : ""}
-              {pwa.status === "offline"
-                ? " Reconnect to check for a newer build."
-                : null}
             </InlineNotice>
             <FormActions>
               <Button
@@ -109,15 +106,7 @@ export function AboutScreen({
                 )
                 : null}
             </FormActions>
-            {pwa.status === "unsupported"
-              ? (
-                <Text tone="secondary">
-                  This browser can still use supported local features, but it
-                  does not provide the service-worker or install capability
-                  needed for PWA updates.
-                </Text>
-              )
-              : null}
+
             {pwa.canInstall
               ? (
                 <Button variant="secondary" onPress={pwa.install}>
@@ -131,7 +120,8 @@ export function AboutScreen({
           <Stack gap={3}>
             <Heading level={2} size="sm">Privacy</Heading>
             <Text>
-              Local-first · no analytics, advertising, or unrelated tracking.
+              Dibwyl saves expenses in this browser. No ads, analytics, or
+              tracking.
             </Text>
             <Button variant="secondary" onPress={onPrivacy}>
               Data and privacy details
@@ -166,9 +156,7 @@ export function UnsupportedBrowserScreen() {
       <Stack gap={4}>
         <PageHeader title="Browser not supported" headingLevel={1} />
         <InlineNotice tone="danger" title="Local storage is unavailable">
-          This browser does not provide the IndexedDB and cryptographic features
-          needed for local-first expense data. Use a current browser with site
-          storage enabled to continue.
+          Use an up-to-date browser with site storage enabled.
         </InlineNotice>
       </Stack>
     </ContentContainer>

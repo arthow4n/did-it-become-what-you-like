@@ -183,9 +183,9 @@ function ProjectDeletionReview({
     >
       {(close) => (
         <Stack gap={5}>
-          <InlineNotice tone="danger" title="Destructive action">
-            This will permanently delete this project and all its expenses from
-            your devices. Recovery is only possible from a JSON backup.
+          <InlineNotice tone="danger">
+            Deletes this project and its expenses across devices. Only a JSON
+            backup can restore them.
           </InlineNotice>
           <DefinitionList
             items={[
@@ -230,7 +230,7 @@ function ProjectDeletionReview({
           {snapshot.matches("exporting")
             ? (
               <InlineNotice tone="info" title="Creating safety export">
-                Keep this window open while the complete JSON file is created.
+                Keep this window open until the backup is ready.
               </InlineNotice>
             )
             : null}
@@ -260,7 +260,6 @@ function ProjectDeletionReview({
                   value={snapshot.context.typedName}
                   onChange={(value) =>
                     send({ type: "project-delete.type-name", value })}
-                  description="The name must match exactly."
                   error={failure}
                   autoFocus
                 />
@@ -289,7 +288,7 @@ function ProjectDeletionReview({
           {snapshot.matches("failed")
             ? (
               <InlineNotice tone="danger" title="Project deletion failed">
-                {failure ?? "The deletion was not committed."}
+                {failure ?? "Couldn’t delete the project."}
                 <FormActions>
                   <Button variant="quiet" onPress={() => cancel(close)}>
                     Cancel
@@ -587,8 +586,7 @@ export function ProjectManager({
                     tone="warning"
                     title="Project deleted elsewhere"
                   >
-                    This project no longer exists in the current organization.
-                    Discard this draft before continuing.
+                    This project was deleted. Discard the draft to continue.
                   </InlineNotice>
                 )
                 : snapshot.context.error
@@ -788,7 +786,7 @@ export function ProjectManager({
                         </Button>
                       }
                       title={`Archive ${project.name}?`}
-                      description="The project and its expenses stay on this device and can be restored later."
+                      description="You can restore this project and its expenses later."
                       confirmLabel="Archive project"
                       onConfirm={() =>
                         send({
@@ -803,7 +801,7 @@ export function ProjectManager({
                             <Button variant="quiet">Delete empty</Button>
                           }
                           title={`Delete ${project.name}?`}
-                          description="This empty project will be removed locally. This action cannot be undone from the project list."
+                          description="This permanently removes the empty project from this browser."
                           confirmLabel="Delete project"
                           confirmVariant="danger"
                           onConfirm={() =>
@@ -889,7 +887,7 @@ export function ProjectManager({
                               <Button variant="quiet">Delete empty</Button>
                             }
                             title={`Delete ${project.name}?`}
-                            description="This archived project is empty and will be removed locally. This action cannot be undone from the project list."
+                            description="This permanently removes the empty project from this browser."
                             confirmLabel="Delete project"
                             confirmVariant="danger"
                             onConfirm={() =>

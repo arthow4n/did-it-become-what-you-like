@@ -1354,7 +1354,7 @@ test("local UI organize and settings screens expose labeled destinations", async
         createElement(SettingsScreen, {
           expenseDayBoundary: "03:00",
           syncSummary: "Synced · 2 minutes ago",
-          receiptSummary: "Key and model configured",
+          receiptSummary: "Key and model saved",
           onSync: () => undefined,
           onReceipt: () => undefined,
           onPreferences: () => undefined,
@@ -1369,9 +1369,9 @@ test("local UI organize and settings screens expose labeled destinations", async
     assert(view.getByRole("button", { name: "Manage projects" }));
     assert(view.getByRole("button", { name: "Manage categories" }));
     assert(view.getByRole("heading", { name: "Settings" }));
-    assert(view.getByText("Expense day 03:00"));
+    assert(view.getByText("Expense day starts at 03:00"));
     assert(view.getByText("Synced · 2 minutes ago"));
-    assert(view.getByText("Key and model configured"));
+    assert(view.getByText("Key and model saved"));
     assert(view.getByRole("button", { name: "Open Receipt scanning" }));
     assert(
       view.getByRole("button", { name: "Open Google Drive and sync" }),
@@ -2213,7 +2213,11 @@ for (
             );
             assert(dialog.textContent?.includes("Expenses"));
             assert(dialog.textContent?.includes("Receipts"));
-            assert(dialog.textContent?.includes("permanently delete"));
+            assert(
+              dialog.textContent?.includes(
+                "Deletes this project and its expenses across devices",
+              ),
+            );
             assert(
               within(dialog).getByRole("button", {
                 name: "Export safety copy",
@@ -2267,7 +2271,7 @@ test("expense sync status updates do not render the expense screen data", async 
       projectReads === before,
       "Sync status rerendered the unrelated expense data",
     );
-    assert(mounted.getByText("Syncing"));
+    assert(mounted.getByText("Connecting"));
     mounted.unmount();
   });
 });

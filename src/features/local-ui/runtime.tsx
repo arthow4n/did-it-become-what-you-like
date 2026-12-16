@@ -101,9 +101,9 @@ function FoundationExpensesPlaceholder() {
   return (
     <ContentContainer size="readable">
       <Stack gap={5}>
-        <Heading level={1} size="lg">s</Heading>
-        <EmptyState title="Your local expenses will appear here">
-          Create an expense or add a project to begin tracking.
+        <Heading level={1} size="lg">Expenses</Heading>
+        <EmptyState title="No expenses yet">
+          Create a project to add expenses.
         </EmptyState>
       </Stack>
     </ContentContainer>
@@ -223,7 +223,7 @@ export function LocalUiRuntime(
     }).catch(() => {
       if (active) {
         setAppNotice(
-          "Device-local receipt scanning settings could not be opened.",
+          "Scan settings could not be opened.",
         );
       }
     });
@@ -245,8 +245,8 @@ export function LocalUiRuntime(
         key === undefined
           ? "Not configured"
           : selectedModel
-          ? "Key and model configured"
-          : "Key configured; choose a model",
+          ? "Key and model saved"
+          : "Choose a model",
       );
     }).catch(() => {
       if (active) setReceiptSummary("Configuration status unavailable");
@@ -527,7 +527,7 @@ export function LocalUiRuntime(
       await writeDeviceLocalSettings(repository, next);
     } catch {
       setAppNotice(
-        "Device-local receipt scanning settings could not be saved.",
+        "Scan settings could not be saved.",
       );
     }
   };
@@ -535,9 +535,9 @@ export function LocalUiRuntime(
     const online = await probeIsOnline();
     if (online) {
       sendShell({ type: "shell.network.online" });
-      setAppNotice("Connection restored. You are back online.");
+      setAppNotice("Back online.");
     } else {
-      setAppNotice("Still offline. Internet connection could not be reached.");
+      setAppNotice("Still offline.");
     }
   }, [sendShell]);
   const selectedExpenseId = path.startsWith("/expense/edit/")
@@ -642,7 +642,7 @@ export function LocalUiRuntime(
       setAppNotice(
         output.deletedLineId === undefined
           ? "Receipt deleted."
-          : "Final receipt line deleted; receipt removed.",
+          : "Last item and receipt deleted.",
       );
       navigate("/expenses");
       return;
@@ -892,7 +892,7 @@ export function LocalUiRuntime(
                   ) {
                     sendShell({ type: "shell.repository.refresh" });
                   }
-                  if (status === "deleted") setAppNotice("deleted.");
+                  if (status === "deleted") setAppNotice("Expense deleted.");
                   setWorkflowDirty(false);
                   finishDirtyNavigation("/expenses");
                 }}

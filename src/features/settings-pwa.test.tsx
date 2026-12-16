@@ -315,7 +315,7 @@ for (
     },
     {
       mode: "unsupported" as const,
-      expectedText: "does not provide the service-worker",
+      expectedText: "Updates are unavailable in this browser",
       description: "unsupported browser explains the update limitation",
     },
   ]

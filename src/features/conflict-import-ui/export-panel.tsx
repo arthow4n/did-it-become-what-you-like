@@ -46,8 +46,8 @@ export function ExportPanel({
           ? (
             <StatusMessage tone="positive">
               {viewModel.delivery === "shared"
-                ? "Backup shared successfully."
-                : "Backup downloaded successfully."}
+                ? "Backup shared."
+                : "Backup download started."}
             </StatusMessage>
           )
           : null}

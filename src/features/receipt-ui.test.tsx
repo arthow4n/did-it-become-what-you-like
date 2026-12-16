@@ -182,12 +182,12 @@ test("receipt-ui disclosure states the exact permitted and excluded data", async
       }),
     );
     const view = within(document.body);
-    assert(view.getByRole("heading", { name: "Before sending this receipt" }));
+    assert(view.getByRole("heading", { name: "What scanning shares" }));
     assert(
-      view.getByText(/Google Gemini receives this allowlisted receipt payload/),
+      view.getByText(/Google Gemini receives your receipt or menu/),
     );
-    assert(view.getByText(/active category IDs and names/));
-    assert(view.getByText(/Expense history, project names, Drive data/));
+    assert(view.getByText(/active category names, IDs and descriptions/));
+    assert(view.getByText(/expense history, project names and Drive data/));
     const continueButton = view.getByRole("button", {
       name: "Continue to scan",
     });
@@ -212,12 +212,12 @@ test(
       const view = within(document.body);
       assert(
         view.getByText(
-          /passes through OpenRouter to a routed provider endpoint/,
+          /OpenRouter forwards the scan to a provider/,
         ),
       );
-      assert(view.getByText(/exact selected model/));
-      assert(view.getByText(/not publicly uploaded/));
-      assert(view.getByText(/Expense history, project names, Drive data/));
+      assert(view.getByText(/chosen model/));
+      assert(view.getByText(/doesn’t save or publish/));
+      assert(view.getByText(/expense history, project names and Drive data/));
       assert(!view.queryByText(/broad expense history sharing/));
     });
   },
@@ -1134,7 +1134,7 @@ test("receipt-ui provider quick setup masks the key and keeps validation visible
         createElement(ReceiptQuickSetup, {
           providerName: "OpenRouter",
           providerDisclosure:
-            "For OpenRouter, this allowlisted receipt payload passes through OpenRouter to a routed provider endpoint serving the exact selected model.",
+            "OpenRouter forwards the scan to a provider running your chosen model.",
           value: "AIza.test-key",
           onChange: () => undefined,
           onSave: () => saved = true,
@@ -2202,7 +2202,7 @@ test(
         render(createElement(ControlledSettings));
         const view = within(document.body);
         return waitFor(() => {
-          assert(view.getByText(/previous preferred provider is unavailable/));
+          assert(view.getByText(/preferred provider is unavailable/));
           assert(view.getByRole("checkbox", {
             name: "Require Zero Data Retention (ZDR)",
           }));
@@ -2231,14 +2231,12 @@ test(
           }));
           await waitFor(() =>
             assert(
-              view.getByText(/ZDR applies only when enabled/),
+              view.getByText(/Retention and collection are separate settings/),
             )
           );
-          assert(view.getByText(/Deny provider data collection is separate/));
-          assert(view.getByText(/Neither control promises the other policy/));
           assert(
             view.getByText(
-              /Either enabled filter can reduce route availability/,
+              /limit which models and providers are available/,
             ),
           );
           assert(provider.extractionCalls() === 0);

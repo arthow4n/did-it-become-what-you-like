@@ -324,10 +324,10 @@ for (const vp of VIEWPORTS) {
       await snap("24-settings-privacy");
 
       // Local erase dialog
-      await page.getByRole("button", { name: /Delete this device's data/ })
+      await page.getByRole("button", { name: /Delete data in this browser/ })
         .click();
       await expect(
-        page.getByRole("dialog", { name: "Delete this device's data?" }),
+        page.getByRole("dialog", { name: "Delete data in this browser?" }),
       ).toBeVisible();
       await snap("25-local-erase-dialog");
       await page.getByRole("button", { name: "Cancel" }).click();

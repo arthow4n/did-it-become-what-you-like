@@ -64,7 +64,6 @@ export function ImportPanel({
           ? (
             <FileField
               label="Choose JSON backup"
-              description="Use a JSON backup exported from this app."
               accept="application/json,.json"
               onChange={handleFileChange}
             />
@@ -84,9 +83,9 @@ export function ImportPanel({
             <WorkflowProgress
               steps={[
                 "Choose JSON backup",
-                "Validate and migrate",
-                "Preview and choose mode",
-                "Commit import",
+                "Check backup",
+                "Preview",
+                "Import",
               ]}
               current={importProgressStep(viewModel.phase)}
               status={viewModel.phase === "validating"
@@ -104,14 +103,14 @@ export function ImportPanel({
         {viewModel.connectivity === "offline"
           ? (
             <Banner tone="warning" title="Offline">
-              Merge remains available offline. Replacement with Drive configured
-              waits for a successful pre-sync when you reconnect.
+              You can merge offline. If you use Drive, sync before replacing
+              data.
             </Banner>
           )
           : viewModel.connectivity === "reconnecting"
           ? (
             <Banner tone="info" title="Reconnecting">
-              Keep this import open while Drive reconnects before replacement.
+              Keep this screen open until Drive reconnects.
             </Banner>
           )
           : null}
@@ -135,8 +134,7 @@ export function ImportPanel({
                       tone="danger"
                       title="Replace all current data"
                     >
-                      This replaces all current records with the backup. It
-                      cannot be undone from this screen.
+                      You’ll lose any changes missing from this backup.
                     </InlineNotice>
                     <SafetyExportStep
                       status={viewModel.safetyExport}
@@ -150,10 +148,9 @@ export function ImportPanel({
                       ? (
                         <InlineNotice
                           tone="warning"
-                          title="Online pre-sync required"
+                          title="Sync required"
                         >
-                          Drive is configured, so replacement waits for a
-                          successful online pre-sync. No data has changed.
+                          Reconnect to Drive and sync before replacing data.
                         </InlineNotice>
                       )
                       : null}
@@ -163,7 +160,7 @@ export function ImportPanel({
               {viewModel.mode === null
                 ? (
                   <InlineNotice tone="warning">
-                    Choose merge or replace before committing this import.
+                    Choose how to import this backup.
                   </InlineNotice>
                 )
                 : null}
@@ -206,10 +203,9 @@ export function ImportPanel({
           ? (
             <InlineNotice
               tone="warning"
-              title="Import committed with conflicts"
+              title="Imported with conflicts"
             >
-              The imported data is saved. Review {viewModel.conflictCount}{" "}
-              resulting{" "}
+              {viewModel.conflictCount}{" "}
               {viewModel.conflictCount === 1 ? "conflict" : "conflicts"}.
               <Button variant="secondary" onPress={onReviewConflicts}>
                 Review conflicts

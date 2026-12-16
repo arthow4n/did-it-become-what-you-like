@@ -211,10 +211,7 @@ export function ReceiptReviewScreen({
     return (
       <ContentContainer size="review">
         <PageHeader title={pageTitle} headingLevel={1} />
-        <StatusPanel
-          title="Loading receipt review"
-          detail="Opening the receipt review draft."
-        />
+        <StatusPanel title="Loading receipt review" />
       </ContentContainer>
     );
   }
@@ -390,7 +387,7 @@ export function ReceiptReviewScreen({
               printedLabel={isManual ? "Total paid" : undefined}
               selectedLabel={isManual ? "Items total" : undefined}
               mismatchMessage={isManual
-                ? "The item total does not yet match the total paid."
+                ? "The items don’t add up to the amount paid."
                 : undefined}
             />
           )
@@ -411,22 +408,13 @@ export function ReceiptReviewScreen({
             <div ref={mismatchNoticeRef}>
               <InlineNotice
                 tone="warning"
-                title={isManual
-                  ? "Confirm the total mismatch"
-                  : isMenu
-                  ? "Confirm the bill-total mismatch"
-                  : "Confirm the printed-total mismatch"}
+                title="Totals don’t match"
               >
-                {isManual
-                  ? "The item total differs from the total paid. You can go back and edit the items or total, or explicitly confirm this mismatch."
-                  : isMenu
-                  ? "The selected items differ from the bill total. You can go back and edit them, or explicitly confirm this mismatch."
-                  : "The selected entries differ from the printed total. You can go back and edit them, or explicitly confirm this mismatch."}
                 <Button
                   onPress={() =>
                     send({ type: "receipt.review.confirm-mismatch" })}
                 >
-                  Confirm mismatch and save
+                  Save anyway
                 </Button>
               </InlineNotice>
             </div>
@@ -633,7 +621,7 @@ export function ReceiptMetadataEditor({
           value={printedTotal}
           onChange={setPrintedTotal}
           description={menu
-            ? "Optional. Leave blank to automatically use the sum of your selected items."
+            ? "Leave blank to use the selected items’ total."
             : undefined}
         />
         {error

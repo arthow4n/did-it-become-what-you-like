@@ -44,7 +44,7 @@ export function GlobalStatus({ view, onOpenSync }: GlobalStatusProps) {
 
 export type SyncIndicatorCopy = {
   readonly label: string;
-  readonly tone: "positive" | "info" | "warning" | "danger";
+  readonly tone: ReturnType<typeof syncStatusCopy>["tone"];
   readonly action: "reconnect" | "details";
 };
 
@@ -59,27 +59,13 @@ export function syncIndicatorCopy(
     (view.mode === "configured" && view.sync === "authorization-error")
   ) {
     return {
-      label: "Reconnect",
+      label: view.mode === "disconnected" ? "Connect" : "Reconnect",
       tone: "warning",
       action: "reconnect",
     };
   }
-  if (view.mode === "connecting") {
-    return { label: "Syncing", tone: "info", action: "details" };
-  }
-  if (
-    view.mode === "configured" &&
-    (view.sync === "syncing" || view.sync === "recovering")
-  ) {
-    return { label: "Syncing", tone: "info", action: "details" };
-  }
-  if (
-    view.mode === "configured" && view.sync === "synced" &&
-    view.network === "online"
-  ) {
-    return { label: "Synced", tone: "positive", action: "details" };
-  }
-  return { label: "Attention", tone: "danger", action: "details" };
+  const { label, tone } = syncStatusCopy(view);
+  return { label, tone, action: "details" };
 }
 
 export function SyncStatusIndicator({
@@ -93,7 +79,9 @@ export function SyncStatusIndicator({
 }) {
   const copy = syncIndicatorCopy(view);
   const actionLabel = copy.action === "reconnect"
-    ? "Reconnect Google Drive"
+    ? view.mode === "disconnected"
+      ? "Connect Google Drive"
+      : "Reconnect Google Drive"
     : "Open synchronization details";
   return (
     <Button

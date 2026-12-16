@@ -40,16 +40,12 @@ export function ReceiptQuickSetup(
           autoFocus={autoFocus}
           value={value}
           onChange={onChange}
-          description="Stored on this device. It is not a browser secret and can be read by code running on this origin."
+          description="This browser saves your key. Scripts on this site can read it."
           error={error}
         />
-        <InlineNotice tone="warning" title="Before you continue">
-          The selected receipt image, extraction schema and instructions, active
-          category IDs and names, device locale, and project currency code are
-          sent to {providerName}. {providerDisclosure}{" "}
-          Expense history, project names, Drive data, other device details, and
-          sync metadata are excluded. The image is used only for this scan and
-          is not uploaded publicly or stored by this app.
+        <InlineNotice tone="warning" title="Scan privacy">
+          Scans send your file and category details to {providerName}.{" "}
+          {providerDisclosure} Dibwyl doesn’t save the file.
         </InlineNotice>
         <FormActions>
           <Button

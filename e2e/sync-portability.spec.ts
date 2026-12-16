@@ -202,7 +202,7 @@ test("drive-reconnect routes authorization, account switching, sync, and reconne
 
   await page.getByRole("button", { name: "Connect Google Drive" }).click();
   await expect(page.getByText("first@example.com")).toBeVisible();
-  await expect(page.getByText("Status: Synced")).toBeVisible();
+  await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Sync now" }).click();
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
 
@@ -247,7 +247,7 @@ test("conflict-resolution routes field candidates and clears the global banner o
   await expect(page.getByText("No conflicts need review")).toBeVisible();
 
   await page.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page.getByText("Connected account")).toBeVisible();
+  await expect(page.getByText("Google account", { exact: true })).toBeVisible();
   await expect(page.getByText("Conflicts need review")).toHaveCount(0);
 });
 
@@ -302,7 +302,7 @@ test("background sync retries a failed Drive upload and retains a concurrent loc
   );
   expect(attempted).toContain("Concurrent market");
   await retry.click();
-  await expect(synced.getByText("Status: Synced")).toBeVisible();
+  await expect(synced.getByText("Synced", { exact: true })).toBeVisible();
   const uploaded = await synced.evaluate(
     (key) =>
       (globalThis as unknown as Record<string, PendingDriveFixture>)[key]

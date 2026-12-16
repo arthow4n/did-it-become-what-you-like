@@ -22,11 +22,9 @@ export function SafetyExportStep({
   return (
     <Section className="conflict-import-safety-export">
       <Stack gap={3}>
-        <Heading level={3} size="sm">Safety export before replacement</Heading>
+        <Heading level={3} size="sm">Back up current data</Heading>
         <Text>
-          Export a complete JSON backup before replacing current data. This is
-          the recovery copy if replacement is interrupted or not what you
-          expected.
+          Keep this JSON file to restore your current data.
         </Text>
         {status === "error"
           ? (
@@ -45,7 +43,7 @@ export function SafetyExportStep({
               onChange={(selected) =>
                 onConfirmationChange(selected ? "confirmed" : "unconfirmed")}
             >
-              I've backed up my data and confirm replacing all current data.
+              I’ve saved a backup and want to replace all current data.
             </Checkbox>
           )
           : null}

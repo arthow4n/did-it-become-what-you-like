@@ -229,7 +229,11 @@ test("receipt detail exposes scoped line and whole-receipt confirmations", async
       const lineDialog = view.getByRole("dialog", {
         name: "Delete this line?",
       });
-      assert(within(lineDialog).getByText(/removes only this purchase line/));
+      assert(
+        within(lineDialog).getByText(
+          /Linked adjustments will apply to the whole receipt/,
+        ),
+      );
       fireEvent.click(
         within(lineDialog).getByRole("button", { name: "Cancel" }),
       );
@@ -243,7 +247,7 @@ test("receipt detail exposes scoped line and whole-receipt confirmations", async
       });
       assert(
         within(receiptDialog).getByText(
-          /permanently delete this receipt and all its items/,
+          /permanently deletes all items on the receipt/,
         ),
       );
       fireEvent.click(

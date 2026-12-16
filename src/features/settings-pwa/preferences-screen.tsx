@@ -151,7 +151,7 @@ export function PreferencesScreen({
                   type: "preferences.change",
                   expenseDayBoundary: event.currentTarget.value,
                 })}
-              description="Before this local time, a new manual expense defaults to the previous calendar date."
+              description="Before this time, manual entries default to yesterday."
             />
             <InlineNotice tone="info" title="Example">
               Entered at {currentTime} on {enteredDate}. Suggested date:{" "}

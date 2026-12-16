@@ -22,9 +22,9 @@ export function ExpensesOfflineNotice({ onCheckConnection }: {
   const checkConnection = onCheckConnection ?? syncStatus?.onCheckConnection;
   return (
     <Banner tone="warning" title="Offline">
-      Local browsing and manual entry are available. AI scanning
-      {syncStatus?.view.mode === "configured" ? " and Drive sync" : ""}{" "}
-      will resume when your connection is restored.
+      {syncStatus?.view.mode === "configured"
+        ? "Scanning and Drive sync need an internet connection."
+        : "Scanning needs an internet connection."}
       {checkConnection
         ? (
           <Inline>

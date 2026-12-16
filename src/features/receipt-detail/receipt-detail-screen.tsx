@@ -181,10 +181,7 @@ export function ReceiptDetailScreen({
               />
             }
           />
-          <StatusPanel
-            title="Loading receipt"
-            detail="Opening the saved receipt from this device."
-          />
+          <StatusPanel title="Loading receipt" />
         </Stack>
       </ContentContainer>
     );
@@ -221,8 +218,7 @@ export function ReceiptDetailScreen({
               </Inline>
             }
           >
-            This saved receipt may have been deleted or is no longer available
-            in the selected project.
+            This receipt is unavailable in this project.
           </ErrorState>
         </Stack>
       </ContentContainer>
@@ -301,9 +297,8 @@ export function ReceiptDetailScreen({
           </ErrorState>
           {mutationFailure
             ? (
-              <InlineNotice tone="info" title="Your entered values are kept">
-                Retry to apply the saved change, or reload the receipt to
-                discard the staged values.
+              <InlineNotice tone="info" title="Changes not saved">
+                Retry to save your edits or reload to discard them.
               </InlineNotice>
             )
             : null}
@@ -317,7 +312,7 @@ export function ReceiptDetailScreen({
     return (
       <ContentContainer size="readable">
         <ErrorState title="Receipt details unavailable">
-          The saved receipt did not contain a readable aggregate.
+          Couldn’t read this receipt.
         </ErrorState>
       </ContentContainer>
     );
@@ -558,7 +553,7 @@ export function ReceiptDetailScreen({
               </Button>
             }
             title="Delete this receipt?"
-            description="This will permanently delete this receipt and all its items."
+            description="This permanently deletes all items on the receipt."
             confirmLabel="Delete receipt"
             isOpen={view.confirmingReceiptDelete}
             onOpenChange={(open) => {
@@ -586,11 +581,9 @@ export function ReceiptDetailScreen({
         title="Delete this line?"
         description={pendingLine?.type === "receipt-purchase-line"
           ? finalPurchaseLine
-            ? `Delete “${pendingLine.description}”? This is the final purchase line, so the receipt, its adjustments, and linked expense records will also be deleted.`
-            : `Delete “${pendingLine.description}”? This removes only this purchase line. Any linked adjustment will become receipt-wide.`
-          : `Delete “${
-            pendingLine?.description ?? "this adjustment"
-          }”? This removes this adjustment from the receipt.`}
+            ? `“${pendingLine.description}” is the last item. Deleting it also deletes the receipt, adjustments and linked expenses.`
+            : `Remove “${pendingLine.description}”? Linked adjustments will apply to the whole receipt.`
+          : `Delete “${pendingLine?.description ?? "this adjustment"}”?`}
         confirmLabel="Delete line"
         confirmVariant="danger"
         isOpen={view.confirmingLineDelete}
@@ -616,14 +609,7 @@ export function ReceiptDetailScreen({
         onCancel={() => send({ type: "receipt.detail.cancel-discard" })}
       />
 
-      {isMutating
-        ? (
-          <StatusPanel
-            title="Saving receipt change"
-            detail="The receipt and its derived expense records are updated atomically."
-          />
-        )
-        : null}
+      {isMutating ? <StatusPanel title="Saving receipt change" /> : null}
     </ContentContainer>
   );
 }

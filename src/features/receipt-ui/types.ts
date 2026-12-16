@@ -64,8 +64,8 @@ export function receiptDisclosureName(provider: ReceiptProvider): string {
 
 export function receiptDisclosureDetails(provider: ReceiptProvider): string {
   return provider === "openrouter"
-    ? "For OpenRouter, this allowlisted receipt payload passes through OpenRouter to a routed provider endpoint serving the exact selected model. The receipt image is not publicly uploaded."
-    : "Google Gemini receives this allowlisted receipt payload for this explicit scan. The receipt image is not publicly uploaded.";
+    ? "OpenRouter forwards the scan to a provider running your chosen model."
+    : "";
 }
 
 export type ReceiptUiDependencies = ReceiptScanMachineDependencies & {

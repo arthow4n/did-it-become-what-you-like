@@ -1049,7 +1049,7 @@ export function SyncPortabilityRuntime({
       if (adapter === null) {
         if (!silent) {
           onNotice(
-            "Google Drive is unavailable until OAuth client configuration is provided.",
+            "Google Drive sign-in isn’t configured.",
           );
         }
         return;
@@ -1078,8 +1078,7 @@ export function SyncPortabilityRuntime({
           detail.includes("No active session cookie") ||
           detail.includes("401")
         ) {
-          detail =
-            "No active sync session. Please tap 'Connect Google Drive' to sign in with your Google account.";
+          detail = "Sign in to Google Drive to sync.";
         }
         setSyncError(detail);
         if (!silent) {
@@ -1115,7 +1114,7 @@ export function SyncPortabilityRuntime({
         const rawServerUrl = (syncServerUrl || browserConfiguredSyncServerUrl())
           .trim();
         if (!rawServerUrl || rawServerUrl.length === 0) {
-          onNotice("Please specify a valid Sync Server URL before connecting.");
+          onNotice("Enter a valid sync server URL.");
           return;
         }
         let serverUrl = rawServerUrl.replace(/\/+$/, "");
@@ -1143,7 +1142,7 @@ export function SyncPortabilityRuntime({
             target = new URL(`${serverUrl}/auth/google-drive/login`);
           } catch {
             onNotice(
-              "Please specify a valid Sync Server URL before connecting.",
+              "Enter a valid sync server URL.",
             );
             return;
           }
@@ -1331,9 +1330,9 @@ export function SyncPortabilityRuntime({
       if (syncView.mode === "configured") {
         sendSync({ type: "sync.request", request: { reason: "manual" } });
       }
-      onNotice("Connection restored. You are back online.");
+      onNotice("Back online.");
     } else {
-      onNotice("Still offline. Internet connection could not be reached.");
+      onNotice("Still offline.");
     }
   }, [onNotice, sendImport, sendSync, syncView.mode]);
 

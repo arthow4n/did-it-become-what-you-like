@@ -101,11 +101,17 @@ test(
           assert(view.getByRole("heading", { name: "Data and privacy" }));
           assert(view.getByRole("button", { name: "Disconnect this device" }));
           assert(
-            view.getByRole("button", { name: "Delete this device's data" }),
+            view.getByRole("button", { name: "Delete data in this browser" }),
           );
           assert(view.getByRole("button", { name: "Review deletion" }));
-          assert(view.getByText(/Disconnect keeps both copies/));
-          assert(view.getByText(/cannot be erased/));
+          assert(
+            view.getByText(/Disconnecting keeps your data here and on Drive/),
+          );
+          assert(
+            view.getByText(
+              /Other devices keep their copies until they reconnect/,
+            ),
+          );
           mounted.rerender(
             createElement(
               DataPrivacyScreen,
@@ -132,7 +138,7 @@ test(
           );
           await waitFor(() =>
             assert(view.getByRole("dialog", {
-              name: "Delete this device's data?",
+              name: "Delete data in this browser?",
             }))
           );
         });
@@ -147,7 +153,7 @@ test("destructive-flow component keeps focus in the local erase dialog", async (
       render(createElement(LocalEraseFocusHarness));
       const view = within(document.body);
       fireEvent.click(
-        view.getByRole("button", { name: "Delete this device's data" }),
+        view.getByRole("button", { name: "Delete data in this browser" }),
       );
       const close = await waitFor(() =>
         view.getByRole("button", { name: "Close" })
@@ -159,7 +165,7 @@ test("destructive-flow component keeps focus in the local erase dialog", async (
         )
       );
       const dialog = view.getByRole("dialog", {
-        name: "Delete this device's data?",
+        name: "Delete data in this browser?",
       });
       const checkbox = view.getByRole("checkbox", {
         name: "Remove receipt-AI API keys from this device",
@@ -294,7 +300,7 @@ test("destructive-flow component explains inaccessible devices and exposes per-d
       assert(within(acknowledgements).getByText("Acknowledged"));
       assert(within(acknowledgements).getByText("Waiting"));
       fireEvent.click(view.getByRole("button", {
-        name: "Force finalization for devices that cannot reconnect",
+        name: "Finish without waiting for offline devices",
       }));
       assert(result.events.join(",") === "force");
     });
@@ -328,7 +334,7 @@ test("destructive-flow forced finalization exposes a pause action", async () => 
       );
       const view = within(document.body);
       fireEvent.click(view.getByRole("button", {
-        name: "Confirm forced finalization",
+        name: "Revoke access and finish",
       }));
       fireEvent.click(view.getByRole("button", { name: "Cancel" }));
       assert(

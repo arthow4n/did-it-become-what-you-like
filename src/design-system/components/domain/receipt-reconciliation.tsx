@@ -20,7 +20,7 @@ export function ReceiptReconciliation(
     currency,
     printedLabel = "Receipt total",
     selectedLabel = "Selected lines",
-    mismatchMessage = "The selected lines do not yet match the printed total.",
+    mismatchMessage = "The items don’t add up to the receipt total.",
   }: ReceiptReconciliationProps,
 ) {
   return (
@@ -45,7 +45,7 @@ export function ReceiptReconciliation(
       />
       {difference !== "0"
         ? (
-          <InlineNotice tone="warning" title="Review totals before saving">
+          <InlineNotice tone="warning">
             {mismatchMessage}
           </InlineNotice>
         )

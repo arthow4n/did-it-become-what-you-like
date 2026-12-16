@@ -5,7 +5,6 @@ import {
   Button,
   ContentContainer,
   DefinitionList,
-  EmptyState,
   ErrorState,
   Heading,
   Inline,
@@ -30,8 +29,8 @@ export type { ConflictReviewScreenProps };
 function conflictProgressLabel(
   model: ConflictReviewViewModel,
   group: ConflictGroupViewModel | undefined,
-): string {
-  if (group === undefined) return "Conflict review";
+): string | undefined {
+  if (group === undefined) return undefined;
   const current = Math.min(model.completedCount + 1, model.groups.length);
   return "Conflict " + current + " of " + model.groups.length;
 }
@@ -47,7 +46,7 @@ function TechnicalDetailsDisclosure({ details }: {
         aria-expanded={isOpen}
         onPress={() => setIsOpen((current) => !current)}
       >
-        Technical details (diagnostics)
+        Technical details
       </Button>
       {isOpen
         ? (
@@ -55,7 +54,7 @@ function TechnicalDetailsDisclosure({ details }: {
             gap={3}
             className="conflict-import-technical-details__content"
             role="region"
-            aria-label="Technical details (diagnostics)"
+            aria-label="Technical details"
           >
             <DefinitionList
               items={[
@@ -118,13 +117,9 @@ export function ConflictReviewScreen({
           headingLevel={1}
           description={heading}
           leading={<Button variant="quiet" onPress={onBack}>Back</Button>}
-          status={
-            <Badge tone={viewModel.groups.length ? "warning" : "positive"}>
-              {viewModel.groups.length
-                ? viewModel.groups.length + " unresolved"
-                : "All clear"}
-            </Badge>
-          }
+          status={viewModel.groups.length
+            ? <Badge tone="warning">{viewModel.groups.length} unresolved</Badge>
+            : undefined}
         />
 
         {viewModel.connectivity === "offline"
@@ -136,7 +131,7 @@ export function ConflictReviewScreen({
           : viewModel.connectivity === "reconnecting"
           ? (
             <Banner tone="info" title="Reconnecting">
-              Local conflict work remains available while Drive reconnects.
+              You can still resolve conflicts.
             </Banner>
           )
           : null}
@@ -157,12 +152,7 @@ export function ConflictReviewScreen({
             </Stack>
           )
           : viewModel.phase === "completed" || viewModel.groups.length === 0
-          ? (
-            <EmptyState title="No conflicts need review">
-              Resolved conflicts stay recorded locally and will continue through
-              ordinary synchronization.
-            </EmptyState>
-          )
+          ? <Heading size="sm">No conflicts need review</Heading>
           : (
             <>
               {viewModel.phase === "error"
@@ -233,10 +223,9 @@ export function ConflictReviewScreen({
                       </Stack>
                     )
                     : (
-                      <EmptyState title="Choose a conflict">
-                        Select an unresolved record to review its competing
-                        values.
-                      </EmptyState>
+                      <Heading size="sm">
+                        Choose a conflict to compare changes
+                      </Heading>
                     )}
                 </Section>
               </Stack>

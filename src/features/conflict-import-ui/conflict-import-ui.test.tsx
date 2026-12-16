@@ -352,11 +352,11 @@ test("conflict saving, offline, error retry, and technical details remain explic
       assert(!document.body.textContent?.includes("record-opaque"));
       fireEvent.click(
         within(document.body).getByRole("button", {
-          name: "Technical details (diagnostics)",
+          name: "Technical details",
         }),
       );
       const region = within(document.body).getByRole("region", {
-        name: "Technical details (diagnostics)",
+        name: "Technical details",
       });
       assert(within(region).getByText("record-opaque"));
       assert(within(region).getByText("parent-opaque-a, parent-opaque-b"));
@@ -536,7 +536,7 @@ test("import replacement is visually separate, safety-gated, and warns offline p
         />,
       );
       assert(document.querySelector(".conflict-import-replace-warning"));
-      assert(within(document.body).getByText("Online pre-sync required"));
+      assert(within(document.body).getByText("Sync required"));
       const replace = within(document.body).getByRole("button", {
         name: "Replace all current data",
       });
@@ -599,7 +599,7 @@ test("safety export has pending, failure/retry, and confirmation states", async 
       );
       fireEvent.click(
         within(document.body).getByRole("checkbox", {
-          name: /I've backed up my data/,
+          name: /I’ve saved a backup/,
         }),
       );
       assert(confirmation === "confirmed");
@@ -679,7 +679,7 @@ test("export panel exposes canonical download/share actions and retryable status
         />,
       );
       assert(
-        within(document.body).getByText("Backup downloaded successfully."),
+        within(document.body).getByText("Backup download started."),
       );
     });
   });

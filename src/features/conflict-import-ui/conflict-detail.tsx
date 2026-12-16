@@ -138,7 +138,7 @@ export function ConflictDetail({
       {phase === "saving"
         ? (
           <StatusMessage tone="info">
-            Saving this resolution locally before moving to the next conflict.
+            Saving your choice…
           </StatusMessage>
         )
         : null}

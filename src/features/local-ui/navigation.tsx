@@ -85,9 +85,6 @@ export function DirtyExitGuard({
     >
       {(close) => (
         <Stack gap={5}>
-          <Text>
-            You have unsaved changes. Keep editing or discard them?
-          </Text>
           <FormActions>
             <Button
               variant="quiet"

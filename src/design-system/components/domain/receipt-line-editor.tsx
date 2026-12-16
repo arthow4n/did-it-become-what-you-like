@@ -69,7 +69,6 @@ export function ReceiptLineEditor(
               onChange={(unitPrice) => onChange({ ...value, unitPrice })}
               inputMode="decimal"
               type="text"
-              description="Preserve the printed unit price when known."
             />
           </Inline>
         )

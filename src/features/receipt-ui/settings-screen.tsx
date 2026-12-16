@@ -144,7 +144,7 @@ export function ReceiptSettingsScreen({
           preferredProviderTag: undefined,
         });
         setNotice(
-          "The previous preferred provider is unavailable with the current model or privacy filters. Preference reset to Automatic.",
+          "Your preferred provider is unavailable with these settings. Switched to Automatic.",
         );
       }
       return qualified;
@@ -420,8 +420,7 @@ export function ReceiptSettingsScreen({
                   />
                 </Inline>
                 <Text tone="secondary">
-                  Stored only on this device. It is not a browser secret and can
-                  be read by code running on this origin.
+                  This browser saves your key. Scripts on this site can read it.
                 </Text>
               </Stack>
             </Card>
@@ -461,10 +460,10 @@ export function ReceiptSettingsScreen({
           isSelected={settings.imagePreparationEnabled}
           onChange={changeImagePreparation}
         >
-          Prepare image before sending (resize and compress)
+          Resize and compress images
         </Switch>
         <Text tone="secondary">
-          Metadata removal remains on for every scan.
+          Image metadata is removed either way.
         </Text>
         {activeProvider === "openrouter"
           ? (
@@ -477,7 +476,7 @@ export function ReceiptSettingsScreen({
                   value={preferredValue}
                   onValueChange={changePreferredProvider}
                   isDisabled={endpointLoading || loading}
-                  description="Automatic keeps OpenRouter's normal routing. A selected provider is preferred for this exact model; same-model fallback remains enabled."
+                  description="If unavailable, OpenRouter can use another provider for the same model."
                 />
                 <Button
                   variant="secondary"
@@ -503,13 +502,8 @@ export function ReceiptSettingsScreen({
                   Deny provider data collection
                 </Checkbox>
                 <Text tone="secondary">
-                  ZDR applies only when enabled: OpenRouter restricts model
-                  discovery and requests to ZDR-eligible routes. Deny provider
-                  data collection is separate and applies only when enabled by
-                  sending the provider data-collection preference. Neither
-                  control promises the other policy. Either enabled filter can
-                  reduce route availability and may make this model or a
-                  preferred provider unavailable.
+                  Retention and collection are separate settings. Each can limit
+                  which models and providers are available.
                 </Text>
               </Stack>
             </Card>

@@ -1,5 +1,5 @@
 import type { Tone } from "../../design-system/index.ts";
-import type { ConfiguredSyncMode, SyncConnectionViewModel } from "./types.ts";
+import type { SyncConnectionViewModel } from "./types.ts";
 
 export type SyncStatusCopy = {
   readonly label: string;
@@ -15,7 +15,7 @@ function configuredCopy(
       label: "Dataset retired",
       tone: "danger",
       detail: view.message ??
-        "This device must not upload to the retired dataset.",
+        "Uploads are blocked for this deleted data.",
     };
   }
   if (view.sync === "authorization-error") {
@@ -23,7 +23,7 @@ function configuredCopy(
       label: "Authorization needed",
       tone: "danger",
       detail: view.message ??
-        "Authorize Google Drive again on this page to resume synchronization. Local data stays on this device.",
+        "Reconnect Google Drive to resume sync.",
     };
   }
   if (view.sync === "conflict") {
@@ -32,43 +32,42 @@ function configuredCopy(
       tone: "warning",
       detail: `${view.unresolvedConflictCount} unresolved conflict${
         view.unresolvedConflictCount === 1 ? "" : "s"
-      } remain.`,
+      }.`,
     };
   }
   if (view.sync === "retryable-error") {
     return {
       label: "Sync needs attention",
       tone: "danger",
-      detail: view.message ?? "Synchronization can be retried.",
+      detail: view.message ?? "Retry sync.",
     };
   }
   if (view.sync === "error") {
     return {
       label: "Sync error",
       tone: "danger",
-      detail: view.message ?? "Synchronization did not complete.",
+      detail: view.message ?? "Sync failed.",
     };
   }
   if (view.network === "offline") {
     return {
       label: "Offline",
       tone: "warning",
-      detail:
-        "Local changes stay saved and will sync when you are back online.",
+      detail: "Changes stay on this device until you sync.",
     };
   }
   if (view.network === "reconnecting") {
     return {
       label: "Reconnecting",
       tone: "warning",
-      detail: "Waiting for the connection before synchronization continues.",
+      detail: "Sync is paused.",
     };
   }
   if (view.sync === "syncing") {
     return {
       label: "Syncing",
       tone: "info",
-      detail: "Pulling remote changes before uploading local changes.",
+      detail: "Updating Google Drive and this device.",
     };
   }
   if (view.sync === "recovering") {
@@ -76,13 +75,29 @@ function configuredCopy(
       label: "Repairing sync",
       tone: "warning",
       detail:
-        "Removing the malformed hidden Drive sync file before syncing local data again.",
+        "Removing the damaged Drive sync file. Local data stays on this device.",
+    };
+  }
+  if (view.pendingChangeCount > 0) {
+    return {
+      label: "Sync pending",
+      tone: "warning",
+      detail: `${view.pendingChangeCount} unsynced change${
+        view.pendingChangeCount === 1 ? "" : "s"
+      }.`,
+    };
+  }
+  if (!view.lastSyncedAt) {
+    return {
+      label: "Connected",
+      tone: "info",
+      detail: "No completed sync yet.",
     };
   }
   return {
     label: "Synced",
     tone: "positive",
-    detail: "Automatic synchronization is available.",
+    detail: `Last sync: ${view.lastSyncedAt}`,
   };
 }
 
@@ -91,14 +106,14 @@ export function syncStatusCopy(view: SyncConnectionViewModel): SyncStatusCopy {
     return {
       label: "Not connected",
       tone: "info",
-      detail: "Connect Google Drive to synchronize this dataset.",
+      detail: "Connect Google Drive to sync expenses.",
     };
   }
   if (view.mode === "connecting") {
     return {
       label: "Connecting",
       tone: "info",
-      detail: "Connecting to Google Drive.",
+      detail: "Finish signing in with Google.",
     };
   }
   if (view.mode === "account-switch-confirmation") {
@@ -106,31 +121,10 @@ export function syncStatusCopy(view: SyncConnectionViewModel): SyncStatusCopy {
       label: "Account switch needs confirmation",
       tone: "warning",
       detail:
-        `Switch from ${view.currentAccountEmail} to ${view.requestedAccountEmail} only with explicit confirmation.`,
+        `Switch from ${view.currentAccountEmail} to ${view.requestedAccountEmail}?`,
     };
   }
   return configuredCopy(view);
-}
-
-export function configuredModeLabel(mode: ConfiguredSyncMode): string {
-  switch (mode) {
-    case "synced":
-      return "Synced";
-    case "syncing":
-      return "Syncing";
-    case "recovering":
-      return "Repairing sync";
-    case "conflict":
-      return "Conflicts need review";
-    case "authorization-error":
-      return "Authorization needed";
-    case "retryable-error":
-      return "Sync needs attention";
-    case "error":
-      return "Sync error";
-    case "retired":
-      return "Dataset retired";
-  }
 }
 
 export function canSyncNow(
@@ -143,30 +137,6 @@ export function canSyncNow(
     view.sync !== "retryable-error" &&
     view.sync !== "error" &&
     view.sync !== "retired";
-}
-
-export function syncNowDisabledReason(
-  view: Extract<SyncConnectionViewModel, { mode: "configured" }>,
-): string | undefined {
-  if (view.network === "offline") {
-    return "Manual sync becomes available when you are online.";
-  }
-  if (view.network === "reconnecting") {
-    return "Manual sync becomes available when connection is restored.";
-  }
-  if (view.sync === "syncing" || view.sync === "recovering") {
-    return "Synchronization recovery is already in progress.";
-  }
-  if (view.sync === "authorization-error") {
-    return "Reconnect Google Drive before synchronizing.";
-  }
-  if (view.sync === "retryable-error" || view.sync === "error") {
-    return "Retry the failed synchronization first.";
-  }
-  if (view.sync === "retired") {
-    return "This dataset is retired and cannot receive new uploads.";
-  }
-  return undefined;
 }
 
 /**

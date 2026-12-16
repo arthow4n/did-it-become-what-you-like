@@ -117,7 +117,7 @@ function DeviceRow({
                 value={draft}
                 onChange={onDraftChange}
                 autoFocus
-                description="Use a recognizable label up to 120 characters."
+                description="Up to 120 characters."
               />
               <Inline>
                 <Button
@@ -213,8 +213,7 @@ export function KnownDeviceList({
         {devices.length === 0
           ? (
             <EmptyState title="No known devices">
-              Devices appear here after they connect to this synchronized
-              dataset.
+              Connect another device to the same Drive account.
             </EmptyState>
           )
           : (
@@ -235,8 +234,7 @@ export function KnownDeviceList({
             </List>
           )}
         <Text tone="secondary">
-          Devices receive changes only when the app reconnects. Inactive devices
-          are not removed automatically.
+          Inactive devices stay on this list.
         </Text>
         {technicalDetails && technicalDetails.length > 0
           ? <TechnicalDetails details={technicalDetails} />

@@ -94,7 +94,7 @@ export function SavedExpenseCompletionScreen({
         <PageHeader headingLevel={1} title="Expense saved" />
         <InlineNotice
           tone="positive"
-          title="Saved on this device"
+          title={expense.merchant ?? "Saved on this device"}
           action={
             <Inline justify="end">
               <Button
@@ -114,9 +114,7 @@ export function SavedExpenseCompletionScreen({
             </Inline>
           }
         >
-          {expense.merchant ?? "The expense"}{" "}
-          is saved locally. You can undo it before returning to the expense
-          list.
+          You can undo this save until you leave this screen.
         </InlineNotice>
         {error
           ? (

@@ -1,4 +1,4 @@
-import { InlineNotice, RadioGroup, Stack } from "../../design-system/index.ts";
+import { RadioGroup, Stack } from "../../design-system/index.ts";
 import type { ImportMode, ImportModeChoiceProps } from "./types.ts";
 
 export type { ImportMode, ImportModeChoiceProps };
@@ -20,12 +20,6 @@ export function ImportModeChoice({
         isDisabled={disabled}
         onChange={(next) => onChange(next as ImportMode)}
       />
-      <InlineNotice tone="info" title="Recommended: merge">
-        Keeps existing data.
-      </InlineNotice>
-      <InlineNotice tone="danger" title="Replace is destructive">
-        Replaces all current data with this backup file.
-      </InlineNotice>
     </Stack>
   );
 }

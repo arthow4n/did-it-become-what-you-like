@@ -43,7 +43,7 @@ export function SettingsScreen(
     },
     {
       label: "Preferences",
-      summary: `Expense day ${expenseDayBoundary}`,
+      summary: `Expense day starts at ${expenseDayBoundary}`,
       available: Boolean(onPreferences),
     },
     {
@@ -57,7 +57,7 @@ export function SettingsScreen(
       available: Boolean(onPrivacy),
     },
     {
-      label: "About and disclosure",
+      label: "About",
       summary: undefined,
       available: Boolean(onAbout),
     },
@@ -85,7 +85,7 @@ export function SettingsScreen(
                     ? onPrivacy
                     : row.label === "Preferences"
                     ? onPreferences
-                    : row.label === "About and disclosure"
+                    : row.label === "About"
                     ? onAbout
                     : undefined}
                 >

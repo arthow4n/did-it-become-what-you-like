@@ -117,7 +117,6 @@ export function PeriodPicker({
               label="Custom calendar date"
               value={customDate}
               onChange={(event) => onCustomDateChange?.(event.target.value)}
-              description="Day uses the date; month and year use its calendar period."
             />
           </Inline>
         )

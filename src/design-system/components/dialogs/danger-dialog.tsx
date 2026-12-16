@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Inline, Stack, StatusDot, Text } from "../primitives.tsx";
+import { Button, Stack, Text } from "../primitives.tsx";
 import { FormActions } from "../layout.tsx";
 import { TextField } from "../fields.tsx";
 import { AdaptiveDialog } from "./adaptive-dialog.tsx";
@@ -37,9 +37,6 @@ export function DangerDialog(
     >
       {(close) => (
         <Stack gap={5}>
-          <Inline>
-            <StatusDot tone="danger">Destructive action</StatusDot>
-          </Inline>
           <Text>{description}</Text>
           {phrase
             ? (

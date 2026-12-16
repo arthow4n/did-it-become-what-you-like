@@ -270,8 +270,7 @@ export function CategoryManager({
             tone="warning"
             title="Category deleted elsewhere"
           >
-            This category no longer exists in the current organization. Discard
-            this draft before continuing.
+            This category is gone. Discard the draft to continue.
           </InlineNotice>
         )
         : editorError
@@ -360,7 +359,6 @@ export function CategoryManager({
                 <TextArea
                   label="AI matching description (optional)"
                   placeholder="e.g., Groceries, pantry items, coffee beans, snacks"
-                  description="Helps AI match items to this category."
                   value={description}
                   onChange={setDescription}
                 />
@@ -512,7 +510,7 @@ export function CategoryManager({
                       />
                     }
                     title={`Archive ${category.name}?`}
-                    description="Existing expenses keep this category, while new entries use active categories."
+                    description="Existing expenses keep this category."
                     confirmLabel="Archive category"
                     onConfirm={() =>
                       send({
@@ -531,7 +529,7 @@ export function CategoryManager({
                       />
                     }
                     title={`Delete ${category.name}?`}
-                    description="Choose the category which should receive every reference to this category."
+                    description="All expenses in this category will move to the selected category."
                     replacementOptions={replacementOptions}
                     defaultReplacementId={uncategorized?.id ?? ""}
                     affectedCount={referenceCounts.get(category.id) ?? 0}

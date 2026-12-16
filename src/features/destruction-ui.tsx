@@ -195,7 +195,7 @@ export function DataPrivacyScreen({
   const deleteOpen = deleteEverywhere.phase !== "idle";
   const localOpen = localErase.phase !== "idle" &&
     localErase.phase !== "completed" && localErase.phase !== "partial";
-  useDialogFirstActionFocus(localOpen, "Delete this device's data?");
+  useDialogFirstActionFocus(localOpen, "Delete data in this browser?");
   useDialogFirstActionFocus(deleteOpen, "Delete everywhere?");
 
   return (
@@ -218,26 +218,25 @@ export function DataPrivacyScreen({
           items={[
             {
               term: "Receipt images",
-              description: "Never stored after AI processing",
+              description:
+                "Dibwyl sends scans to your AI provider and doesn’t save the images.",
             },
             {
               term: "Gemini API key",
-              description: "Stored only on this device",
+              description: "Saved in this browser",
             },
             {
               term: "OpenRouter API key",
-              description: "Stored only on this device",
+              description: "Saved in this browser",
             },
           ]}
         />
 
         <Stack gap={3}>
           <Heading level={2} size="sm">Data actions</Heading>
-          <InlineNotice tone="info" title="Choose the scope carefully">
-            Disconnect keeps both copies. Local erase removes only this browser.
-            Delete Everywhere deletes cloud data from Google Drive and erases
-            this device.
-          </InlineNotice>
+          {connected
+            ? <Text>Disconnecting keeps your data here and on Drive.</Text>
+            : null}
           <Button
             variant="secondary"
             isDisabled={!connected}
@@ -248,7 +247,7 @@ export function DataPrivacyScreen({
           {!connected
             ? (
               <Text tone="secondary">
-                This device is already disconnected; local data is unchanged.
+                Already disconnected.
               </Text>
             )
             : null}
@@ -256,10 +255,10 @@ export function DataPrivacyScreen({
           <AdaptiveDialog
             trigger={
               <Button variant="danger" onPress={onOpenLocalErase}>
-                Delete this device&apos;s data
+                Delete data in this browser
               </Button>
             }
-            title="Delete this device&apos;s data?"
+            title="Delete data in this browser?"
             isOpen={localOpen}
             isDismissable={!localEraseBusy}
             onOpenChange={(open) => {
@@ -269,9 +268,8 @@ export function DataPrivacyScreen({
             {(close) => (
               <Stack gap={4}>
                 <InlineNotice tone="danger" title="This browser only">
-                  Drive data and other devices remain unchanged. This browser
-                  will be disconnected so it cannot immediately download the
-                  preserved cloud dataset.
+                  This disconnects Drive and deletes local data. Drive and other
+                  devices keep their copies.
                 </InlineNotice>
                 <Checkbox
                   isSelected={localErase.removeReceiptAiKeys}
@@ -290,7 +288,7 @@ export function DataPrivacyScreen({
                 {localEraseBusy
                   ? (
                     <InlineNotice tone="info" title="Erasing local data">
-                      Keep this window open while this browser is erased.
+                      Keep this window open until deletion finishes.
                     </InlineNotice>
                   )
                   : null}
@@ -312,7 +310,7 @@ export function DataPrivacyScreen({
                     )
                     : (
                       <Button variant="danger" onPress={onConfirmLocalErase}>
-                        Delete this device&apos;s data
+                        Delete data in this browser
                       </Button>
                     )}
                 </FormActions>
@@ -335,10 +333,8 @@ export function DataPrivacyScreen({
         <Stack gap={3} className="destruction-ui-everywhere">
           <Heading level={2} size="sm">Delete everywhere</Heading>
           <Text>
-            Retire the synchronized generation, remove its Drive data and
-            history, and erase this device. A browser that never reconnects
-            cannot be erased; its inaccessible local copy is called out in the
-            progress view.
+            Deletes your data and history from Drive and clears this browser.
+            Other devices keep their copies until they reconnect.
           </Text>
           <AdaptiveDialog
             trigger={
@@ -361,11 +357,9 @@ export function DataPrivacyScreen({
               <Stack gap={4}>
                 <InlineNotice
                   tone="danger"
-                  title="Permanent synchronized deletion"
+                  title="This can’t be undone"
                 >
-                  This cannot be undone from the application. Retirement is
-                  published before Drive deletion so old devices cannot upload
-                  the retired generation again.
+                  Other devices won’t be able to upload the deleted data again.
                 </InlineNotice>
                 <DefinitionList
                   items={[
@@ -387,7 +381,7 @@ export function DataPrivacyScreen({
                   ? (
                     <Stack gap={3}>
                       <Text>
-                        Create a complete JSON safety export before continuing.
+                        Save a JSON backup to recover your data later.
                       </Text>
                       <FormActions>
                         <Button
@@ -416,8 +410,7 @@ export function DataPrivacyScreen({
                         tone="warning"
                         title="No recovery copy will be created"
                       >
-                        No backup was created. Confirm that you want to
-                        permanently delete this data.
+                        Continue without a backup?
                       </InlineNotice>
                       <FormActions>
                         <Button
@@ -438,8 +431,8 @@ export function DataPrivacyScreen({
                     <Stack gap={3}>
                       <Text>
                         {deleteEverywhere.safetyExported
-                          ? "The complete safety copy is ready."
-                          : "You confirmed that no safety copy is wanted."}
+                          ? "Backup created."
+                          : "You skipped the backup."}
                       </Text>
                       <FormActions>
                         <Button
@@ -476,7 +469,7 @@ export function DataPrivacyScreen({
                         : deleteEverywhere.phase === "awaiting-devices"
                         ? "Waiting for known devices"
                         : deleteEverywhere.phase === "forced-finalization"
-                        ? "Forced finalization needs confirmation"
+                        ? "Finish without waiting?"
                         : "Delete Everywhere progress"}
                     />
                   )
@@ -492,7 +485,7 @@ export function DataPrivacyScreen({
                       </InlineNotice>
                       <DeviceAcknowledgements devices={devices} />
                       <Button variant="danger" onPress={onForceFinalize}>
-                        Force finalization for devices that cannot reconnect
+                        Finish without waiting for offline devices
                       </Button>
                     </Stack>
                   )
@@ -502,11 +495,10 @@ export function DataPrivacyScreen({
                     <Stack gap={3}>
                       <InlineNotice
                         tone="danger"
-                        title="The inaccessible browser copy cannot be erased"
+                        title="Offline copies may remain"
                       >
-                        Force finalization revokes authorization and completes
-                        cloud retirement without claiming that a lost browser
-                        was erased.
+                        Finishing now revokes Drive access. Devices that never
+                        reconnect keep their local data.
                       </InlineNotice>
                       <FormActions>
                         <Button
@@ -519,7 +511,7 @@ export function DataPrivacyScreen({
                           variant="danger"
                           onPress={onConfirmDeleteEverywhere}
                         >
-                          Confirm forced finalization
+                          Revoke access and finish
                         </Button>
                       </FormActions>
                     </Stack>
@@ -532,7 +524,7 @@ export function DataPrivacyScreen({
                       title="Delete Everywhere needs attention"
                     >
                       {deleteEverywhere.error ??
-                        "The destructive workflow failed before completion."}
+                        "Deletion didn’t finish."}
                       <FormActions>
                         {deleteEverywhere.cancelable
                           ? (
@@ -575,11 +567,13 @@ export function DataPrivacyScreen({
                     : (
                       <InlineNotice
                         tone="positive"
-                        title="Dataset retirement completed"
+                        title={deleteEverywhere.revoking
+                          ? "Revoking Drive access"
+                          : "Deletion complete"}
                       >
                         {deleteEverywhere.revoking
-                          ? "Finalizing account authorization."
-                          : "Drive data and this device have been erased. Known devices were acknowledged or explicitly forced."}
+                          ? "Keep this window open."
+                          : "Data deleted from Drive and this browser."}
                       </InlineNotice>
                     )
                   : null}

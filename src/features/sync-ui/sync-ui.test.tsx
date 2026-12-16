@@ -151,12 +151,12 @@ test("sync screen covers offline, reconnecting, and pending synchronization mode
         }),
       );
       const view = within(document.body);
-      assert(view.getAllByText("Offline").length === 2);
+      assert(view.getByText("Offline"));
       assert(view.getByText("3"));
       assert(
         view.getByRole("button", { name: "Sync now" }).hasAttribute("disabled"),
       );
-      assert(view.getByText(/available when you are online/));
+      assert(view.getByText(/Sync needs an internet connection/));
 
       rerender(
         createElement(SyncAccountPanel, {
@@ -166,7 +166,7 @@ test("sync screen covers offline, reconnecting, and pending synchronization mode
           onSyncNow: () => undefined,
         }),
       );
-      assert(view.getAllByText("Reconnecting").length === 2);
+      assert(view.getByText("Reconnecting"));
       assert(
         view.getByRole("button", { name: "Sync now" }).hasAttribute("disabled"),
       );
@@ -269,7 +269,7 @@ test("sync screen covers authorization, retryable, generic error, retired, and c
       );
       fireEvent.click(view.getByRole("button", { name: "Review conflicts" }));
       assert(result.events.includes("conflicts"));
-      assert(view.getAllByText(/2 unresolved conflicts remain/).length === 2);
+      assert(view.getByText(/2 unresolved conflicts/));
     });
   });
 });
@@ -287,7 +287,7 @@ test("sync screen explains that reload requires a fresh authorization gesture", 
       );
       assert(
         within(document.body).getByText(
-          /Authorize Google Drive again on this page/,
+          /Reconnect Google Drive to resume sync/,
         ),
       );
     });
@@ -407,14 +407,22 @@ test("sync status indicator keeps reconnect and detail actions compact", async (
         }),
       );
       const view = within(document.body);
-      assert(view.getByText("Reconnect"));
+      assert(view.getByText("Connect"));
       fireEvent.click(
-        view.getByRole("button", { name: "Reconnect Google Drive" }),
+        view.getByRole("button", { name: "Connect Google Drive" }),
       );
       assert(reconnected === 1);
       assert(opened === 0);
     });
   });
+  assert(
+    syncIndicatorCopy({ ...syncedView, pendingChangeCount: 1 }).label ===
+      "Sync pending",
+  );
+  assert(
+    syncIndicatorCopy({ ...syncedView, lastSyncedAt: null }).label ===
+      "Connected",
+  );
   const syncing = syncIndicatorCopy({ ...syncedView, sync: "syncing" });
   assert(
     syncing.label === "Syncing" && syncing.tone === "info" &&
@@ -655,7 +663,7 @@ test("sync screen exposes persisted vs direct mode and sync error notices", asyn
       );
       assert(view.queryByRole("textbox", { name: "Sync Server URL" }) === null);
       assert(
-        view.getByText(/Access tokens stay in browser memory/),
+        view.getByText(/Sign in again after closing or reloading/),
       );
 
       // Click connect in direct mode

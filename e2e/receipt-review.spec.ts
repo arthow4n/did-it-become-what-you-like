@@ -123,7 +123,7 @@ test(
       .toBeVisible();
     await page.getByRole("button", { name: "Scan" }).click();
     await expect(
-      page.getByRole("heading", { name: "Before sending this receipt" }),
+      page.getByRole("heading", { name: "What scanning shares" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Continue to scan" }).click();
     const chooseImageDialog = page.waitForEvent("filechooser");
@@ -322,7 +322,7 @@ test(
       name: "Delete this line?",
     });
     await expect(lineDeleteDialog).toContainText(
-      "This removes only this purchase line",
+      "Linked adjustments will apply to the whole receipt",
     );
     await lineDeleteDialog.getByRole("button", { name: "Delete line" }).click();
     await expect(page.getByText("Updated fake receipt item")).toHaveCount(0);
@@ -338,7 +338,7 @@ test(
       name: "Delete this receipt?",
     });
     await expect(receiptDeleteDialog).toContainText(
-      "all its items",
+      "all items on the receipt",
     );
     await receiptDeleteDialog.getByRole("button", {
       name: "Delete receipt",

@@ -93,6 +93,41 @@ test("settings: preferences discard restores the saved boundary", async () => {
   });
 });
 
+test("settings: preferences discard completes immediately when already clean", async () => {
+  await withComponentHarness(async ({ window, render, waitFor }) => {
+    await withAriaGlobals(window, async () => {
+      const local = createFakeLocalPort();
+      let discardCount = 0;
+      const renderPreferences = (discardRequest: number) =>
+        createElement(PreferencesScreen, {
+          local,
+          onClose: () => undefined,
+          discardRequest,
+          onDiscarded: () => discardCount++,
+        });
+      const mounted = render(renderPreferences(0));
+      const view = within(document.body);
+      await waitFor(() => {
+        if (
+          (view.getByLabelText(/^Expense-day boundary/) as HTMLInputElement)
+            .value !== "03:00"
+        ) {
+          throw new Error("default boundary has not loaded");
+        }
+      });
+
+      mounted.rerender(renderPreferences(1));
+      await waitFor(() => {
+        assert(
+          discardCount === 1,
+          "discard should complete immediately when preferences are already clean",
+        );
+      });
+      mounted.unmount();
+    });
+  });
+});
+
 test("settings: preferences retry preserves a failed save draft", async () => {
   await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
     await withAriaGlobals(window, async () => {

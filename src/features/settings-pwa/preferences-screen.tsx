@@ -55,9 +55,13 @@ export function PreferencesScreen({
       discardRequest === handledDiscardRequest.current
     ) return;
     handledDiscardRequest.current = discardRequest;
+    if (!snapshot.matches("dirty") && !snapshot.matches("saveFailed")) {
+      onDiscarded?.();
+      return;
+    }
     pendingDiscardRef.current = true;
     send({ type: "preferences.discard" });
-  }, [discardRequest, send]);
+  }, [discardRequest, onDiscarded, send, snapshot]);
 
   useEffect(() => {
     if (!pendingDiscardRef.current || !snapshot.matches("ready")) return;

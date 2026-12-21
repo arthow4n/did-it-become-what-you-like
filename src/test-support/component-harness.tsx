@@ -30,6 +30,8 @@ export async function withComponentHarness<T>(
   const globals: Record<string, unknown> = {
     window: testWindow,
     document: testWindow.document,
+    location: testWindow.location,
+    history: testWindow.history,
     navigator: testWindow.navigator,
     localStorage: testWindow.localStorage,
     addEventListener: testWindow.addEventListener.bind(testWindow),

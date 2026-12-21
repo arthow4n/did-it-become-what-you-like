@@ -150,14 +150,7 @@ export function LocalUiRuntime(
   const [appNotice, setAppNotice] = useState<string | null>(null);
   const [expensesInitialDate, setExpensesInitialDate] = useState<string>();
   const [usefulActionVersion, setUsefulActionVersion] = useState(0);
-  const [workflowDirty, setWorkflowDirty] = useState(false);
-  const [dirtyNavigationWorkflow, setDirtyNavigationWorkflow] = useState(false);
-  const handleWorkflowDirtyChange = useCallback((dirty: boolean) => {
-    startTransition(() => {
-      setWorkflowDirty(dirty);
-      setDirtyNavigationWorkflow(dirty);
-    });
-  }, []);
+  const [dirtyPath, setDirtyPath] = useState<string | null>(null);
   const [dirtyExitOpen, setDirtyExitOpen] = useState(false);
   const [discardRequest, setDiscardRequest] = useState(0);
   const [dirtyDiscardDisabled, setDirtyDiscardDisabled] = useState(false);
@@ -173,8 +166,25 @@ export function LocalUiRuntime(
     | { readonly kind: "expenses-add" }
     | null
   >(null);
+  const activePath = path === "/add"
+    ? "/expense/new"
+    : (path || (state?.projects.length ? "/expenses" : "/first-use"));
+  const activePathRef = useRef<string>(activePath);
+  activePathRef.current = activePath;
+  const currentRouteDirty = dirtyPath !== null && dirtyPath === activePath;
   const dirtyNavigationRef = useRef(false);
-  dirtyNavigationRef.current = dirtyNavigationWorkflow;
+  dirtyNavigationRef.current = currentRouteDirty;
+  const reportRouteDirty = useCallback(
+    (routePath: string, dirty: boolean) => {
+      if (dirty) {
+        if (activePathRef.current !== routePath) return;
+        setDirtyPath(routePath);
+        return;
+      }
+      setDirtyPath((current) => (current === routePath ? null : current));
+    },
+    [],
+  );
   if (currentHistoryRef.current === null) {
     currentHistoryRef.current = historyEntryForLocation();
   }
@@ -356,6 +366,13 @@ export function LocalUiRuntime(
   const navigate = (nextPath: LocalUiPath) => {
     const current = currentHistoryRef.current;
     if (!current) return;
+    if (nextPath !== activePathRef.current) {
+      activePathRef.current = nextPath;
+      setDirtyPath(null);
+      setDirtyExitOpen(false);
+      pendingNavigationRef.current = null;
+      historyTransitionRef.current = null;
+    }
     const hash = hashForRoute(nextPath);
     if (globalThis.location.hash !== hash) {
       const nextEntry: LocalUiHistoryEntry = {
@@ -382,7 +399,7 @@ export function LocalUiRuntime(
     if (redirect !== undefined) navigate(redirect);
   }, [navigate, path, shellReady, state]);
   const requestNavigation = (nextPath: LocalUiPath) => {
-    if (dirtyNavigationWorkflow) {
+    if (currentRouteDirty) {
       pendingNavigationRef.current = { kind: "route", path: nextPath };
       setDirtyExitOpen(true);
       return;
@@ -401,6 +418,9 @@ export function LocalUiRuntime(
       globalThis.history.replaceState(historyStateFor(target), "", target.hash);
       currentHistoryRef.current = target;
       historyTransitionRef.current = null;
+      activePathRef.current = target.path;
+      setDirtyPath(null);
+      setDirtyExitOpen(false);
       setPath(target.path);
       return;
     }
@@ -411,8 +431,7 @@ export function LocalUiRuntime(
     const pending = pendingNavigationRef.current;
     pendingNavigationRef.current = null;
     setDirtyExitOpen(false);
-    setDirtyNavigationWorkflow(false);
-    setWorkflowDirty(false);
+    setDirtyPath(null);
     if (pending?.kind === "history") {
       commitHistoryNavigation(pending.target);
       return;
@@ -462,6 +481,9 @@ export function LocalUiRuntime(
         if (sameHistoryEntry(target, transition.target)) {
           historyTransitionRef.current = null;
           currentHistoryRef.current = target;
+          activePathRef.current = target.path;
+          setDirtyPath(null);
+          setDirtyExitOpen(false);
           setPath(target.path);
         }
         return;
@@ -509,6 +531,9 @@ export function LocalUiRuntime(
         return;
       }
       currentHistoryRef.current = target;
+      activePathRef.current = target.path;
+      setDirtyPath(null);
+      setDirtyExitOpen(false);
       setPath(target.path);
     };
     globalThis.addEventListener("hashchange", onHistoryChange);
@@ -613,9 +638,6 @@ export function LocalUiRuntime(
       </ContentContainer>
     );
   }
-  const activePath = path === "/add"
-    ? "/expense/new"
-    : (path || (state.projects.length ? "/expenses" : "/first-use"));
   const receiptDetail = receiptDetailForPath(activePath);
   const contentPath = activePath;
   const selectedNavigation = selectedNavigationForPath(activePath);
@@ -645,8 +667,7 @@ export function LocalUiRuntime(
     destination?: string;
     deletedLineId?: string;
   }) => {
-    setWorkflowDirty(false);
-    setDirtyNavigationWorkflow(false);
+    setDirtyPath(null);
     if (output.status === "deleted") {
       receiptReturnFocusRef.current = { kind: "expenses-add" };
       void organization.getState().then(setState);
@@ -670,8 +691,7 @@ export function LocalUiRuntime(
     }
   };
   const handleReceiptSaved = (result: ReceiptCommitResult) => {
-    setWorkflowDirty(false);
-    setDirtyNavigationWorkflow(false);
+    setDirtyPath(null);
     setUsefulActionVersion((value) => value + 1);
     setExpensesInitialDate(result.receipt.date);
     receiptReturnFocusRef.current = {
@@ -717,7 +737,7 @@ export function LocalUiRuntime(
     >
       <PwaRuntime
         usefulActionVersion={usefulActionVersion}
-        dirty={workflowDirty}
+        dirty={currentRouteDirty}
         suppressed={contentPath === "/receipt/scan"}
       >
         <SyncPortabilityRuntime
@@ -784,18 +804,14 @@ export function LocalUiRuntime(
                 focusedLineId={receiptDetail.focusedLineId}
                 categories={state.categories}
                 discardRequest={discardRequest}
-                onDirtyChange={(dirty) => {
-                  setWorkflowDirty(dirty);
-                  setDirtyNavigationWorkflow(dirty);
-                }}
+                onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
                 onDirtyDiscarded={() => finishDirtyNavigation("/expenses")}
                 onBack={() => {
                   receiptReturnFocusRef.current = {
                     kind: "receipt",
                     receiptId: receiptDetail.receiptId,
                   };
-                  setWorkflowDirty(false);
-                  setDirtyNavigationWorkflow(false);
+                  setDirtyPath(null);
                   navigate("/expenses");
                 }}
                 onComplete={completeReceiptDetail}
@@ -811,10 +827,7 @@ export function LocalUiRuntime(
                 offline={shellView.offline}
                 onCheckConnection={handleCheckConnection}
                 onSettingsChange={updateDeviceSettings}
-                onDirtyChange={(dirty) => {
-                  setWorkflowDirty(dirty);
-                  setDirtyNavigationWorkflow(dirty);
-                }}
+                onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
                 onDiscardDisabledChange={setDirtyDiscardDisabled}
                 discardRequest={discardRequest}
                 onDirtyDiscarded={() => finishDirtyNavigation("/expenses")}
@@ -825,8 +838,7 @@ export function LocalUiRuntime(
                 }}
                 onClose={() => {
                   imageStore.clear();
-                  setWorkflowDirty(false);
-                  setDirtyNavigationWorkflow(false);
+                  setDirtyPath(null);
                   navigate("/expenses");
                 }}
                 onOpenSettings={() => navigate("/settings/gemini")}
@@ -840,16 +852,13 @@ export function LocalUiRuntime(
                 mode="manual"
                 persistenceKey="workflow:manual-receipt"
                 initialReview={manualReceiptReview}
-                onDirtyChange={(dirty) => {
-                  setWorkflowDirty(dirty);
-                  setDirtyNavigationWorkflow(dirty);
-                }}
+                onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
                 onDiscardDisabledChange={setDirtyDiscardDisabled}
                 discardRequest={discardRequest}
                 onSaved={handleReceiptSaved}
                 onClose={() => {
                   sendShell({ type: "shell.repository.refresh" });
-                  setWorkflowDirty(false);
+                  setDirtyPath(null);
                   finishDirtyNavigation("/expenses");
                 }}
               />
@@ -861,10 +870,7 @@ export function LocalUiRuntime(
                 state={state}
                 mode={receiptReviewMode}
                 initialReview={receiptReview}
-                onDirtyChange={(dirty) => {
-                  setWorkflowDirty(dirty);
-                  setDirtyNavigationWorkflow(dirty);
-                }}
+                onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
                 onDiscardDisabledChange={setDirtyDiscardDisabled}
                 discardRequest={discardRequest}
                 onSaved={handleReceiptSaved}
@@ -872,7 +878,7 @@ export function LocalUiRuntime(
                   sendShell({ type: "shell.repository.refresh" });
                   setReceiptReview(undefined);
                   setReceiptReviewMode("scanned");
-                  setWorkflowDirty(false);
+                  setDirtyPath(null);
                   finishDirtyNavigation("/expenses");
                 }}
               />
@@ -890,13 +896,12 @@ export function LocalUiRuntime(
                 expenseDayBoundary={expenseDayBoundary}
                 onSaved={(expense, change) => {
                   if (manualRequest.expense) applyManualSave(expense, change);
-                  setWorkflowDirty(false);
-                  setDirtyNavigationWorkflow(false);
+                  setDirtyPath(null);
                 }}
                 onManualReceipt={() => requestNavigation("/receipt/manual")}
                 onUsefulAction={() =>
                   setUsefulActionVersion((value) => value + 1)}
-                onDirtyChange={handleWorkflowDirtyChange}
+                onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
                 discardRequest={discardRequest}
                 onClosed={(status) => {
                   if (
@@ -907,7 +912,7 @@ export function LocalUiRuntime(
                     sendShell({ type: "shell.repository.refresh" });
                   }
                   if (status === "deleted") setAppNotice("Expense deleted.");
-                  setWorkflowDirty(false);
+                  setDirtyPath(null);
                   finishDirtyNavigation("/expenses");
                 }}
               />
@@ -926,25 +931,20 @@ export function LocalUiRuntime(
                 categoryEditorOpen={categoryEditorOpen}
                 onStateChange={setState}
                 onNavigate={requestNavigation}
-                onDirtyChange={(dirty) => {
-                  setWorkflowDirty(dirty);
-                  setDirtyNavigationWorkflow(dirty);
-                }}
+                onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
                 discardRequest={discardRequest}
                 onDirtyDiscarded={() =>
                   finishDirtyNavigation(contentPath as LocalUiPath)}
                 onCompleteProject={() => {
                   if (projectEditorOpen) {
                     setProjectEditorOpen(false);
-                    setWorkflowDirty(false);
-                    setDirtyNavigationWorkflow(false);
+                    setDirtyPath(null);
                     navigate("/expenses");
                   }
                 }}
                 onCompleteCategory={() => {
                   setCategoryEditorOpen(false);
-                  setWorkflowDirty(false);
-                  setDirtyNavigationWorkflow(false);
+                  setDirtyPath(null);
                 }}
               />
             )
@@ -964,10 +964,7 @@ export function LocalUiRuntime(
                 local={repository}
                 onClose={() => requestNavigation("/settings")}
                 onSaved={setExpenseDayBoundary}
-                onDirtyChange={(dirty) => {
-                  setWorkflowDirty(dirty);
-                  setDirtyNavigationWorkflow(dirty);
-                }}
+                onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
                 discardRequest={discardRequest}
                 onDiscarded={() => finishDirtyNavigation("/settings")}
               />
@@ -1009,13 +1006,35 @@ export function LocalUiRuntime(
             setDirtyExitOpen(false);
           }}
           onDiscard={() => {
-            if (pendingNavigationRef.current === null) return;
+            if (pendingNavigationRef.current === null) {
+              setDirtyExitOpen(false);
+              return;
+            }
             // A receipt image is memory-only. Leaving the scan immediately is
             // both safe and more reliable than waiting for an effect in the
             // soon-to-be-unmounted scan screen to observe a discard counter.
             // Its teardown cancels an active request before releasing bytes.
             if (contentPath === "/receipt/scan") {
               imageStore.clear();
+              finishDirtyNavigation("/expenses");
+              return;
+            }
+            // New manual expenses keep their form state in memory only, so
+            // leaving directly never needs an IndexedDB draft clear.
+            if (contentPath === "/expense/new") {
+              sendShell({ type: "shell.repository.refresh" });
+              finishDirtyNavigation("/expenses");
+              return;
+            }
+            const routeHandlesDiscard = receiptDetail !== undefined ||
+              contentPath === "/receipt/manual" ||
+              contentPath === "/receipt/review" ||
+              contentPath.startsWith("/expense/edit/") ||
+              contentPath === "/organize" ||
+              contentPath === "/projects" ||
+              contentPath === "/categories" ||
+              contentPath === "/settings/preferences";
+            if (!routeHandlesDiscard) {
               finishDirtyNavigation("/expenses");
               return;
             }

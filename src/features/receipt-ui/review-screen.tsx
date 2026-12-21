@@ -176,8 +176,12 @@ export function ReceiptReviewScreen({
     ) return;
     handledDiscardRequest.current = discardRequest;
     if (snapshot.hasTag("saving")) return;
+    if (snapshot.matches("closed") || snapshot.matches("hydrating")) {
+      onClose();
+      return;
+    }
     send({ type: "receipt.review.discard" });
-  }, [discardRequest, send, snapshot]);
+  }, [discardRequest, onClose, send, snapshot]);
 
   useEffect(() => {
     if (!snapshot.matches("mismatch")) return;

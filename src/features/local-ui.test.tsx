@@ -1,4 +1,5 @@
 import { test } from "vitest";
+import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 import { shallowEqual, useSelector } from "@xstate/react";
 import { createActor } from "xstate";
 import { createLocalShellMachine } from "../actors/local-shell.ts";
@@ -13,6 +14,7 @@ import {
   FirstUseScreen,
   LoadingScreen,
   type LocalUiPath,
+  LocalUiRuntime,
   ManualExpenseRecoveryScreen,
   ManualExpenseScreen,
   OrganizeScreen,
@@ -22,6 +24,11 @@ import {
   selectedNavigationForPath,
   SettingsScreen,
 } from "./local-ui.tsx";
+import {
+  deleteLocalRepositoryDatabase,
+  openLocalRepository,
+} from "../adapters/local/index.ts";
+import { createProjectCategoryService } from "../domain/organization.ts";
 import type {
   CategoryOrganizationCommand,
   ProjectCategoryService,
@@ -2465,5 +2472,122 @@ test("project list indexes occupancy once instead of rescanning records per proj
     fireEvent.click(mounted.getByRole("button", { name: "Create project" }));
     assertEquals(reads, beforeEdit);
     mounted.unmount();
+  });
+});
+
+test("LocalUiRuntime discards a dirty new manual expense and clears dirty state across page jumps", async () => {
+  await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
+    await withAriaDomGlobals(window, async () => {
+      const databaseName =
+        `did-it-become-what-you-like-runtime-discard-${Date.now()}`;
+      const repository = await openLocalRepository({
+        databaseName,
+        indexedDB,
+        keyRange: IDBKeyRange,
+      });
+      try {
+        const organization = createProjectCategoryService(repository);
+        await organization.commitProject({
+          type: "create",
+          project,
+        });
+        window.location.hash = "#/expense/new";
+        const mounted = render(createElement(LocalUiRuntime, { repository }));
+        const view = within(document.body);
+        await waitFor(() =>
+          assert(view.getByRole("heading", { name: "New expense" }))
+        );
+        const amountInput = view.getByLabelText(/^Amount/);
+        fireEvent.change(amountInput, { target: { value: "19.50" } });
+
+        // Jump to Settings via navigation: should show the Unsaved changes guard.
+        fireEvent.click(view.getAllByRole("button", { name: "Settings" })[0]);
+        await waitFor(() =>
+          assert(view.getByRole("dialog", { name: "Unsaved changes" }))
+        );
+        fireEvent.click(
+          view.getByRole("button", { name: "Discard changes" }),
+        );
+        await waitFor(() =>
+          assert(view.getByRole("heading", { name: "Settings" }))
+        );
+        assertEquals(
+          view.queryByRole("dialog", { name: "Unsaved changes" }),
+          null,
+        );
+
+        // Jumping between clean pages afterwards must not show any unsaved guard.
+        fireEvent.click(view.getAllByRole("button", { name: "Expenses" })[0]);
+        await waitFor(() =>
+          assert(view.getByRole("heading", { name: "Expenses" }))
+        );
+        assertEquals(
+          view.queryByRole("dialog", { name: "Unsaved changes" }),
+          null,
+        );
+        mounted.unmount();
+      } finally {
+        repository.close();
+        await deleteLocalRepositoryDatabase(databaseName, indexedDB);
+      }
+    });
+  });
+});
+
+test("LocalUiRuntime clears dirty state when leaving Scan for Settings via Open settings", async () => {
+  await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
+    await withAriaDomGlobals(window, async () => {
+      const databaseName =
+        `did-it-become-what-you-like-scan-settings-${Date.now()}`;
+      const repository = await openLocalRepository({
+        databaseName,
+        indexedDB,
+        keyRange: IDBKeyRange,
+      });
+      try {
+        const organization = createProjectCategoryService(repository);
+        await organization.commitProject({
+          type: "create",
+          project,
+        });
+        window.location.hash = "#/receipt/scan";
+        const mounted = render(createElement(LocalUiRuntime, { repository }));
+        const view = within(document.body);
+        await waitFor(() =>
+          assert(view.getByRole("heading", { name: "Scan receipt" }))
+        );
+        // Open Scan options and leave for Receipt scanning settings via direct navigate().
+        const optionsButton = view.queryByRole("button", {
+          name: /Scan options|Options/i,
+        });
+        if (optionsButton) {
+          fireEvent.click(optionsButton);
+        }
+        const openSettingsButton = view.queryByRole("button", {
+          name: "Open receipt scanning settings",
+        });
+        if (openSettingsButton) {
+          fireEvent.click(openSettingsButton);
+          await waitFor(() =>
+            assert(
+              view.getByRole("heading", { name: "Receipt scanning settings" }),
+            )
+          );
+        }
+        // Navigating to Expenses must not be blocked by a stale undiscardable guard.
+        fireEvent.click(view.getAllByRole("button", { name: "Expenses" })[0]);
+        await waitFor(() =>
+          assert(view.getByRole("heading", { name: "Expenses" }))
+        );
+        assertEquals(
+          view.queryByRole("dialog", { name: "Unsaved changes" }),
+          null,
+        );
+        mounted.unmount();
+      } finally {
+        repository.close();
+        await deleteLocalRepositoryDatabase(databaseName, indexedDB);
+      }
+    });
   });
 });

@@ -309,9 +309,25 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
       discardRequest === handledDiscardRequest.current
     ) return;
     handledDiscardRequest.current = discardRequest;
+    const current = actor.getSnapshot();
+    if (
+      current.matches("idle") ||
+      current.matches("hydrateFailed") ||
+      current.matches("openFailed") ||
+      current.matches("discardFailed") ||
+      current.matches("deleteConfirming") ||
+      current.matches("deleteFailed") ||
+      current.matches("saved") ||
+      current.matches("savedUndoFailed")
+    ) {
+      onClosedRef.current();
+      return;
+    }
     send({ type: "expense.discard" });
-    send({ type: "expense.confirm-discard" });
-  }, [discardRequest, send]);
+    if (actor.getSnapshot().matches("discardConfirming")) {
+      send({ type: "expense.confirm-discard" });
+    }
+  }, [actor, discardRequest, send]);
   useEffect(() => {
     if (
       usefulActionHandled.current || !snapshot.context.result?.expense ||

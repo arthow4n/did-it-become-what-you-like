@@ -335,21 +335,28 @@ test("full OAuth 2.1 flow with DCR, CSRF, PKCE S256, refresh rotation, and revoc
         issuer: string;
         registration_endpoint: string;
         authorization_response_iss_parameter_supported: boolean;
+        token_endpoint_auth_methods_supported: string[];
       }
     >();
   expect(asMeta.issuer).toBe(env.SERVER_ORIGIN);
   expect(asMeta.authorization_response_iss_parameter_supported).toBe(true);
+  expect(asMeta.token_endpoint_auth_methods_supported).toEqual(["none"]);
+  expect(
+    (await req("/.well-known/oauth-authorization-server/mcp")).status,
+  ).toBe(200);
 
   // DCR
-  const redirectUri = "https://client.example.test/oauth/callback";
+  const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
   const dcr = await (await req("/oauth/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       client_name: "Test AI Client",
       redirect_uris: [redirectUri],
+      token_endpoint_auth_method: "client_secret_basic",
     }),
-  })).json<{ client_id: string }>();
+  })).json<{ client_id: string; token_endpoint_auth_method: string }>();
+  expect(dcr.token_endpoint_auth_method).toBe("none");
 
   const verifier = randomToken();
   const codeChallenge = await oauthChallenge(verifier);
@@ -361,10 +368,14 @@ test("full OAuth 2.1 flow with DCR, CSRF, PKCE S256, refresh rotation, and revoc
       state: "state-123",
       code_challenge: codeChallenge,
       code_challenge_method: "S256",
-      resource: `${env.SERVER_ORIGIN}/mcp`,
+      resource: `${env.SERVER_ORIGIN}/mcp/`,
     }),
   );
   expect(authGet.status).toBe(200);
+  const csp = authGet.headers.get("Content-Security-Policy") ?? "";
+  expect(csp).not.toContain("form-action");
+  expect(csp).toContain("base-uri 'none'");
+  expect(csp).toContain("frame-ancestors 'none'");
   const html = await authGet.text();
   const csrfMatch = /name="csrf"\s+value="([^"]+)"/.exec(html);
   expect(csrfMatch).not.toBeNull();

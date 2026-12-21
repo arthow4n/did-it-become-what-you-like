@@ -216,6 +216,7 @@ function normalizeResource(
     if (
       candidate.origin === origin &&
       (candidate.pathname === "/mcp" ||
+        candidate.pathname === "/mcp/" ||
         candidate.pathname === "/" ||
         candidate.pathname === "")
     ) {
@@ -467,7 +468,7 @@ function renderAuthorizePage(input: {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Content-Security-Policy":
-      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+      "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
   });
   headers.append("Set-Cookie", setCsrfCookie(input.csrf, 600));
   return new Response(html, {
@@ -499,7 +500,9 @@ export function isMcpOAuthPath(path: string): boolean {
     path === "/.well-known/oauth-protected-resource" ||
     path === "/.well-known/oauth-protected-resource/mcp" ||
     path === "/.well-known/oauth-authorization-server" ||
+    path === "/.well-known/oauth-authorization-server/mcp" ||
     path === "/.well-known/openid-configuration" ||
+    path === "/.well-known/openid-configuration/mcp" ||
     path === "/oauth/register" ||
     path === "/oauth/authorize" ||
     path === "/oauth/token" ||
@@ -542,7 +545,9 @@ export async function handleMcpOAuthRequest(
 
     if (
       (path === "/.well-known/oauth-authorization-server" ||
-        path === "/.well-known/openid-configuration") &&
+        path === "/.well-known/oauth-authorization-server/mcp" ||
+        path === "/.well-known/openid-configuration" ||
+        path === "/.well-known/openid-configuration/mcp") &&
       req.method === "GET"
     ) {
       return Response.json(
@@ -555,11 +560,7 @@ export async function handleMcpOAuthRequest(
           response_types_supported: ["code"],
           grant_types_supported: ["authorization_code", "refresh_token"],
           code_challenge_methods_supported: ["S256"],
-          token_endpoint_auth_methods_supported: [
-            "none",
-            "client_secret_post",
-            "client_secret_basic",
-          ],
+          token_endpoint_auth_methods_supported: ["none"],
           scopes_supported: [...SUPPORTED_SCOPES],
           authorization_response_iss_parameter_supported: true,
           client_id_metadata_document_supported: true,
@@ -613,13 +614,7 @@ export async function handleMcpOAuthRequest(
           payload.client_name.trim()
         ? payload.client_name.trim().slice(0, 120)
         : "MCP client";
-      const tokenAuthMethod = typeof payload.token_endpoint_auth_method ===
-            "string" &&
-          ["none", "client_secret_post", "client_secret_basic"].includes(
-            payload.token_endpoint_auth_method,
-          )
-        ? payload.token_endpoint_auth_method
-        : "none";
+      const tokenAuthMethod = "none";
 
       const clientId = `mcp_client_${randomToken()}`;
       const createdAt = Date.now();

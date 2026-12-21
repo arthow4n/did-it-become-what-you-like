@@ -10,6 +10,7 @@ import {
   type DriveAuthorizationOptions,
   type DriveIdentityProvider,
 } from "../../adapters/drive/index.ts";
+import type { McpServerClient } from "../../adapters/mcp/index.ts";
 import type { CausalSyncPort } from "../../adapters/ports/index.ts";
 import type { SyncConnectionViewModel } from "../sync-ui/index.ts";
 
@@ -19,6 +20,7 @@ export type SyncRuntimeBoundary = {
   readonly recovery?: CausalSyncRecoveryPort;
   readonly clientId?: string;
   readonly identity?: DriveIdentityProvider;
+  readonly mcpClient?: McpServerClient;
 };
 
 export const SYNC_RUNTIME_BOUNDARY_KEY =
@@ -48,6 +50,9 @@ export function configuredRuntimeBoundary(): SyncRuntimeBoundary {
     ...(candidate.identity === undefined
       ? {}
       : { identity: candidate.identity as DriveIdentityProvider }),
+    ...(candidate.mcpClient === undefined
+      ? {}
+      : { mcpClient: candidate.mcpClient as McpServerClient }),
   };
 }
 

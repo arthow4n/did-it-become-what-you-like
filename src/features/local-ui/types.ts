@@ -33,6 +33,7 @@ export type LocalUiPath =
   | "/settings/import-export"
   | "/settings/privacy"
   | "/settings/preferences"
+  | "/settings/mcp"
   | "/settings/about"
   | "/receipt/scan"
   | "/receipt/manual"

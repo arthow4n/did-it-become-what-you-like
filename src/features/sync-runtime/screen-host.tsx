@@ -19,6 +19,7 @@ import {
   DataPrivacyScreen,
   type DestructionDeviceView,
 } from "../destruction-ui.tsx";
+import { McpSettingsScreen } from "../mcp-ui/index.ts";
 
 export type SyncPortabilityScreen =
   | "none"
@@ -27,11 +28,16 @@ export type SyncPortabilityScreen =
   | "conflicts"
   | "import-export"
   | "privacy"
+  | "mcp"
   | null;
 
 export type SyncPortabilityScreenHostProps = {
   readonly screen: SyncPortabilityScreen;
   readonly children: ReactNode;
+  readonly mcp?: Omit<
+    ComponentProps<typeof McpSettingsScreen>,
+    "onBack" | "onOpenSyncSettings"
+  >;
   readonly syncView: ComponentProps<typeof GoogleDriveSyncScreen>["view"];
   readonly deviceProjection: {
     readonly devices: ComponentProps<typeof KnownDevicesScreen>["devices"];
@@ -99,6 +105,7 @@ export type SyncPortabilityScreenHostProps = {
 export function SyncPortabilityScreenHost({
   screen,
   children,
+  mcp,
   syncView,
   deviceProjection,
   connectionMode,
@@ -310,6 +317,16 @@ export function SyncPortabilityScreenHost({
           sendDeleteEverywhere({ type: "delete-everywhere.retry" })}
         onRetryFinalization={retryDeleteEverywhereFinalization}
         onCancelDeleteEverywhere={cancelDeleteEverywhere}
+      />
+    );
+  }
+
+  if (screen === "mcp" && mcp !== undefined) {
+    return (
+      <McpSettingsScreen
+        {...mcp}
+        onBack={() => onNavigate("/settings")}
+        onOpenSyncSettings={() => onNavigate("/settings/sync")}
       />
     );
   }

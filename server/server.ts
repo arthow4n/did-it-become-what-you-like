@@ -5,6 +5,15 @@ import {
   oauthChallenge,
   randomToken,
 } from "./crypto.ts";
+import { handleMcpApiRequest, isMcpApiPath } from "./mcp-api.ts";
+import { allowEmail, refreshGoogleAccessToken } from "./mcp-drive.ts";
+import {
+  handleMcpOAuthRequest,
+  isMcpOAuthPath,
+  mcpPublicCorsHeaders,
+} from "./mcp-oauth.ts";
+import { handleMcpProtocolRequest } from "./mcp-protocol.ts";
+import type { McpStore } from "./mcp-store.ts";
 import type { SessionStore } from "./store.ts";
 
 type ServerEnv = {
@@ -16,17 +25,20 @@ type ServerEnv = {
   ENCRYPTION_SECRET?: string;
 };
 
-const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo";
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const STATE_COOKIE = "__Host-drive_oauth";
 const SESSION_COOKIE = "__Host-drive_session";
 const SESSION_SECONDS = 180 * 24 * 60 * 60;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
-const CORS_PATHS = new Map([
-  ["/api/google-drive-token", "GET"],
-  ["/auth/google-drive/session", "POST"],
-  ["/auth/google-drive/logout", "POST"],
+const CORS_PATHS = new Map<string, readonly string[]>([
+  ["/api/google-drive-token", ["GET"]],
+  ["/auth/google-drive/session", ["POST"]],
+  ["/auth/google-drive/logout", ["POST"]],
+  ["/api/mcp/key", ["GET", "POST", "DELETE"]],
+  ["/api/mcp/inbox", ["GET"]],
+  ["/api/mcp/inbox/ack", ["POST"]],
 ]);
 
 function cookie(req: Request, name: string): string | undefined {
@@ -44,12 +56,6 @@ function cookieHeader(
   attributes: string,
 ): string {
   return `${name}=${value}; Path=/; HttpOnly; Secure; Max-Age=${maxAge}; ${attributes}`;
-}
-
-function allowEmail(email: string, allowlist: string): boolean {
-  return allowlist.split(",").some((entry) =>
-    entry.trim().toLowerCase() === email.trim().toLowerCase()
-  );
 }
 
 function resolveReturnTo(value: string | null, frontend: URL): URL | undefined {
@@ -85,6 +91,7 @@ export async function handleRequest(
   env: ServerEnv,
   store: SessionStore | undefined,
   fetcher = fetch,
+  mcpStore?: McpStore,
 ): Promise<Response> {
   const url = new URL(req.url);
   const { pathname: path } = url;
@@ -100,7 +107,7 @@ export async function handleRequest(
   try {
     const frontend = new URL(env.FRONTEND_URL);
     const origin = req.headers.get("Origin");
-    const method = CORS_PATHS.get(path);
+    const allowedMethods = CORS_PATHS.get(path);
     if (origin === frontend.origin) {
       headers.set("Access-Control-Allow-Origin", origin);
       headers.set("Access-Control-Allow-Credentials", "true");
@@ -124,17 +131,43 @@ export async function handleRequest(
       );
     }
 
-    if (method) {
+    if (isMcpOAuthPath(path) || path === "/mcp") {
+      const clientId = env.GOOGLE_CLIENT_ID?.trim();
+      const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
+      const allowlist = env.ALLOWED_GOOGLE_EMAILS;
+      const encryptionSecret = env.ENCRYPTION_SECRET;
+      if (req.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: mcpPublicCorsHeaders(),
+        });
+      }
+      if (
+        !mcpStore || !env.SERVER_ORIGIN || !clientId || !clientSecret ||
+        !allowlist?.split(",").some((email) => email.trim()) ||
+        !encryptionSecret || encryptionSecret.length < 32
+      ) {
+        return fail(503, "unavailable", "MCP server is not configured");
+      }
+      if (url.origin !== new URL(env.SERVER_ORIGIN).origin) {
+        return fail(404, "not_found", "Not found");
+      }
+      return isMcpOAuthPath(path)
+        ? handleMcpOAuthRequest(req, env, mcpStore, fetcher)
+        : handleMcpProtocolRequest(req, env, mcpStore, fetcher);
+    }
+
+    if (allowedMethods) {
       if (origin !== frontend.origin) {
         return fail(403, "forbidden", "Origin is not allowed");
       }
       if (req.method === "OPTIONS") {
-        headers.set("Access-Control-Allow-Methods", method);
+        headers.set("Access-Control-Allow-Methods", allowedMethods.join(", "));
         headers.set("Access-Control-Allow-Headers", "Content-Type");
         headers.set("Access-Control-Max-Age", "600");
         return new Response(null, { status: 204, headers });
       }
-      if (req.method !== method) {
+      if (!allowedMethods.includes(req.method)) {
         return fail(405, "method_not_allowed", "Method not allowed");
       }
     } else if (
@@ -326,11 +359,12 @@ export async function handleRequest(
         return fail(400, "invalid_request", "Invalid session handoff");
       }
       const session = randomToken();
+      const sessionHash = await hashSessionToken(session);
       const now = Date.now();
       const established = await store.establishSession(
         await hashSessionToken(proof.ticket),
         await oauthChallenge(proof.verifier),
-        await hashSessionToken(session),
+        sessionHash,
         now,
         now + SESSION_SECONDS * 1000,
       );
@@ -340,6 +374,17 @@ export async function handleRequest(
           "unauthorized",
           "Sign-in expired or already used. Reconnect to Google Drive.",
         );
+      }
+      if (mcpStore) {
+        const createdSession = await store.getSession(sessionHash, now).catch(
+          () => null,
+        );
+        if (createdSession) {
+          await mcpStore.updateRefreshTokenForUser(createdSession.email, {
+            ciphertext: createdSession.ciphertext,
+            iv: createdSession.iv,
+          }).catch(() => undefined);
+        }
       }
       headers.append(
         "Set-Cookie",
@@ -371,33 +416,39 @@ export async function handleRequest(
     if (!saved || !allowEmail(saved.email, allowlist)) {
       return fail(401, "unauthorized", "Session expired or invalid");
     }
-    const refreshToken = await decryptToken(saved, encryptionSecret);
-    const token = await requestGoogleToken({
-      refresh_token: refreshToken,
-      grant_type: "refresh_token",
-    }).catch(() => undefined);
-    const data = await token?.json<{
-      access_token?: string;
-      expires_in?: number;
-      error?: string;
-    }>().catch(() => null);
-    if (data?.error === "invalid_grant") {
-      await store.deleteSession(sessionHash);
-      return fail(
-        401,
-        "unauthorized",
-        "Google authorization expired. Reconnect to Google Drive.",
+    if (isMcpApiPath(path)) {
+      if (!mcpStore) {
+        return fail(503, "unavailable", "MCP server is not configured");
+      }
+      return handleMcpApiRequest(
+        req,
+        env.SERVER_ORIGIN,
+        saved,
+        mcpStore,
+        headers,
       );
     }
-    if (
-      !token?.ok || typeof data?.access_token !== "string" || !data.access_token
-    ) {
+    const refreshToken = await decryptToken(saved, encryptionSecret);
+    const refreshed = await refreshGoogleAccessToken(
+      refreshToken,
+      env,
+      fetcher,
+    );
+    if (!refreshed.ok) {
+      if (refreshed.reason === "invalid_grant") {
+        await store.deleteSession(sessionHash);
+        return fail(
+          401,
+          "unauthorized",
+          "Google authorization expired. Reconnect to Google Drive.",
+        );
+      }
       return fail(502, "upstream_error", "Google Drive token refresh failed");
     }
     return Response.json(
       {
-        accessToken: data.access_token,
-        expiresIn: data.expires_in ?? 3600,
+        accessToken: refreshed.accessToken,
+        expiresIn: refreshed.expiresIn,
         email: saved.email,
       },
       { headers },

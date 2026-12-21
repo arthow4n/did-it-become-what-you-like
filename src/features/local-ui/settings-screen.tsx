@@ -12,8 +12,10 @@ export function SettingsScreen(
     expenseDayBoundary,
     syncSummary,
     receiptSummary,
+    mcpSummary,
     onReceipt,
     onSync,
+    onMcp,
     onImport,
     onPrivacy,
     onPreferences,
@@ -22,8 +24,10 @@ export function SettingsScreen(
     expenseDayBoundary: string;
     syncSummary?: string;
     receiptSummary?: string;
+    mcpSummary?: string;
     onReceipt?: () => void;
     onSync?: () => void;
+    onMcp?: () => void;
     onImport?: () => void;
     onPrivacy?: () => void;
     onPreferences?: () => void;
@@ -35,6 +39,11 @@ export function SettingsScreen(
       label: "Google Drive and sync",
       summary: syncSummary,
       available: Boolean(onSync),
+    },
+    {
+      label: "AI assistant (MCP)",
+      summary: mcpSummary,
+      available: Boolean(onMcp),
     },
     {
       label: "Receipt scanning",
@@ -79,6 +88,8 @@ export function SettingsScreen(
                     ? onReceipt
                     : row.label === "Google Drive and sync"
                     ? onSync
+                    : row.label === "AI assistant (MCP)"
+                    ? onMcp
                     : row.label === "Import and export"
                     ? onImport
                     : row.label === "Data and privacy"

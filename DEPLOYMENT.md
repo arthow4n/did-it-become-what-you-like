@@ -114,6 +114,45 @@ before publishing the migration to `master`, so the old URL remains available
 for rollback. Decommission the old deployment separately after a successful
 cutover.
 
+## Remote MCP server and D1 migration `0002_mcp.sql`
+
+The Cloudflare Worker also serves a stateless Streamable HTTP MCP endpoint at
+`https://did-it-become-what-you-like.arthow4n.workers.dev/mcp` backed by a thin
+OAuth 2.1 wrapper and an additive D1 schema (`server/migrations/0002_mcp.sql`:
+`mcp_api_keys`, `mcp_oauth_clients`, `mcp_oauth_codes`, `mcp_oauth_tokens`, and
+`mcp_inbox`). No new Wrangler bindings or npm dependencies are required.
+
+Apply the migration before deploying code that uses the MCP routes (existing
+`0001_sessions.sql` tables are untouched, so the migration is additive and safe
+for rollback):
+
+```sh
+# Local development
+npx wrangler d1 migrations apply did-it-become-what-you-like --local
+
+# Production (run once before/with deploying the Worker)
+npx wrangler d1 migrations apply did-it-become-what-you-like --remote
+```
+
+Connecting AI clients:
+
+1. Open the PWA in **Via server** (Persisted) Google Drive mode and sign in.
+2. Go to **Settings → AI assistant (MCP)** and select **Generate MCP key**.
+   Copy the one-time `mcpk_...` key; generating it also publishes the flat Drive
+   read snapshot (`__did-it-become-what-you-like.mcp-snapshot.json`).
+3. Connect your client to
+   `https://did-it-become-what-you-like.arthow4n.workers.dev/mcp`:
+   - **Gemini web/mobile:** Settings → Connected Apps → Add a custom app
+     (OAuth), enter the MCP URL, and paste your key on the approval screen.
+   - **ChatGPT:** Add a custom MCP server with the MCP URL and OAuth
+     authentication, then paste your key on the approval screen.
+   - **CLI / IDE agents:** Configure the Streamable HTTP URL with header
+     `Authorization: Bearer <your-key>`.
+4. Note: Check your Gemini and ChatGPT plan/region eligibility for custom remote
+   MCP write tools in each client's settings. Rotating or revoking the key in
+   **Settings → AI assistant (MCP)** immediately invalidates every OAuth token
+   minted from it.
+
 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) ·
 [D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/) ·
 [Workers Previews](https://developers.cloudflare.com/workers/previews/configuration/)

@@ -784,13 +784,62 @@ and multi-device synchronization according to the agreed sync design.
 - Post-MVP, a constrained LLM adapter may translate structured tool calls into
   the same public domain events used by the human UI, allowing assisted
   navigation and operation without inventing a second application-control API.
-- This possibility is not an initial-release feature and must not add chat,
-  remote control, or background AI behavior to the MVP.
 - Any future adapter must validate its structured input and obey the same actor
   guards, conflict handling, permission checks, review steps, and destructive
   confirmations as a human action. It may not mutate actor context, IndexedDB,
   or navigation state directly or gain a privileged bypass around the normal
   workflows.
+
+### Remote MCP Bookkeeping Server
+
+- The Cloudflare Worker exposes a stateless Streamable HTTP MCP endpoint at
+  `/mcp` so external AI assistants (including Gemini web/mobile, ChatGPT, and
+  CLI/IDE agents) can query spending and queue new bookkeeping entries without
+  requiring a separate local server.
+- **No Automerge WASM in the Worker:** The browser PWA remains the sole Automerge
+  merge peer. Whenever a user has an active MCP key in **Via server**
+  (Persisted) Drive mode, the PWA publishes a flat, history-free read
+  projection (`__did-it-become-what-you-like.mcp-snapshot.json`) in the user's
+  Google Drive `appDataFolder` when the dataset content changes.
+- **Authentication and multi-user isolation:** Users generate, rotate, or revoke
+  a personal MCP API key under **Settings → AI assistant (MCP)** using their
+  existing Persisted Google Drive session. Only the SHA-256 hash of the key and
+  an AES-GCM-encrypted Google `refresh_token` are stored per user in D1. Remote
+  MCP clients authenticate through a thin OAuth 2.1 wrapper (RFC 9728 Protected
+  Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic
+  Client Registration, Client ID Metadata Documents, PKCE `S256`, and a
+  single-field API-key approval screen). CLI/IDE agents may also send the key
+  directly as `Authorization: Bearer <key>`. Rotating or revoking the key
+  immediately invalidates all associated OAuth codes and tokens. Each user is
+  isolated to their own Google Drive `appDataFolder` and `user_email`-scoped
+  inbox rows in D1.
+- **Add-only temporary inbox (`mcp_inbox`):** MCP tools expose read queries
+  (`list_projects`, `list_categories`, `query_expenses`, `spending_summary`,
+  `list_pending_entries`) plus add-only writes (`add_expense`, `add_receipt`)
+  and `cancel_pending_entry`. Reads overlay pending inbox rows onto the Drive
+  snapshot for immediate read-after-write consistency. Writes validate against
+  shared pure-JS domain schemas (`big.js` decimal strings, negative outflows,
+  positive inflows, atomic receipt parent and lines, idempotency keys, and
+  short-window duplicate detection) and are stored only in D1 until the PWA
+  ingests and acknowledges them.
+- **Idempotent ingestion and destruction cleanup:** On each completed sync, the
+  PWA atomically commits pending inbox operations into IndexedDB (deduplicating
+  by deterministic `StableId`, discarding operations from older generations,
+  redirecting deleted categories via tombstone replacement chains with fallback
+  to `Uncategorized`, and skipping deleted projects with a visible warning),
+  acknowledges them on the server, and follows up with a normal Drive sync.
+  **Replace Import** clears stale inbox operations and resets the snapshot hash;
+  **Delete Everywhere** clears the inbox and revokes the MCP key while removing
+  the Drive snapshot; the Worker refuses MCP operations when the Drive
+  retirement marker is present.
+- **Visible AI activity notice and direct editing:** Newly ingested AI entries
+  are appended to a device-local activity log (last 50 entries) inside
+  IndexedDB `sync-metadata`. A persistent dismissible banner on the **Expenses**
+  screen summarizes unread AI-added entries and opens a review dialog with
+  direct **Open receipt** and **Edit expense** actions (or a `Deleted` badge if
+  removed) so the owner can inspect and fix or delete any entry immediately.
+  The same recent history remains inspectable in **Settings → AI assistant
+  (MCP)**.
 
 ### Deferred AI Scan Feedback Memory
 

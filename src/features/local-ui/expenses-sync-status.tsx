@@ -1,5 +1,12 @@
+import { useMemo } from "react";
+import type { Expense, ReceiptParent } from "../../domain/index.ts";
 import { Banner, Button, Inline } from "../../design-system/index.ts";
-import { SyncStatusIndicator, useSyncStatus } from "../sync-ui/index.ts";
+import { AiActivityBanner } from "../mcp-ui/index.ts";
+import {
+  SyncStatusIndicator,
+  useAiActivityStatus,
+  useSyncStatus,
+} from "../sync-ui/index.ts";
 
 // Keep changing sync status out of the expense list's subscription boundary.
 export function ExpensesSyncStatus() {
@@ -13,6 +20,42 @@ export function ExpensesSyncStatus() {
       />
     )
     : null;
+}
+
+export function ExpensesAiActivityBanner({
+  expenses,
+  receipts,
+  onEdit,
+  onViewReceipt,
+}: {
+  readonly expenses: readonly Expense[];
+  readonly receipts: readonly ReceiptParent[];
+  readonly onEdit: (expense: Expense) => void;
+  readonly onViewReceipt: (receiptId: string, focusedLineId?: string) => void;
+}) {
+  const aiActivity = useAiActivityStatus();
+  const existingExpenseIds = useMemo(
+    () => new Set(expenses.map((expense) => expense.id)),
+    [expenses],
+  );
+  const existingReceiptIds = useMemo(
+    () => new Set(receipts.map((receipt) => receipt.id)),
+    [receipts],
+  );
+  if (!aiActivity) return null;
+  return (
+    <AiActivityBanner
+      entries={aiActivity.unreadEntries}
+      existingExpenseIds={existingExpenseIds}
+      existingReceiptIds={existingReceiptIds}
+      onOpenReceipt={(receiptId) => onViewReceipt(receiptId)}
+      onOpenExpense={(expenseId) => {
+        const found = expenses.find((expense) => expense.id === expenseId);
+        if (found) onEdit(found);
+      }}
+      onDismiss={aiActivity.onDismiss}
+    />
+  );
 }
 
 export function ExpensesOfflineNotice({ onCheckConnection }: {

@@ -34,6 +34,7 @@ import {
   TextField,
 } from "../../design-system/index.ts";
 import {
+  ExpensesAiActivityBanner,
   ExpensesOfflineNotice,
   ExpensesSyncStatus,
 } from "./expenses-sync-status.tsx";
@@ -410,6 +411,12 @@ export function ExpensesScreen({
         {offline
           ? <ExpensesOfflineNotice onCheckConnection={onCheckConnection} />
           : null}
+        <ExpensesAiActivityBanner
+          expenses={state.expenses}
+          receipts={state.receipts}
+          onEdit={onEdit}
+          onViewReceipt={onViewReceipt}
+        />
         <div className="local-ui-expenses-toolbar">
           <ProjectPicker
             className="local-ui-expenses-project-picker"

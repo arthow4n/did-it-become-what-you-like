@@ -1,0 +1,842 @@
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import {
+  buildMcpSnapshot,
+  MCP_SNAPSHOT_FILE_NAME,
+  type McpSnapshot,
+} from "../src/domain/mcp/index.ts";
+import {
+  CURRENT_SCHEMA_VERSION,
+  DATASET_FORMAT,
+  UNCATEGORIZED_CATEGORY_ID,
+} from "../src/domain/schema/index.ts";
+import {
+  encryptToken,
+  hashSessionToken,
+  oauthChallenge,
+  randomToken,
+} from "./crypto.ts";
+import type { McpStore } from "./mcp-store.ts";
+import { handleRequest } from "./server.ts";
+import type { SessionStore } from "./store.ts";
+import { createTestDatabase } from "./test-database.ts";
+
+const env = {
+  FRONTEND_URL: "https://example.github.io/app/",
+  SERVER_ORIGIN: "https://sync.example.workers.dev",
+  GOOGLE_CLIENT_ID: "fixture-client",
+  GOOGLE_CLIENT_SECRET: "fixture-secret",
+  ALLOWED_GOOGLE_EMAILS: "alice@example.test, bob@example.test",
+  ENCRYPTION_SECRET: "fixture-encryption-key".repeat(3),
+};
+const frontendOrigin = new URL(env.FRONTEND_URL).origin;
+const DRIVE_RETIREMENT_MARKER_NAME =
+  "__did-it-become-what-you-like.retirement.json";
+
+let dispose: () => Promise<void>;
+let db: D1Database;
+let store: SessionStore;
+let mcpStore: McpStore;
+
+beforeAll(async () => {
+  ({ db, store, mcpStore, dispose } = await createTestDatabase());
+});
+
+afterAll(async () => await dispose?.());
+
+beforeEach(async () => {
+  await db.batch([
+    db.prepare("DELETE FROM mcp_inbox"),
+    db.prepare("DELETE FROM mcp_oauth_tokens"),
+    db.prepare("DELETE FROM mcp_oauth_codes"),
+    db.prepare("DELETE FROM mcp_oauth_clients"),
+    db.prepare("DELETE FROM mcp_api_keys"),
+    db.prepare("DELETE FROM sessions"),
+  ]);
+});
+
+function makeSnapshot(
+  label: string,
+  projectId: string,
+  currency: string,
+): McpSnapshot {
+  return buildMcpSnapshot(
+    {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      format: DATASET_FORMAT,
+      projects: [
+        {
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "project",
+          id: projectId,
+          name: `${label} Life`,
+          defaultCurrency: currency,
+          archived: false,
+        },
+      ],
+      categories: [
+        {
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "category",
+          id: UNCATEGORIZED_CATEGORY_ID,
+          name: "Uncategorized",
+          sortOrder: 0,
+          archived: false,
+          system: true,
+        },
+        {
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "category",
+          id: "cat-groceries",
+          name: "Groceries",
+          description: "Supermarket food and drinks",
+          sortOrder: 1,
+          archived: false,
+          system: false,
+        },
+      ],
+      expenses: [
+        {
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "expense",
+          id: `exp-${label.toLowerCase()}-1`,
+          projectId,
+          categoryId: "cat-groceries",
+          date: "2026-12-01",
+          amount: "-100",
+          currency,
+          merchant: `${label} Market`,
+          description: "Milk",
+          source: "manual",
+        },
+      ],
+      receipts: [],
+      receiptPurchaseLines: [],
+      receiptAdjustments: [],
+      devices: [],
+      tombstones: [],
+      retirementMarkers: [],
+      revisions: [],
+      settings: {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "portable-settings",
+        id: "settings-portable",
+        expenseDayBoundary: "03:00",
+      },
+    },
+    1,
+    "2026-12-01T00:00:00.000Z",
+  );
+}
+
+async function seedSession(
+  email: string,
+  refreshToken: string,
+): Promise<string> {
+  const session = randomToken();
+  const encrypted = await encryptToken(refreshToken, env.ENCRYPTION_SECRET);
+  const now = Date.now();
+  await store.saveHandoff(
+    await hashSessionToken("ticket-" + session),
+    "challenge",
+    { ...encrypted, email },
+    now + 60_000,
+  );
+  await store.establishSession(
+    await hashSessionToken("ticket-" + session),
+    "challenge",
+    await hashSessionToken(session),
+    now,
+    now + 3600_000,
+  );
+  return `__Host-drive_session=${session}`;
+}
+
+function req(path: string, init?: RequestInit, fetcher?: typeof fetch) {
+  return handleRequest(
+    new Request(env.SERVER_ORIGIN + path, init),
+    env,
+    store,
+    fetcher,
+    mcpStore,
+  );
+}
+
+function makeDriveFetcher(
+  accounts: Record<string, {
+    readonly snapshot?: McpSnapshot;
+    readonly retired?: boolean;
+    readonly invalidGrant?: boolean;
+    readonly cimdDocs?: Record<string, unknown>;
+  }>,
+) {
+  return vi.fn<typeof fetch>(async (input, init) => {
+    const url = input instanceof URL
+      ? input
+      : new URL(typeof input === "string" ? input : input.url);
+    if (url.hostname === "oauth2.googleapis.com") {
+      const body = new URLSearchParams(String(init?.body));
+      const rt = body.get("refresh_token") ?? "";
+      const account = accounts[rt];
+      if (!account || account.invalidGrant) {
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      }
+      return Response.json({ access_token: `access:${rt}`, expires_in: 3600 });
+    }
+    if (url.hostname === "www.googleapis.com") {
+      const auth = new Headers(init?.headers).get("Authorization") ?? "";
+      const rt = auth.replace(/^Bearer access:/, "");
+      const account = accounts[rt];
+      if (!account) return new Response(null, { status: 401 });
+
+      if (url.pathname === "/drive/v3/files") {
+        const files = [];
+        if (account.retired) {
+          files.push({
+            id: "ret-1",
+            name: DRIVE_RETIREMENT_MARKER_NAME,
+            modifiedTime: "2026-12-10T00:00:00Z",
+          });
+        }
+        if (account.snapshot) {
+          files.push({
+            id: `snap-${rt}`,
+            name: MCP_SNAPSHOT_FILE_NAME,
+            modifiedTime: "2026-12-10T00:00:00Z",
+          });
+        }
+        return Response.json({ files });
+      }
+      if (url.pathname.startsWith("/drive/v3/files/snap-")) {
+        return new Response(JSON.stringify(account.snapshot), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+    }
+    const cimd = Object.values(accounts).find((a) => a.cimdDocs)?.cimdDocs;
+    if (cimd && url.href in cimd) {
+      return Response.json(cimd[url.href]);
+    }
+    throw new Error(`Unexpected fetch URL: ${url.href}`);
+  });
+}
+
+async function rpcCall(
+  bearer: string,
+  method: string,
+  params?: Record<string, unknown>,
+  fetcher?: typeof fetch,
+) {
+  return req(
+    "/mcp",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bearer}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    },
+    fetcher,
+  );
+}
+
+test("PWA MCP key lifecycle enforces Origin/cookie, never leaks raw key on GET, and revokes on rotation/delete", async () => {
+  const aliceCookie = await seedSession("alice@example.test", "rt-alice");
+
+  expect(
+    (await req("/api/mcp/key", {
+      method: "GET",
+      headers: { Origin: "https://evil.example", Cookie: aliceCookie },
+    })).status,
+  ).toBe(403);
+  expect(
+    (await req("/api/mcp/key", {
+      method: "GET",
+      headers: { Origin: frontendOrigin },
+    })).status,
+  ).toBe(401);
+
+  const initialStatus = await (await req("/api/mcp/key", {
+    method: "GET",
+    headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+  })).json<
+    { configured: boolean; mcpEndpoint: string; pendingInboxCount: number }
+  >();
+  expect(initialStatus).toEqual({
+    configured: false,
+    mcpEndpoint: `${env.SERVER_ORIGIN}/mcp`,
+    pendingInboxCount: 0,
+  });
+
+  const createdRes = await req("/api/mcp/key", {
+    method: "POST",
+    headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+  });
+  expect(createdRes.status).toBe(201);
+  const created = await createdRes.json<
+    { apiKey: string; keyPrefix: string }
+  >();
+  expect(created.apiKey).toMatch(/^mcpk_/);
+
+  const afterStatus = await (await req("/api/mcp/key", {
+    method: "GET",
+    headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+  })).json<Record<string, unknown>>();
+  expect(afterStatus.configured).toBe(true);
+  expect(afterStatus.keyPrefix).toBe(created.keyPrefix);
+  expect("apiKey" in afterStatus).toBe(false);
+
+  const rotated = await (await req("/api/mcp/key", {
+    method: "POST",
+    headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+  })).json<{ apiKey: string }>();
+  expect(rotated.apiKey).not.toBe(created.apiKey);
+
+  // Old key is immediately rejected on /mcp
+  expect((await rpcCall(created.apiKey, "ping")).status).toBe(401);
+  expect((await rpcCall(rotated.apiKey, "ping")).status).toBe(200);
+
+  // Revoke removes key
+  expect(
+    (await req("/api/mcp/key", {
+      method: "DELETE",
+      headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+    })).status,
+  ).toBe(200);
+  expect((await rpcCall(rotated.apiKey, "ping")).status).toBe(401);
+});
+
+test("full OAuth 2.1 flow with DCR, CSRF, PKCE S256, refresh rotation, and revocation on key delete", async () => {
+  const aliceCookie = await seedSession("alice@example.test", "rt-alice");
+  const created = await (await req("/api/mcp/key", {
+    method: "POST",
+    headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+  })).json<{ apiKey: string }>();
+
+  // Unauthenticated /mcp returns RFC 9728 WWW-Authenticate challenge
+  const challenge = await req("/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+  });
+  expect(challenge.status).toBe(401);
+  expect(challenge.headers.get("WWW-Authenticate")).toContain(
+    `${env.SERVER_ORIGIN}/.well-known/oauth-protected-resource/mcp`,
+  );
+
+  const prm = await (await req("/.well-known/oauth-protected-resource/mcp"))
+    .json<{ resource: string; authorization_servers: string[] }>();
+  expect(prm.resource).toBe(`${env.SERVER_ORIGIN}/mcp`);
+  expect(prm.authorization_servers).toEqual([env.SERVER_ORIGIN]);
+
+  const asMeta = await (await req("/.well-known/oauth-authorization-server"))
+    .json<
+      {
+        issuer: string;
+        registration_endpoint: string;
+        authorization_response_iss_parameter_supported: boolean;
+      }
+    >();
+  expect(asMeta.issuer).toBe(env.SERVER_ORIGIN);
+  expect(asMeta.authorization_response_iss_parameter_supported).toBe(true);
+
+  // DCR
+  const redirectUri = "https://client.example.test/oauth/callback";
+  const dcr = await (await req("/oauth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_name: "Test AI Client",
+      redirect_uris: [redirectUri],
+    }),
+  })).json<{ client_id: string }>();
+
+  const verifier = randomToken();
+  const codeChallenge = await oauthChallenge(verifier);
+  const authGet = await req(
+    "/oauth/authorize?" + new URLSearchParams({
+      response_type: "code",
+      client_id: dcr.client_id,
+      redirect_uri: redirectUri,
+      state: "state-123",
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      resource: `${env.SERVER_ORIGIN}/mcp`,
+    }),
+  );
+  expect(authGet.status).toBe(200);
+  const html = await authGet.text();
+  const csrfMatch = /name="csrf"\s+value="([^"]+)"/.exec(html);
+  expect(csrfMatch).not.toBeNull();
+  const csrf = csrfMatch![1]!;
+  const csrfCookie = authGet.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+
+  // Wrong API key re-renders form with 400
+  const badKeyRes = await req("/oauth/authorize", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: csrfCookie,
+    },
+    body: new URLSearchParams({
+      csrf,
+      client_id: dcr.client_id,
+      redirect_uri: redirectUri,
+      state: "state-123",
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      scope: "bookkeeping:read bookkeeping:write",
+      resource: `${env.SERVER_ORIGIN}/mcp`,
+      api_key: "mcpk_wrong",
+      decision: "approve",
+    }),
+  });
+  expect(badKeyRes.status).toBe(400);
+
+  // Valid API key issues code with iss parameter
+  const approved = await req("/oauth/authorize", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: csrfCookie,
+    },
+    body: new URLSearchParams({
+      csrf,
+      client_id: dcr.client_id,
+      redirect_uri: redirectUri,
+      state: "state-123",
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      scope: "bookkeeping:read bookkeeping:write",
+      resource: `${env.SERVER_ORIGIN}/mcp`,
+      api_key: created.apiKey,
+      decision: "approve",
+    }),
+  });
+  expect(approved.status).toBe(302);
+  const callbackUrl = new URL(approved.headers.get("Location")!);
+  expect(callbackUrl.searchParams.get("state")).toBe("state-123");
+  expect(callbackUrl.searchParams.get("iss")).toBe(env.SERVER_ORIGIN);
+  const code = callbackUrl.searchParams.get("code")!;
+
+  // Bad PKCE verifier fails and consumes the single-use code
+  const badToken = await req("/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      client_id: dcr.client_id,
+      redirect_uri: redirectUri,
+      code_verifier: randomToken(),
+    }),
+  });
+  expect(badToken.status).toBe(400);
+
+  // Re-using the consumed code fails
+  const replay = await req("/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      client_id: dcr.client_id,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    }),
+  });
+  expect(replay.status).toBe(400);
+
+  // Fresh authorize + valid token exchange
+  const authGet2 = await req(
+    "/oauth/authorize?" + new URLSearchParams({
+      response_type: "code",
+      client_id: dcr.client_id,
+      redirect_uri: redirectUri,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+    }),
+  );
+  const html2 = await authGet2.text();
+  const csrf2 = /name="csrf"\s+value="([^"]+)"/.exec(html2)![1]!;
+  const cookie2 = authGet2.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+  const approved2 = await req("/oauth/authorize", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: cookie2,
+    },
+    body: new URLSearchParams({
+      csrf: csrf2,
+      client_id: dcr.client_id,
+      redirect_uri: redirectUri,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      api_key: created.apiKey,
+      decision: "approve",
+    }),
+  });
+  const code2 = new URL(approved2.headers.get("Location")!).searchParams.get(
+    "code",
+  )!;
+  const tokens = await (await req("/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: code2,
+      client_id: dcr.client_id,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    }),
+  })).json<{ access_token: string; refresh_token: string }>();
+
+  expect((await rpcCall(tokens.access_token, "ping")).status).toBe(200);
+
+  // Refresh token rotation
+  const refreshed = await (await req("/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      client_id: dcr.client_id,
+    }),
+  })).json<{ access_token: string; refresh_token: string }>();
+  expect(refreshed.access_token).not.toBe(tokens.access_token);
+  expect((await rpcCall(refreshed.access_token, "ping")).status).toBe(200);
+
+  // Old refresh token is single-use
+  expect(
+    (await req("/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+        client_id: dcr.client_id,
+      }),
+    })).status,
+  ).toBe(400);
+
+  // Revoking parent MCP key kills OAuth access token immediately
+  await req("/api/mcp/key", {
+    method: "DELETE",
+    headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+  });
+  expect((await rpcCall(refreshed.access_token, "ping")).status).toBe(401);
+});
+
+test("CIMD validates public HTTPS client metadata and rejects localhost/IP URLs", async () => {
+  const cimdUrl = "https://assistant.example.test/oauth/client.json";
+  const fetcher = makeDriveFetcher({
+    "rt-alice": {
+      cimdDocs: {
+        [cimdUrl]: {
+          client_id: cimdUrl,
+          client_name: "External CIMD Client",
+          redirect_uris: ["https://assistant.example.test/callback"],
+        },
+      },
+    },
+  });
+  const challenge = await oauthChallenge(randomToken());
+
+  const ok = await req(
+    "/oauth/authorize?" + new URLSearchParams({
+      response_type: "code",
+      client_id: cimdUrl,
+      redirect_uri: "https://assistant.example.test/callback",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    }),
+    undefined,
+    fetcher,
+  );
+  expect(ok.status).toBe(200);
+  expect(await ok.text()).toContain("External CIMD Client");
+
+  const blocked = await req(
+    "/oauth/authorize?" + new URLSearchParams({
+      response_type: "code",
+      client_id: "https://127.0.0.1/client.json",
+      redirect_uri: "https://assistant.example.test/callback",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    }),
+    undefined,
+    fetcher,
+  );
+  expect(blocked.status).toBe(400);
+});
+
+test("multi-user isolation, read-after-write overlay, receipt normalization, idempotency, and PWA inbox ack", async () => {
+  const aliceCookie = await seedSession("alice@example.test", "rt-alice");
+  const bobCookie = await seedSession("bob@example.test", "rt-bob");
+  const aliceKey = (await (await req("/api/mcp/key", {
+    method: "POST",
+    headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+  })).json<{ apiKey: string }>()).apiKey;
+  const bobKey = (await (await req("/api/mcp/key", {
+    method: "POST",
+    headers: { Origin: frontendOrigin, Cookie: bobCookie },
+  })).json<{ apiKey: string }>()).apiKey;
+
+  const fetcher = makeDriveFetcher({
+    "rt-alice": { snapshot: makeSnapshot("Alice", "proj-alice", "SEK") },
+    "rt-bob": { snapshot: makeSnapshot("Bob", "proj-bob", "USD") },
+  });
+
+  // Initialize & list tools
+  const initRes = await (await rpcCall(
+    aliceKey,
+    "initialize",
+    {
+      protocolVersion: "2025-11-25",
+      clientInfo: { name: "test", version: "1" },
+    },
+    fetcher,
+  )).json<{ result: { protocolVersion: string } }>();
+  expect(initRes.result.protocolVersion).toBe("2025-11-25");
+
+  const listTools = await (await rpcCall(aliceKey, "tools/list", {}, fetcher))
+    .json<{ result: { tools: { name: string }[] } }>();
+  expect(listTools.result.tools.map((t) => t.name)).toEqual([
+    "list_projects",
+    "list_categories",
+    "query_expenses",
+    "spending_summary",
+    "list_pending_entries",
+    "add_expense",
+    "add_receipt",
+    "cancel_pending_entry",
+  ]);
+
+  // Add expense for Alice + idempotent retry
+  const addExp = await (await rpcCall(
+    aliceKey,
+    "tools/call",
+    {
+      name: "add_expense",
+      arguments: {
+        projectId: "proj-alice",
+        categoryId: "cat-groceries",
+        date: "2026-12-10",
+        amount: "-50.25",
+        merchant: "Hemköp",
+        description: "Apples",
+        idempotencyKey: "idem-1",
+      },
+    },
+    fetcher,
+  )).json<
+    { result: { structuredContent: { opId: string; status: string } } }
+  >();
+  expect(addExp.result.structuredContent.status).toBe("queued");
+
+  const retryExp = await (await rpcCall(
+    aliceKey,
+    "tools/call",
+    {
+      name: "add_expense",
+      arguments: {
+        projectId: "proj-alice",
+        categoryId: "cat-groceries",
+        date: "2026-12-10",
+        amount: "-50.25",
+        merchant: "Hemköp",
+        description: "Apples",
+        idempotencyKey: "idem-1",
+      },
+    },
+    fetcher,
+  )).json<
+    { result: { structuredContent: { opId: string; deduplicated: boolean } } }
+  >();
+  expect(retryExp.result.structuredContent.deduplicated).toBe(true);
+  expect(retryExp.result.structuredContent.opId).toBe(
+    addExp.result.structuredContent.opId,
+  );
+
+  // Add multi-line receipt for Alice (purchase positive normalized negative, deposit negative, discount positive)
+  const addRec = await (await rpcCall(
+    aliceKey,
+    "tools/call",
+    {
+      name: "add_receipt",
+      arguments: {
+        projectId: "proj-alice",
+        date: "2026-12-11",
+        merchant: "ICA Maxi",
+        purchaseLines: [
+          {
+            description: "Soda",
+            categoryId: "cat-groceries",
+            lineTotal: "20",
+          },
+          {
+            description: "Bread",
+            categoryId: "cat-groceries",
+            lineTotal: "-30",
+          },
+        ],
+        adjustments: [
+          {
+            description: "Pant deposit",
+            categoryId: "cat-groceries",
+            amount: "-2",
+            purchaseLineIndex: 0,
+          },
+          {
+            description: "Member discount",
+            categoryId: "cat-groceries",
+            amount: "5",
+          },
+        ],
+      },
+    },
+    fetcher,
+  )).json<{
+    result: {
+      structuredContent: {
+        opId: string;
+        printedTotalMismatch: boolean;
+        entry: { linesTotal: string };
+      };
+    };
+  }>();
+  expect(addRec.result.structuredContent.printedTotalMismatch).toBe(false);
+  expect(addRec.result.structuredContent.entry.linesTotal).toBe("-47");
+
+  // Alice's spending summary immediately reflects snapshot (-100) + pending expense (-50.25) + pending receipt (-47) = -197.25
+  const summary = await (await rpcCall(
+    aliceKey,
+    "tools/call",
+    { name: "spending_summary", arguments: { projectId: "proj-alice" } },
+    fetcher,
+  )).json<{
+    result: {
+      structuredContent: {
+        pendingOverlayCount: number;
+        totals: {
+          currency: string;
+          net: string;
+          outflow: string;
+          moneyBack: string;
+        }[];
+      };
+    };
+  }>();
+  expect(summary.result.structuredContent.pendingOverlayCount).toBe(2);
+  expect(summary.result.structuredContent.totals).toEqual([
+    {
+      currency: "SEK",
+      outflow: "-202.25",
+      moneyBack: "5",
+      net: "-197.25",
+    },
+  ]);
+
+  // Bob is completely isolated from Alice's Drive and inbox
+  const bobProjects = await (await rpcCall(
+    bobKey,
+    "tools/call",
+    { name: "list_projects", arguments: {} },
+    fetcher,
+  )).json<{ result: { structuredContent: { projects: { id: string }[] } } }>();
+  expect(bobProjects.result.structuredContent.projects.map((p) => p.id))
+    .toEqual(
+      ["proj-bob"],
+    );
+
+  const bobPending = await (await rpcCall(
+    bobKey,
+    "tools/call",
+    { name: "list_pending_entries", arguments: {} },
+    fetcher,
+  )).json<{ result: { structuredContent: { count: number } } }>();
+  expect(bobPending.result.structuredContent.count).toBe(0);
+
+  const bobCancelAlice = await (await rpcCall(
+    bobKey,
+    "tools/call",
+    {
+      name: "cancel_pending_entry",
+      arguments: { opId: addExp.result.structuredContent.opId },
+    },
+    fetcher,
+  )).json<{ result: { isError?: boolean } }>();
+  expect(bobCancelAlice.result.isError).toBe(true);
+
+  // Alice's PWA fetches inbox and acknowledges one item
+  const inbox = await (await req("/api/mcp/inbox", {
+    method: "GET",
+    headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+  })).json<{ hasMcpKey: boolean; operations: { opId: string }[] }>();
+  expect(inbox.hasMcpKey).toBe(true);
+  expect(inbox.operations).toHaveLength(2);
+
+  const ack = await (await req("/api/mcp/inbox/ack", {
+    method: "POST",
+    headers: {
+      Origin: frontendOrigin,
+      Cookie: aliceCookie,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ opIds: [addExp.result.structuredContent.opId] }),
+  })).json<{ clearedCount: number }>();
+  expect(ack.clearedCount).toBe(1);
+
+  const clearAll = await (await req("/api/mcp/inbox/ack", {
+    method: "POST",
+    headers: {
+      Origin: frontendOrigin,
+      Cookie: aliceCookie,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ clearAll: true }),
+  })).json<{ clearedCount: number }>();
+  expect(clearAll.clearedCount).toBe(1);
+});
+
+test("MCP tools surface actionable errors for retired dataset, missing snapshot, and invalid_grant", async () => {
+  const aliceCookie = await seedSession("alice@example.test", "rt-alice");
+  const aliceKey = (await (await req("/api/mcp/key", {
+    method: "POST",
+    headers: { Origin: frontendOrigin, Cookie: aliceCookie },
+  })).json<{ apiKey: string }>()).apiKey;
+
+  const retiredFetcher = makeDriveFetcher({ "rt-alice": { retired: true } });
+  const retiredRes = await (await rpcCall(
+    aliceKey,
+    "tools/call",
+    { name: "list_projects", arguments: {} },
+    retiredFetcher,
+  )).json<{ result: { isError?: boolean; content: { text: string }[] } }>();
+  expect(retiredRes.result.isError).toBe(true);
+  expect(retiredRes.result.content[0]?.text).toContain("retired");
+
+  const missingFetcher = makeDriveFetcher({ "rt-alice": {} });
+  const missingRes = await (await rpcCall(
+    aliceKey,
+    "tools/call",
+    { name: "list_projects", arguments: {} },
+    missingFetcher,
+  )).json<{ result: { isError?: boolean; content: { text: string }[] } }>();
+  expect(missingRes.result.isError).toBe(true);
+  expect(missingRes.result.content[0]?.text).toContain("No Drive MCP snapshot");
+
+  const invalidGrantFetcher = makeDriveFetcher({
+    "rt-alice": { invalidGrant: true },
+  });
+  const invalidRes = await (await rpcCall(
+    aliceKey,
+    "tools/call",
+    { name: "list_projects", arguments: {} },
+    invalidGrantFetcher,
+  )).json<{ result: { isError?: boolean; content: { text: string }[] } }>();
+  expect(invalidRes.result.isError).toBe(true);
+  expect(invalidRes.result.content[0]?.text).toContain(
+    "reconnect Google Drive",
+  );
+});

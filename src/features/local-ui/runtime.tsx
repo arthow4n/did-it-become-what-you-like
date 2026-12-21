@@ -182,6 +182,7 @@ export function LocalUiRuntime(
     DEFAULT_DEVICE_LOCAL_SETTINGS,
   );
   const [syncSummary, setSyncSummary] = useState("Not connected");
+  const [mcpSummary, setMcpSummary] = useState("Not configured");
   const [receiptSummary, setReceiptSummary] = useState("Not configured");
   const [receiptReview, setReceiptReview] = useState<ReceiptReviewDraft>();
   const [receiptReviewMode, setReceiptReviewMode] = useState<ReceiptReviewMode>(
@@ -591,6 +592,14 @@ export function LocalUiRuntime(
     applyManualSave(saved.expense, saved.recordsChange);
     return saved;
   }, [manualCommitter, applyManualSave]);
+  const existingExpenseIds = useMemo(
+    () => new Set(state?.expenses.map((expense) => expense.id) ?? []),
+    [state?.expenses],
+  );
+  const existingReceiptIds = useMemo(
+    () => new Set(state?.receipts.map((receipt) => receipt.id) ?? []),
+    [state?.receipts],
+  );
   if (shellView.booting || state === null) {
     return <LoadingScreen />;
   }
@@ -621,6 +630,8 @@ export function LocalUiRuntime(
       ? "import-export"
       : activePath === "/settings/privacy"
       ? "privacy"
+      : activePath === "/settings/mcp"
+      ? "mcp"
       : null;
   const selectNavigation = (id: string) => {
     if (id === "manual") return requestNavigation("/expense/new");
@@ -716,6 +727,9 @@ export function LocalUiRuntime(
           onNotice={setAppNotice}
           secretStorage={secretStorage}
           onSyncSummary={setSyncSummary}
+          onMcpSummary={setMcpSummary}
+          existingExpenseIds={existingExpenseIds}
+          existingReceiptIds={existingReceiptIds}
           onSyncCompleted={() =>
             sendShell({ type: "shell.repository.refresh" })}
           onLocalErased={(scope) => {
@@ -970,9 +984,11 @@ export function LocalUiRuntime(
               <SettingsScreen
                 expenseDayBoundary={expenseDayBoundary}
                 syncSummary={syncSummary}
+                mcpSummary={mcpSummary}
                 receiptSummary={receiptSummary}
                 onReceipt={() => navigate("/settings/gemini")}
                 onSync={() => navigate("/settings/sync")}
+                onMcp={() => navigate("/settings/mcp")}
                 onImport={() => navigate("/settings/import-export")}
                 onPrivacy={() => navigate("/settings/privacy")}
                 onPreferences={() => navigate("/settings/preferences")}

@@ -1,3 +1,4 @@
+import { McpStore } from "./mcp-store.ts";
 import { handleRequest } from "./server.ts";
 import { SessionStore } from "./store.ts";
 
@@ -10,9 +11,17 @@ export type WorkerEnv = Env & {
 
 export default {
   fetch(request, env) {
-    return handleRequest(request, env, env.DB && new SessionStore(env.DB));
+    return handleRequest(
+      request,
+      env,
+      env.DB && new SessionStore(env.DB),
+      fetch,
+      env.DB && new McpStore(env.DB),
+    );
   },
   async scheduled(_event, env) {
-    await new SessionStore(env.DB).removeExpired(Date.now());
+    const now = Date.now();
+    await new SessionStore(env.DB).removeExpired(now);
+    await new McpStore(env.DB).removeExpired(now).catch(() => undefined);
   },
 } satisfies ExportedHandler<WorkerEnv>;

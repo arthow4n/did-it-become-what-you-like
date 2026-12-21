@@ -1,5 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
+import { McpStore } from "./mcp-store.ts";
 import { SessionStore } from "./store.ts";
 
 export async function createTestDatabase() {
@@ -23,11 +24,21 @@ export async function createTestDatabase() {
     }],
   });
   const db = await runtime.getD1Database("DB");
-  const sql = await readFile("server/migrations/0001_sessions.sql", "utf8");
-  await db.batch(
-    sql.split(";").filter((part) => part.trim()).map((part) =>
-      db.prepare(part)
-    ),
-  );
-  return { db, store: new SessionStore(db), dispose: () => runtime.dispose() };
+  const migrationFiles = (await readdir("server/migrations"))
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
+  for (const file of migrationFiles) {
+    const sql = await readFile(`server/migrations/${file}`, "utf8");
+    await db.batch(
+      sql.split(";").filter((part) => part.trim()).map((part) =>
+        db.prepare(part)
+      ),
+    );
+  }
+  return {
+    db,
+    store: new SessionStore(db),
+    mcpStore: new McpStore(db),
+    dispose: () => runtime.dispose(),
+  };
 }

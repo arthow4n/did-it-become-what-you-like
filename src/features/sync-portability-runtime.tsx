@@ -76,6 +76,7 @@ import { type DestructionDeviceView } from "./destruction-ui.tsx";
 import type { SyncPortabilityScreen } from "./sync-runtime/index.ts";
 export type { SyncPortabilityScreen };
 export * from "./sync-runtime/index.ts";
+import { createMcpServerClient } from "../adapters/mcp/index.ts";
 import {
   automaticSyncDelay,
   browserConfiguredSyncServerUrl,
@@ -104,6 +105,7 @@ import {
   SyncPortabilityScreenHost,
   syncServerForPreference,
   syncViewFromSnapshot,
+  useMcpRuntime,
   useRestartableActor,
   writeAutomaticSyncState,
 } from "./sync-runtime/index.ts";
@@ -116,6 +118,9 @@ export function SyncPortabilityRuntime({
   secretStorage,
   onLocalErased,
   onSyncSummary,
+  onMcpSummary,
+  existingExpenseIds,
+  existingReceiptIds,
   onSyncCompleted,
   children,
 }: {
@@ -126,6 +131,9 @@ export function SyncPortabilityRuntime({
   readonly secretStorage: SecretStoragePort;
   readonly onLocalErased?: (scope: "local" | "everywhere") => void;
   readonly onSyncSummary?: (summary: string) => void;
+  readonly onMcpSummary?: (summary: string) => void;
+  readonly existingExpenseIds?: ReadonlySet<string>;
+  readonly existingReceiptIds?: ReadonlySet<string>;
   readonly onSyncCompleted?: () => void;
   readonly children: ReactNode;
 }) {
@@ -433,6 +441,9 @@ export function SyncPortabilityRuntime({
     deleteEverywhereRecovery !== undefined &&
       deleteEverywhereRecoveryPassedLocalErase(deleteEverywhereRecovery),
   );
+  const deleteEverywhereMcpCleanupRef = useRef<(() => Promise<void>) | null>(
+    null,
+  );
   const deleteEverywhereMachine = useMemo(
     () =>
       createDeleteEverywhereMachine({
@@ -452,6 +463,7 @@ export function SyncPortabilityRuntime({
           if (driveAdapter === null) {
             throw adapterError("unauthorized", "destruction.drive-delete");
           }
+          await deleteEverywhereMcpCleanupRef.current?.();
           await deleteDriveGeneration(driveAdapter, generation);
         },
         eraseLocalDataset: async () => {
@@ -1336,9 +1348,102 @@ export function SyncPortabilityRuntime({
     }
   }, [onNotice, sendImport, sendSync, syncView.mode]);
 
+  const mcpEndpoint = useMemo(() => {
+    const raw = (syncServerUrl || browserConfiguredSyncServerUrl()).trim()
+      .replace(/\/+$/, "");
+    if (!raw) return "";
+    const normalized = !raw.startsWith("http://") && !raw.startsWith("https://")
+      ? `https://${raw}`
+      : raw;
+    try {
+      return `${new URL(normalized).origin}/mcp`;
+    } catch {
+      return "";
+    }
+  }, [syncServerUrl]);
+
+  const mcpClient = useMemo(() => {
+    if (runtimeBoundary.mcpClient !== undefined) {
+      return runtimeBoundary.mcpClient;
+    }
+    if (
+      runtimeBoundary.drive !== undefined ||
+      runtimeBoundary.causal !== undefined ||
+      connectionMode !== "persisted"
+    ) {
+      return null;
+    }
+    const raw = (syncServerUrl || browserConfiguredSyncServerUrl()).trim();
+    if (!raw) return null;
+    return createMcpServerClient({ serverUrl: raw });
+  }, [
+    connectionMode,
+    runtimeBoundary.causal,
+    runtimeBoundary.drive,
+    runtimeBoundary.mcpClient,
+    syncServerUrl,
+  ]);
+
+  const emptyIdSet = useMemo(() => new Set<string>(), []);
+  const persistedDriveReady = (connectionMode === "persisted" ||
+    runtimeBoundary.mcpClient !== undefined) && syncView.mode === "configured";
+
+  const requestFollowUpSync = useCallback(() => {
+    sendSync({ type: "sync.request", request: { reason: "local-change" } });
+  }, [sendSync]);
+  const requestManualSync = useCallback(() => {
+    sendSync({ type: "sync.request", request: { reason: "manual" } });
+  }, [sendSync]);
+
+  const mcpRuntime = useMcpRuntime({
+    repository,
+    driveAdapter,
+    mcpClient,
+    mcpEndpoint,
+    persistedDriveReady,
+    isMcpScreen: screen === "mcp",
+    syncLastSyncedAt: syncSnapshot.context.lastSyncedAt,
+    existingExpenseIds: existingExpenseIds ?? emptyIdSet,
+    existingReceiptIds: existingReceiptIds ?? emptyIdSet,
+    onSyncCompleted,
+    onRequestFollowUpSync: requestFollowUpSync,
+    onSyncNow: requestManualSync,
+    onNotice,
+    onMcpSummary,
+  });
+
+  useEffect(() => {
+    deleteEverywhereMcpCleanupRef.current =
+      mcpRuntime.handleDeleteEverywhereCleanup;
+  }, [mcpRuntime.handleDeleteEverywhereCleanup]);
+
+  const handledReplaceCleanupGen = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      importSnapshot.matches("completed") &&
+      importSnapshot.context.result?.mode === "replace" &&
+      handledReplaceCleanupGen.current !== importWorkflowGeneration
+    ) {
+      handledReplaceCleanupGen.current = importWorkflowGeneration;
+      mcpRuntime.handleReplaceImportCompleted();
+    }
+  }, [importSnapshot, importWorkflowGeneration, mcpRuntime]);
+
+  const mcpScreenProps = useMemo(
+    () => ({
+      ...mcpRuntime.mcpScreenProps,
+      onOpenReceipt: (receiptId: string) =>
+        onNavigate(`/receipt/detail/${receiptId}`),
+      onOpenExpense: (expenseId: string) =>
+        onNavigate(`/expense/edit/${expenseId}`),
+    }),
+    [mcpRuntime.mcpScreenProps, onNavigate],
+  );
+
   const content = (
     <SyncPortabilityScreenHost
       screen={screen}
+      mcp={mcpScreenProps}
       syncView={syncView}
       deviceProjection={deviceProjection}
       connectionMode={connectionMode}
@@ -1411,6 +1516,7 @@ export function SyncPortabilityRuntime({
           onOpenSync: () => onNavigate("/settings/sync"),
           onReconnect: handleReconnect,
           onCheckConnection: handleCheckConnection,
+          aiActivity: mcpRuntime.aiActivity,
           notifyLocalMutation: () => {
             if (
               syncView.mode === "configured" &&

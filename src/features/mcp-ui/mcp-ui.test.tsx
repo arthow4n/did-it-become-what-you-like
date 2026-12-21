@@ -508,3 +508,245 @@ test("SyncPortabilityRuntime ingests pending MCP receipt on sync, acknowledges i
     );
   }
 });
+
+test("SyncPortabilityRuntime ingests AI inbox within the 1-hour Drive cooldown, survives in-flight re-renders, and refreshes on foreground return", async () => {
+  const databaseName = `did-it-become-what-you-like-mcp-fg-${Date.now()}-${
+    Math.floor(Math.random() * 1_000_000)
+  }`;
+  await deleteLocalRepositoryDatabase(databaseName, indexedDB).catch(
+    () => undefined,
+  );
+  const repository = await openLocalRepository({
+    databaseName,
+    deviceId: "device-mcp-fg",
+    indexedDB,
+    keyRange: IDBKeyRange,
+    now: () => "2026-12-10T12:00:00.000Z",
+  });
+  await repository.transaction("readwrite", async (tx) => {
+    await tx.put("records", "proj-1", {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      type: "project",
+      id: "proj-1",
+      name: "Sweden",
+      defaultCurrency: "SEK",
+      archived: false,
+    });
+    await tx.put("records", UNCATEGORIZED_CATEGORY_ID, {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      type: "category",
+      id: UNCATEGORIZED_CATEGORY_ID,
+      name: "Uncategorized",
+      sortOrder: 0,
+      archived: false,
+      system: true,
+    });
+    await tx.put("records", "settings-portable", {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      type: "portable-settings",
+      id: "settings-portable",
+      expenseDayBoundary: "03:00",
+    });
+  });
+
+  const seededRegistry = createDeviceRegistry({
+    local: repository,
+    deviceId: repository.deviceId,
+    clock: { now: () => "2026-12-10T12:00:00.000Z" },
+  });
+  await seededRegistry.hydrate();
+  await seededRegistry.configureAccount("owner@example.test", true);
+
+  const drive: DriveAdapter = createFakeDrivePorts();
+  await drive.authorize();
+  const causal = createInMemoryCausalSyncPort();
+
+  const pendingOps: McpInboxOperation[] = [
+    {
+      opId: "mcp-op-cooldown-1",
+      generation: 1,
+      opType: "add_expense",
+      createdAt: "2026-12-10T11:45:00.000Z",
+      expense: {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "expense",
+        id: "expense-cooldown-1",
+        projectId: "proj-1",
+        categoryId: UNCATEGORIZED_CATEGORY_ID,
+        date: "2026-12-10",
+        amount: "-55",
+        currency: "SEK",
+        merchant: "Espresso House",
+        description: "Latte",
+        source: "manual",
+      },
+    },
+  ];
+  let releaseFirstFetch: (() => void) | null = null;
+  let fetchCount = 0;
+  const acknowledgeInbox = vi.fn(async (opIds: readonly string[]) => {
+    const idSet = new Set(opIds);
+    for (let i = pendingOps.length - 1; i >= 0; i -= 1) {
+      if (idSet.has(pendingOps[i]!.opId)) pendingOps.splice(i, 1);
+    }
+    return { status: "ok" as const, clearedCount: opIds.length };
+  });
+  const mcpClient: McpServerClient = {
+    getKeyStatus: vi.fn(async () => ({
+      configured: true,
+      keyPrefix: "mcpk_test123",
+      createdAt: 1000,
+      lastUsedAt: null,
+      mcpEndpoint: "https://sync.example.workers.dev/mcp",
+      pendingInboxCount: pendingOps.length,
+    })),
+    generateKey: vi.fn(async () => ({
+      apiKey: "mcpk_new",
+      keyPrefix: "mcpk_new",
+      createdAt: 1000,
+      mcpEndpoint: "https://sync.example.workers.dev/mcp",
+    })),
+    revokeKey: vi.fn(async () => undefined),
+    fetchInbox: vi.fn(async () => {
+      fetchCount += 1;
+      if (fetchCount === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstFetch = resolve;
+        });
+      }
+      return {
+        hasMcpKey: true,
+        operations: [...pendingOps],
+      };
+    }),
+    acknowledgeInbox,
+    clearInbox: vi.fn(async () => ({ status: "ok" as const, clearedCount: 0 })),
+  };
+
+  function AiBannerConsumer() {
+    const activity = useAiActivityStatus();
+    if (!activity) return null;
+    return createElement(AiActivityBanner, {
+      entries: activity.unreadEntries,
+      existingExpenseIds: new Set(["expense-cooldown-1", "expense-fg-2"]),
+      existingReceiptIds: new Set<string>(),
+      onOpenReceipt: () => undefined,
+      onOpenExpense: () => undefined,
+      onDismiss: activity.onDismiss,
+    });
+  }
+
+  const globalRecord = globalThis as unknown as Record<string, unknown>;
+  const previousBoundary = globalRecord[SYNC_RUNTIME_BOUNDARY_KEY];
+  globalRecord[SYNC_RUNTIME_BOUNDARY_KEY] = { drive, causal, mcpClient };
+
+  const onSyncCompleted = vi.fn();
+  const secretStorage = createFakeSecretStoragePort();
+  const nowSpy = vi.spyOn(Date, "now");
+  let fakeNow = Date.parse("2026-12-10T12:00:00.000Z");
+  nowSpy.mockImplementation(() => fakeNow);
+
+  try {
+    await withComponentHarness(async ({ render, waitFor, window }) => {
+      await withAriaGlobals(
+        window as unknown as Record<string, unknown>,
+        async () => {
+          // Simulate a recent Drive sync so the 1-hour Drive cooldown is active.
+          window.localStorage.setItem(
+            "did_it_automatic_sync_state",
+            JSON.stringify({
+              lastSuccessfulSyncAt: "2026-12-10T11:59:00.000Z",
+              pendingLocalChanges: false,
+            }),
+          );
+
+          const mounted = render(
+            createElement(SyncPortabilityRuntime, {
+              repository,
+              screen: "none",
+              onNavigate: () => undefined,
+              onNotice: () => undefined,
+              onSyncCompleted: () => onSyncCompleted(),
+              secretStorage,
+              children: createElement(AiBannerConsumer),
+            }),
+          );
+
+          // Wait for launch inbox check to start, then re-render with a fresh
+          // inline onSyncCompleted function while fetchInbox is in-flight.
+          await waitFor(() => {
+            expect(releaseFirstFetch).not.toBeNull();
+          });
+          mounted.rerender(
+            createElement(SyncPortabilityRuntime, {
+              repository,
+              screen: "none",
+              onNavigate: () => undefined,
+              onNotice: () => undefined,
+              onSyncCompleted: () => onSyncCompleted(),
+              secretStorage,
+              children: createElement(AiBannerConsumer),
+            }),
+          );
+
+          releaseFirstFetch!();
+
+          const view = within(document.body);
+          await waitFor(() => {
+            expect(acknowledgeInbox).toHaveBeenCalledWith([
+              "mcp-op-cooldown-1",
+            ]);
+            expect(onSyncCompleted).toHaveBeenCalled();
+            expect(view.getByText("1 entry added by AI")).toBeTruthy();
+          });
+
+          const savedExpense = await repository.transaction(
+            "readonly",
+            (tx) => tx.get("records", "expense-cooldown-1"),
+          );
+          expect(savedExpense).toMatchObject({
+            id: "expense-cooldown-1",
+            merchant: "Espresso House",
+          });
+
+          // Queue a second expense and simulate returning to the app tab.
+          pendingOps.push({
+            opId: "mcp-op-fg-2",
+            generation: 1,
+            opType: "add_expense",
+            createdAt: "2026-12-10T12:05:00.000Z",
+            expense: {
+              schemaVersion: CURRENT_SCHEMA_VERSION,
+              type: "expense",
+              id: "expense-fg-2",
+              projectId: "proj-1",
+              categoryId: UNCATEGORIZED_CATEGORY_ID,
+              date: "2026-12-10",
+              amount: "-35",
+              currency: "SEK",
+              merchant: "7-Eleven",
+              description: "Bun",
+              source: "manual",
+            },
+          });
+          fakeNow += 10_000;
+          window.dispatchEvent(new window.Event("focus"));
+
+          await waitFor(() => {
+            expect(acknowledgeInbox).toHaveBeenCalledWith(["mcp-op-fg-2"]);
+            expect(view.getByText("2 entries added by AI")).toBeTruthy();
+          });
+
+          mounted.unmount();
+        },
+      );
+    });
+  } finally {
+    nowSpy.mockRestore();
+    globalRecord[SYNC_RUNTIME_BOUNDARY_KEY] = previousBoundary;
+    repository.close();
+    await deleteLocalRepositoryDatabase(databaseName, indexedDB).catch(
+      () => undefined,
+    );
+  }
+});

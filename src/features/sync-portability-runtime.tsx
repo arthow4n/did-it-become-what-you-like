@@ -1398,6 +1398,7 @@ export function SyncPortabilityRuntime({
   const mcpRuntime = useMcpRuntime({
     repository,
     driveAdapter,
+    driveAuthorized: driveAdapter?.status() === "authorized",
     mcpClient,
     mcpEndpoint,
     persistedDriveReady,

@@ -27,6 +27,7 @@ import type { AiActivityStatus } from "../sync-ui/index.ts";
 export type UseMcpRuntimeInput = {
   readonly repository: LocalRepository;
   readonly driveAdapter: DriveAdapter | null;
+  readonly driveAuthorized: boolean;
   readonly mcpClient: McpServerClient | null;
   readonly mcpEndpoint: string;
   readonly persistedDriveReady: boolean;
@@ -41,6 +42,8 @@ export type UseMcpRuntimeInput = {
   readonly onMcpSummary?: (summary: string) => void;
 };
 
+const FOREGROUND_RECONCILE_THROTTLE_MS = 5_000;
+
 export type UseMcpRuntimeResult = {
   readonly aiActivity: AiActivityStatus;
   readonly mcpScreenProps: Omit<
@@ -54,6 +57,7 @@ export type UseMcpRuntimeResult = {
 export function useMcpRuntime({
   repository,
   driveAdapter,
+  driveAuthorized,
   mcpClient,
   mcpEndpoint,
   persistedDriveReady,
@@ -80,6 +84,26 @@ export function useMcpRuntime({
   const ackedLocallyRef = useRef<Set<string>>(new Set());
   const handledSyncRef = useRef<string | null>(null);
   const loadedOnceRef = useRef(false);
+  const mountedRef = useRef(true);
+  const reconcilingRef = useRef(false);
+  const pendingReconcileRef = useRef(false);
+  const lastForegroundCheckAtRef = useRef(0);
+
+  const onSyncCompletedRef = useRef(onSyncCompleted);
+  const onRequestFollowUpSyncRef = useRef(onRequestFollowUpSync);
+  const onNoticeRef = useRef(onNotice);
+  const isMcpScreenRef = useRef(isMcpScreen);
+  onSyncCompletedRef.current = onSyncCompleted;
+  onRequestFollowUpSyncRef.current = onRequestFollowUpSync;
+  onNoticeRef.current = onNotice;
+  isMcpScreenRef.current = isMcpScreen;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -217,62 +241,134 @@ export function useMcpRuntime({
     [onNotice, repository],
   );
 
+  const runInboxReconcile = useCallback(
+    async (surfaceErrorNotice: boolean) => {
+      if (
+        !mcpClient ||
+        !driveAdapter ||
+        !driveAuthorized ||
+        driveAdapter.status() !== "authorized"
+      ) {
+        return;
+      }
+      if (reconcilingRef.current) {
+        pendingReconcileRef.current = true;
+        return;
+      }
+      reconcilingRef.current = true;
+      try {
+        const result = await reconcileMcpInboxOnSync({
+          local: repository,
+          drive: driveAdapter,
+          mcpClient,
+          ackedLocally: ackedLocallyRef.current,
+          operationOptions: { origin: "sync" },
+        });
+        if (!mountedRef.current) return;
+        if (result.ingestedCount > 0) {
+          const nextLog = await readMcpActivityLog(repository);
+          if (mountedRef.current) setActivityEntries(nextLog.entries);
+          onSyncCompletedRef.current?.();
+          setKeyStatus((current) =>
+            current === null ? current : { ...current, pendingInboxCount: 0 }
+          );
+        }
+        if (result.skippedWarnings.length > 0) {
+          onNoticeRef.current(result.skippedWarnings[0]!);
+        } else if (result.ackError) {
+          onNoticeRef.current(`AI inbox warning: ${result.ackError}`);
+        }
+        if (result.shouldFollowUpSync) {
+          onRequestFollowUpSyncRef.current();
+        }
+      } catch (err: unknown) {
+        if (!mountedRef.current) return;
+        const message = err instanceof Error
+          ? err.message
+          : "Could not reconcile AI inbox.";
+        if (isMcpScreenRef.current) {
+          setError(message);
+        } else if (
+          surfaceErrorNotice && globalThis.navigator?.onLine !== false
+        ) {
+          onNoticeRef.current(`AI inbox sync failed: ${message}`);
+        }
+      } finally {
+        reconcilingRef.current = false;
+        if (pendingReconcileRef.current && mountedRef.current) {
+          pendingReconcileRef.current = false;
+          void runInboxReconcile(false);
+        }
+      }
+    },
+    [driveAdapter, driveAuthorized, mcpClient, repository],
+  );
+
+  // Reconcile after every completed Google Drive sync.
   useEffect(() => {
     if (
       syncLastSyncedAt === null ||
       syncLastSyncedAt === handledSyncRef.current ||
+      !driveAuthorized ||
       !mcpClient ||
-      !driveAdapter ||
-      driveAdapter.status() !== "authorized"
+      !driveAdapter
     ) {
       return;
     }
     handledSyncRef.current = syncLastSyncedAt;
-    let active = true;
-    void reconcileMcpInboxOnSync({
-      local: repository,
-      drive: driveAdapter,
-      mcpClient,
-      ackedLocally: ackedLocallyRef.current,
-      operationOptions: { origin: "sync" },
-    }).then(async (result) => {
-      if (!active) return;
-      if (result.ingestedCount > 0) {
-        const nextLog = await readMcpActivityLog(repository);
-        if (active) setActivityEntries(nextLog.entries);
-        onSyncCompleted?.();
-        setKeyStatus((current) =>
-          current === null ? current : { ...current, pendingInboxCount: 0 }
-        );
+    void runInboxReconcile(true);
+  }, [
+    driveAdapter,
+    driveAuthorized,
+    mcpClient,
+    runInboxReconcile,
+    syncLastSyncedAt,
+  ]);
+
+  // Also check the lightweight Worker inbox on app launch / Drive authorization
+  // and whenever the user returns to the app tab (e.g. switching back from
+  // ChatGPT or Gemini), without waiting for the 1-hour Drive sync cooldown.
+  useEffect(() => {
+    if (
+      !persistedDriveReady || !driveAuthorized || !mcpClient || !driveAdapter
+    ) {
+      return;
+    }
+    lastForegroundCheckAtRef.current = Date.now();
+    void runInboxReconcile(false);
+
+    const handleForegroundReturn = () => {
+      if (
+        typeof globalThis.document !== "undefined" &&
+        globalThis.document.visibilityState === "hidden"
+      ) {
+        return;
       }
-      if (result.skippedWarnings.length > 0) {
-        onNotice(result.skippedWarnings[0]!);
-      } else if (result.ackError) {
-        onNotice(`AI inbox warning: ${result.ackError}`);
+      if (globalThis.navigator?.onLine === false) return;
+      const now = Date.now();
+      if (
+        now - lastForegroundCheckAtRef.current <
+          FOREGROUND_RECONCILE_THROTTLE_MS
+      ) {
+        return;
       }
-      if (result.shouldFollowUpSync) {
-        onRequestFollowUpSync();
-      }
-    }).catch((err: unknown) => {
-      if (!active) return;
-      if (isMcpScreen) {
-        setError(
-          err instanceof Error ? err.message : "Could not reconcile AI inbox.",
-        );
-      }
-    });
+      lastForegroundCheckAtRef.current = now;
+      void runInboxReconcile(false);
+    };
+
+    const doc = globalThis.document;
+    doc?.addEventListener("visibilitychange", handleForegroundReturn);
+    globalThis.addEventListener?.("focus", handleForegroundReturn);
     return () => {
-      active = false;
+      doc?.removeEventListener("visibilitychange", handleForegroundReturn);
+      globalThis.removeEventListener?.("focus", handleForegroundReturn);
     };
   }, [
     driveAdapter,
-    isMcpScreen,
+    driveAuthorized,
     mcpClient,
-    onNotice,
-    onRequestFollowUpSync,
-    onSyncCompleted,
-    repository,
-    syncLastSyncedAt,
+    persistedDriveReady,
+    runInboxReconcile,
   ]);
 
   const handleReplaceImportCompleted = useCallback(() => {

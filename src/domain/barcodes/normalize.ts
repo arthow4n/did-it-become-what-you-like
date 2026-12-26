@@ -3,6 +3,8 @@ import {
   BarcodeScopeSchema,
   type BarcodeSymbology,
   type GtinSubtype,
+  type ProductAttributes,
+  type ProductExternalReference,
   type ProductIdentifier,
   type ProductIdentifierKind,
   ProductIdentifierSchema,
@@ -12,6 +14,66 @@ import {
   StableIdSchema,
 } from "../schema/primitives.ts";
 import { stableHashHex } from "./hash.ts";
+
+const TRACKING_QUERY_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "yclid",
+  "mc_cid",
+  "mc_eid",
+  "ref",
+  "ref_",
+  "srsltid",
+  "msclkid",
+  "igsh",
+]);
+
+/**
+ * Canonicalize an http/https product URL by lowercasing protocol/host,
+ * removing fragments and common tracking query parameters, sorting remaining
+ * query parameters deterministically, and stripping trailing non-root slashes.
+ */
+export function normalizeProductUrl(raw: string): {
+  readonly normalizedUrl: string;
+  readonly hostScope: BarcodeScope;
+} | null {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  parsed.hash = "";
+  const keptParams: Array<readonly [string, string]> = [];
+  for (const [key, value] of parsed.searchParams.entries()) {
+    const lowerKey = key.toLowerCase();
+    if (lowerKey.startsWith("utm_") || TRACKING_QUERY_PARAMS.has(lowerKey)) {
+      continue;
+    }
+    keptParams.push([key, value]);
+  }
+  keptParams.sort(([ka, va], [kb, vb]) =>
+    ka < kb ? -1 : ka > kb ? 1 : va < vb ? -1 : va > vb ? 1 : 0
+  );
+  parsed.search = "";
+  for (const [key, value] of keptParams) {
+    parsed.searchParams.append(key, value);
+  }
+  if (parsed.pathname.length > 1 && parsed.pathname.endsWith("/")) {
+    parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+  }
+  const bareHost = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+  parsed.hostname = bareHost;
+  const hostCandidate = `host:${bareHost}`;
+  const parsedScope = BarcodeScopeSchema.safeParse(hostCandidate);
+  const hostScope = parsedScope.success
+    ? parsedScope.data
+    : BarcodeScopeSchema.parse(`host:${slugifyScopeSegment(bareHost)}`);
+  return { normalizedUrl: parsed.toString(), hostScope };
+}
 
 export function slugifyScopeSegment(raw: string): string {
   const normalized = raw
@@ -120,12 +182,21 @@ const GTIN_SYMBOLOGIES: ReadonlySet<BarcodeSymbology> = new Set([
   "unknown",
 ]);
 
+const BUILTIN_NON_CUSTOM_KINDS = new Set([
+  "gtin",
+  "restricted_circulation",
+  "gs1_complex",
+  "opaque",
+]);
+
 export type BarcodeClassificationInput = {
   readonly rawValue: string;
   readonly symbology?: BarcodeSymbology;
   readonly scope?: string;
   readonly kind?: ProductIdentifierKind;
   readonly merchant?: string;
+  readonly fieldName?: string;
+  readonly metadata?: ProductAttributes;
 };
 
 export type BarcodeClassification = {
@@ -137,15 +208,25 @@ export type BarcodeClassification = {
   readonly gtinSubtype?: GtinSubtype;
   readonly symbology: BarcodeSymbology;
   readonly rawValue: string;
+  readonly fieldName?: string;
+  readonly metadata?: ProductAttributes;
 };
 
-const KIND_SHORT_PREFIX: Readonly<Record<ProductIdentifierKind, string>> = {
+const KIND_SHORT_PREFIX: Readonly<Record<string, string>> = {
   gtin: "gtin",
   restricted_circulation: "rcn",
   retailer_specific: "ret",
+  article_number: "art",
+  product_url: "url",
+  manufacturer_part: "mpn",
   gs1_complex: "gs1",
   opaque: "opq",
 };
+
+function kindPrefix(kind: ProductIdentifierKind): string {
+  return KIND_SHORT_PREFIX[kind] ??
+    (kind.replace(/[^a-z0-9]/g, "").slice(0, 8) || "ext");
+}
 
 export function deterministicIdentifierId(
   kind: ProductIdentifierKind,
@@ -161,12 +242,13 @@ export function deterministicIdentifierId(
     `${kind}\u0000${scope}\u0000${normalizedValue}`,
     24,
   );
-  return StableIdSchema.parse(`pid-${KIND_SHORT_PREFIX[kind]}-${digest}`);
+  return StableIdSchema.parse(`pid-${kindPrefix(kind)}-${digest}`);
 }
 
 /**
- * Classify and normalize a scanned barcode without losing leading zeros or
- * prematurely merging restricted, retailer-specific, or ambiguous codes.
+ * Classify and normalize a scanned barcode, product URL, or retailer/article
+ * reference without losing leading zeros or prematurely merging restricted,
+ * retailer-specific, or ambiguous codes.
  */
 export function classifyAndNormalizeBarcode(
   input: BarcodeClassificationInput,
@@ -175,22 +257,113 @@ export function classifyAndNormalizeBarcode(
   const symbology: BarcodeSymbology = input.symbology ?? "unknown";
   const explicitKind = input.kind;
   const explicitScope = input.scope?.trim().toLowerCase();
+  const extra = {
+    ...(input.fieldName === undefined ? {} : { fieldName: input.fieldName }),
+    ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+  };
 
-  // Explicit retailer-specific override always stays scoped and verbatim.
-  if (explicitKind === "retailer_specific") {
+  // Product URLs (explicit or auto-detected http/https URLs).
+  const urlInfo = normalizeProductUrl(rawValue);
+  if (
+    explicitKind === "product_url" ||
+    (urlInfo !== null &&
+      explicitKind !== "opaque" &&
+      explicitKind !== "retailer_specific" &&
+      explicitKind !== "article_number" &&
+      explicitKind !== "gs1_complex")
+  ) {
+    if (urlInfo !== null) {
+      const scope = explicitScope && explicitScope !== "global"
+        ? normalizeScope(explicitScope, input.merchant)
+        : urlInfo.hostScope;
+      const id = deterministicIdentifierId(
+        "product_url",
+        scope,
+        urlInfo.normalizedUrl,
+      );
+      return {
+        id,
+        kind: "product_url",
+        scope,
+        normalizedValue: urlInfo.normalizedUrl,
+        displayValue: urlInfo.normalizedUrl,
+        symbology: symbology === "unknown" ? "url" : symbology,
+        rawValue,
+        ...extra,
+      };
+    }
     const scope = normalizeScope(
       explicitScope === "global" ? undefined : explicitScope,
       input.merchant,
     );
-    const id = deterministicIdentifierId("retailer_specific", scope, rawValue);
+    const id = deterministicIdentifierId("product_url", scope, rawValue);
     return {
       id,
-      kind: "retailer_specific",
+      kind: "product_url",
+      scope,
+      normalizedValue: rawValue,
+      displayValue: rawValue,
+      symbology: symbology === "unknown" ? "url" : symbology,
+      rawValue,
+      ...extra,
+    };
+  }
+
+  // Retailer-specific codes and Swedish/store article numbers stay scoped and verbatim.
+  if (
+    explicitKind === "retailer_specific" ||
+    explicitKind === "article_number"
+  ) {
+    const scope = normalizeScope(
+      explicitScope === "global" ? undefined : explicitScope,
+      input.merchant,
+    );
+    const id = deterministicIdentifierId(explicitKind, scope, rawValue);
+    return {
+      id,
+      kind: explicitKind,
+      scope,
+      normalizedValue: rawValue,
+      displayValue: rawValue,
+      symbology: symbology === "unknown" && explicitKind === "article_number"
+        ? "article_number"
+        : symbology,
+      rawValue,
+      ...extra,
+    };
+  }
+
+  // Manufacturer part numbers allow explicit global or manufacturer:* scopes.
+  if (explicitKind === "manufacturer_part") {
+    const scope = normalizeScope(explicitScope, input.merchant);
+    const id = deterministicIdentifierId("manufacturer_part", scope, rawValue);
+    return {
+      id,
+      kind: "manufacturer_part",
       scope,
       normalizedValue: rawValue,
       displayValue: rawValue,
       symbology,
       rawValue,
+      ...extra,
+    };
+  }
+
+  // Any future custom lower_snake_case identifier kind is preserved verbatim.
+  if (
+    explicitKind !== undefined && !BUILTIN_NON_CUSTOM_KINDS.has(explicitKind)
+  ) {
+    const scope = normalizeScope(explicitScope, input.merchant);
+    const id = deterministicIdentifierId(explicitKind, scope, rawValue);
+    return {
+      id,
+      kind: explicitKind,
+      scope,
+      normalizedValue: rawValue,
+      displayValue: rawValue,
+      symbology,
+      rawValue,
+      ...extra,
     };
   }
 
@@ -209,6 +382,7 @@ export function classifyAndNormalizeBarcode(
       displayValue: rawValue,
       symbology,
       rawValue,
+      ...extra,
     };
   }
 
@@ -247,6 +421,7 @@ export function classifyAndNormalizeBarcode(
         displayValue: rawValue,
         symbology,
         rawValue,
+        ...extra,
       };
     }
 
@@ -266,6 +441,7 @@ export function classifyAndNormalizeBarcode(
         displayValue: rawValue,
         symbology,
         rawValue,
+        ...extra,
       };
     }
 
@@ -298,6 +474,7 @@ export function classifyAndNormalizeBarcode(
       gtinSubtype,
       symbology,
       rawValue,
+      ...extra,
     };
   }
 
@@ -318,6 +495,7 @@ export function classifyAndNormalizeBarcode(
     displayValue: rawValue,
     symbology,
     rawValue,
+    ...extra,
   };
 }
 
@@ -340,18 +518,27 @@ export function buildProductIdentifier(
     ...(classified.gtinSubtype === undefined
       ? {}
       : { gtinSubtype: classified.gtinSubtype }),
+    ...(classified.fieldName === undefined
+      ? {}
+      : { fieldName: classified.fieldName }),
+    ...(classified.metadata === undefined
+      ? {}
+      : { metadata: classified.metadata }),
   });
 }
 
 /**
- * Match a barcode query string against an observation and its identifier.
- * Global GTIN equivalents match unambiguously; scoped/opaque values require
- * exact normalized or raw equality (and matching scope when provided).
+ * Match a barcode, product URL, or article reference query string against an
+ * observation and its identifier. Global GTIN and canonicalized product URL
+ * equivalents match unambiguously; scoped/opaque values require exact
+ * normalized or raw equality (and matching scope when provided).
  */
 export function matchesBarcodeQuery(
   observation: {
     readonly rawValue: string;
     readonly symbology: BarcodeSymbology;
+    readonly productUrl?: string;
+    readonly externalReferences?: readonly ProductExternalReference[];
   },
   identifier: ProductIdentifier | undefined,
   queryRaw: string,
@@ -364,6 +551,38 @@ export function matchesBarcodeQuery(
     if (identifier.scope !== queryScope.trim().toLowerCase()) return false;
   }
   if (observation.rawValue === trimmed) return true;
+  const queryUrl = normalizeProductUrl(trimmed);
+  if (observation.productUrl !== undefined) {
+    if (observation.productUrl === trimmed) return true;
+    if (queryUrl !== null) {
+      const obsUrl = normalizeProductUrl(observation.productUrl);
+      if (obsUrl !== null && obsUrl.normalizedUrl === queryUrl.normalizedUrl) {
+        return true;
+      }
+    }
+  }
+  if (observation.externalReferences?.length) {
+    for (const ref of observation.externalReferences) {
+      if (ref.value === trimmed || ref.url === trimmed) return true;
+      if (queryUrl !== null) {
+        const refValUrl = normalizeProductUrl(ref.value);
+        if (
+          refValUrl !== null &&
+          refValUrl.normalizedUrl === queryUrl.normalizedUrl
+        ) {
+          return true;
+        }
+        if (ref.url !== undefined) {
+          const refUrl = normalizeProductUrl(ref.url);
+          if (
+            refUrl !== null && refUrl.normalizedUrl === queryUrl.normalizedUrl
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+  }
   if (!identifier) return false;
   if (identifier.normalizedValue === trimmed) return true;
   const queryClassified = classifyAndNormalizeBarcode({
@@ -378,6 +597,13 @@ export function matchesBarcodeQuery(
     identifier.scope === "global"
   ) {
     return queryClassified.normalizedValue === identifier.normalizedValue;
+  }
+  if (
+    queryClassified.kind === "product_url" &&
+    identifier.kind === "product_url" &&
+    queryClassified.normalizedValue === identifier.normalizedValue
+  ) {
+    return true;
   }
   if (
     queryScope !== undefined &&

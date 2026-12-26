@@ -6,6 +6,7 @@ import {
   IdentifierEnrichmentSchema,
   type IdentifierEnrichmentStatus,
   MAX_EVIDENCE_SOURCES_PER_FIELD,
+  MAX_EXTERNAL_REFERENCES,
   type Product,
   type ProductExternalReference,
   type ProductFieldConflict,
@@ -15,9 +16,11 @@ import {
   ProductSchema,
 } from "../schema/barcodes.ts";
 import { CURRENT_SCHEMA_VERSION } from "../schema/primitives.ts";
+import { normalizeProductUrl } from "./normalize.ts";
 
 export type CoreProductFieldPatch = {
   readonly name?: string;
+  readonly standardizedName?: string;
   readonly brand?: string;
   readonly variant?: string;
   readonly productType?: string;
@@ -52,6 +55,7 @@ export type ProductMergeResult = {
 
 const CORE_KEYS = [
   "name",
+  "standardizedName",
   "brand",
   "variant",
   "productType",
@@ -295,7 +299,7 @@ function applyFieldDecision(input: {
         ? {}
         : { source: incomingMeta.sources[0] }),
       recordedAt: nowIso,
-      note: incomingMeta.notes,
+      ...(incomingMeta.notes === undefined ? {} : { note: incomingMeta.notes }),
     });
     recordedConflicts.push(fieldKey);
     preservedFields.push(fieldKey);
@@ -329,6 +333,44 @@ function applyFieldDecision(input: {
         : { conflicts: currentMeta.conflicts }),
     },
   };
+}
+
+function externalReferenceKey(ref: ProductExternalReference): string {
+  const normalizedVal = ref.kind === "product_url" ||
+      ref.kind === "manufacturer_url" ||
+      ref.kind === "datasheet_url"
+    ? normalizeProductUrl(ref.value)?.normalizedUrl ?? ref.value.trim()
+    : ref.value.trim();
+  return `${ref.kind}\u0000${ref.scope ?? ""}\u0000${normalizedVal}`;
+}
+
+export function mergeExternalReferences(
+  existing: readonly ProductExternalReference[] | undefined,
+  incoming: readonly ProductExternalReference[] | undefined,
+): ProductExternalReference[] {
+  const byKey = new Map<string, ProductExternalReference>();
+  const addOrMerge = (ref: ProductExternalReference) => {
+    const key = externalReferenceKey(ref);
+    const prior = byKey.get(key);
+    if (!prior) {
+      byKey.set(key, structuredClone(ref));
+      return;
+    }
+    const mergedMetadata = prior.metadata || ref.metadata
+      ? {
+        ...(prior.metadata ? structuredClone(prior.metadata) : {}),
+        ...(ref.metadata ? structuredClone(ref.metadata) : {}),
+      }
+      : undefined;
+    byKey.set(key, {
+      ...prior,
+      ...structuredClone(ref),
+      ...(mergedMetadata === undefined ? {} : { metadata: mergedMetadata }),
+    });
+  };
+  for (const ref of existing ?? []) addOrMerge(ref);
+  for (const ref of incoming ?? []) addOrMerge(ref);
+  return [...byKey.values()].slice(0, MAX_EXTERNAL_REFERENCES);
 }
 
 /**
@@ -366,6 +408,45 @@ export function mergeProductMetadata(
     const hasFieldStatus = patch.fieldStatus !== undefined &&
       Object.prototype.hasOwnProperty.call(patch.fieldStatus, key);
     if (incomingValue === undefined && !hasFieldStatus) continue;
+
+    if (key === "externalReferences") {
+      const mergedRefs = Array.isArray(incomingValue)
+        ? mergeExternalReferences(
+          existing?.externalReferences,
+          incomingValue as readonly ProductExternalReference[],
+        )
+        : existing?.externalReferences;
+      const incomingMeta = resolveFieldInput(key, patch);
+      const decision = applyFieldDecision({
+        fieldKey: key,
+        currentValue: existing?.externalReferences as
+          | BarcodeJsonValue
+          | undefined,
+        nextValue: mergedRefs as BarcodeJsonValue | undefined,
+        currentMeta: nextFieldMeta[key],
+        incomingMeta,
+        nowIso,
+        updatedFields,
+        preservedFields,
+        recordedConflicts,
+      });
+      if (decision.applyValue && mergedRefs !== undefined) {
+        next[key] = mergedRefs;
+      } else if (
+        existing?.externalReferences !== undefined &&
+        incomingValue !== undefined &&
+        !decision.applyValue
+      ) {
+        // Union-merge still adds brand-new distinct external references from other
+        // retailers without removing previously verified references.
+        next[key] = mergeExternalReferences(
+          existing.externalReferences,
+          incomingValue as readonly ProductExternalReference[],
+        );
+      }
+      nextFieldMeta[key] = decision.meta;
+      continue;
+    }
 
     const currentValue = existing?.[key as CoreKey] as
       | BarcodeJsonValue

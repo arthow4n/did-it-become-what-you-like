@@ -244,3 +244,71 @@ test("keeps manual entry available when the browser lacks a scanner", async () =
     }
   });
 });
+
+test("supports >256-char product URLs and Swedish article numbers without clickable links", async () => {
+  await withComponentHarness(({ render, fireEvent }) => {
+    const onChange = vi.fn();
+    const longUrl = `https://www.ikea.com/se/sv/p/kallax-hylla-vit-80275887/?${
+      "filter=white&".repeat(25)
+    }end=1`;
+    expect(longUrl.length).toBeGreaterThan(256);
+
+    const view = render(<ControlledField onChange={onChange} />);
+    fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
+    fireEvent.click(view.getByRole("button", { name: "Enter or edit codes" }));
+    const field = view.getByRole("textbox", { name: "Enter barcode" });
+    expect(
+      view.getByText("Barcode, product URL, or store article number"),
+    ).toBeTruthy();
+
+    fireEvent.change(field, { target: { value: longUrl } });
+    fireEvent.click(view.getByRole("button", { name: "Add barcode" }));
+    expect(onChange.mock.calls[0]?.[0]).toMatchObject([
+      {
+        rawValue: longUrl,
+        symbology: "url",
+        productUrl: longUrl,
+        captureOrigin: "manual",
+      },
+    ]);
+    // Never render product URLs as clickable anchors.
+    expect(view.container.querySelector("a")).toBeNull();
+
+    fireEvent.change(field, { target: { value: "802.758.87" } });
+    fireEvent.click(view.getByRole("button", { name: "Add barcode" }));
+    expect(onChange.mock.calls[1]?.[0]).toMatchObject([
+      { rawValue: longUrl, symbology: "url" },
+      { rawValue: "802.758.87", symbology: "unknown", captureOrigin: "manual" },
+    ]);
+    view.unmount();
+  });
+});
+
+test("renders fieldName prefix and plain-text hostname hint when productUrl differs from rawValue", async () => {
+  await withComponentHarness(({ render, fireEvent }) => {
+    const obs: BarcodeObservationDraft[] = [
+      {
+        id: "bobs-ikea",
+        rawValue: "802.758.87",
+        symbology: "article_number",
+        captureOrigin: "mcp",
+        fieldName: "artikelnummer",
+        productUrl: "https://www.ikea.com/se/sv/p/kallax-hylla-vit-80275887/",
+      },
+    ];
+    const view = render(
+      <BarcodeField
+        observations={obs}
+        productLabels={{ "bobs-ikea": "KALLAX Shelf" }}
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "Scan barcodes (1)" }));
+    fireEvent.click(view.getByRole("button", { name: "Enter or edit codes" }));
+    expect(
+      view.getByText("artikelnummer: 802.758.87 (ikea.com) · KALLAX Shelf"),
+    ).toBeTruthy();
+    expect(view.container.querySelector("a")).toBeNull();
+    view.unmount();
+  });
+});

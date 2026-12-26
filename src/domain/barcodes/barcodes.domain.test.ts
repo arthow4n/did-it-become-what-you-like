@@ -1,24 +1,32 @@
 import { describe, expect, it } from "vitest";
 import {
+  BARCODE_ENRICHMENT_CONVENTIONS,
   buildProductIdentifier,
   classifyAndNormalizeBarcode,
   computeObservationEvidenceHash,
   discoverEnrichmentCandidates,
   evaluateIdentifierEnrichment,
   evaluateObservationAssociation,
+  mergeExternalReferences,
   mergeIdentifierEnrichment,
   mergeProductMetadata,
+  normalizeProductUrl,
   queryBarcodeObservations,
 } from "./index.ts";
 import {
   type BarcodeAssociation,
   type BarcodeObservation,
   CURRENT_SCHEMA_VERSION,
+  DATASET_FORMAT,
+  exportDataset,
+  parseCurrentDataset,
   type Product,
   type ProductIdentifier,
   type ReceiptParent,
   type ReceiptPurchaseLine,
+  UNCATEGORIZED_CATEGORY_ID,
 } from "../schema/index.ts";
+import { importDataset } from "../migrations/index.ts";
 
 const NOW = "2026-12-20T12:00:00.000Z";
 const LATER = "2026-12-25T12:00:00.000Z";
@@ -205,7 +213,9 @@ describe("barcode normalization and identifier scoping", () => {
       rawValue: "https://shop.example/p/00123",
       symbology: "qr_code",
     });
-    expect(qr.kind).toBe("opaque");
+    expect(qr.kind).toBe("product_url");
+    expect(qr.scope).toBe("host:shop.example");
+    expect(qr.symbology).toBe("qr_code");
     expect(qr.normalizedValue).toBe("https://shop.example/p/00123");
 
     const badChecksum = classifyAndNormalizeBarcode({
@@ -534,5 +544,281 @@ describe("many-to-many associations and independent review backlog", () => {
     });
     expect(reconsidered.needsWork).toBe(true);
     expect(reconsidered.needsReconsideration).toBe(true);
+  });
+});
+
+describe("product URLs, Swedish article numbers, and forward-compatible extensibility", () => {
+  it("normalizes product URLs by stripping tracking params, fragments, and trailing slashes and derives host scope", () => {
+    const a = normalizeProductUrl(
+      "HTTPS://www.IKEA.com/se/sv/p/kallax-80275887/?utm_source=chatgpt&b=2&fbclid=abc&a=1#details",
+    );
+    const b = normalizeProductUrl(
+      "https://ikea.com/se/sv/p/kallax-80275887?a=1&b=2&gclid=xyz&srsltid=999",
+    );
+    expect(a).not.toBeNull();
+    expect(a).toEqual(b);
+    expect(a?.hostScope).toBe("host:ikea.com");
+    expect(a?.normalizedUrl).toBe(
+      "https://ikea.com/se/sv/p/kallax-80275887?a=1&b=2",
+    );
+
+    // >256-char URLs remain supported without truncation.
+    const longUrl = `https://www.ikea.com/se/sv/p/long-item/?${
+      "x=1&".repeat(80)
+    }end=yes`;
+    expect(longUrl.length).toBeGreaterThan(256);
+    const longIdent = buildProductIdentifier({ rawValue: longUrl });
+    expect(longIdent.kind).toBe("product_url");
+    expect(longIdent.scope).toBe("host:ikea.com");
+    expect(longIdent.normalizedValue.length).toBeGreaterThan(256);
+  });
+
+  it("keeps Swedish and retailer-specific article numbers scoped separately and preserves fieldName", () => {
+    const ikea = buildProductIdentifier({
+      rawValue: "802.758.87",
+      kind: "article_number",
+      scope: "retailer:ikea",
+      fieldName: "artikelnummer",
+    });
+    const systembolaget = buildProductIdentifier({
+      rawValue: "11402",
+      kind: "article_number",
+      scope: "retailer:systembolaget",
+      fieldName: "varunummer",
+    });
+    const clasOhlson = buildProductIdentifier({
+      rawValue: "44-3456",
+      kind: "article_number",
+      scope: "retailer:clas-ohlson",
+      fieldName: "art.nr",
+    });
+    const sameNumberOtherStore = buildProductIdentifier({
+      rawValue: "802.758.87",
+      kind: "article_number",
+      scope: "retailer:bauhaus",
+      fieldName: "artikelnummer",
+    });
+    expect(ikea.fieldName).toBe("artikelnummer");
+    expect(systembolaget.fieldName).toBe("varunummer");
+    expect(clasOhlson.fieldName).toBe("art.nr");
+    expect(ikea.id).not.toBe(sameNumberOtherStore.id);
+  });
+
+  it("union-merges externalReferences even when prior field evidence rank is higher", () => {
+    const mergedRefs = mergeExternalReferences(
+      [{ kind: "article_number", value: "802.758.87", scope: "retailer:ikea" }],
+      [
+        {
+          kind: "article_number",
+          value: "802.758.87",
+          scope: "retailer:ikea",
+          fieldName: "artikelnummer",
+        },
+        {
+          kind: "product_url",
+          value: "https://www.ikea.com/se/sv/p/kallax-80275887/?utm_source=x",
+          scope: "host:ikea.com",
+        },
+        {
+          kind: "product_url",
+          value: "https://www.ikea.com/se/sv/p/kallax-80275887/",
+          scope: "host:ikea.com",
+          label: "IKEA SE",
+        },
+      ],
+    );
+    expect(mergedRefs).toHaveLength(2);
+    expect(mergedRefs[0]).toMatchObject({
+      value: "802.758.87",
+      fieldName: "artikelnummer",
+    });
+    expect(mergedRefs[1]).toMatchObject({
+      kind: "product_url",
+      label: "IKEA SE",
+    });
+
+    const initial = mergeProductMetadata(
+      undefined,
+      "prod-union",
+      {
+        standardizedName: "KALLAX Shelf",
+        manufacturer: "IKEA of Sweden",
+        externalReferences: [
+          {
+            kind: "article_number",
+            value: "802.758.87",
+            scope: "retailer:ikea",
+          },
+        ],
+        attributes: {
+          country_of_origin: "PL",
+          technical_specs: { width_cm: 77 },
+        },
+        defaultStatus: "verified",
+        defaultSources: [{ reference: "Manual check", retrievedAt: NOW }],
+      },
+      NOW,
+    );
+    const updated = mergeProductMetadata(
+      initial.product,
+      "prod-union",
+      {
+        externalReferences: [
+          {
+            kind: "article_number",
+            value: "44-3456",
+            scope: "retailer:clas-ohlson",
+          },
+        ],
+        defaultStatus: "inferred",
+        defaultSources: [{ reference: "Retailer page", retrievedAt: LATER }],
+      },
+      LATER,
+    );
+    expect(
+      updated.product.externalReferences?.map((r) => r.value),
+    ).toEqual(["802.758.87", "44-3456"]);
+    expect(BARCODE_ENRICHMENT_CONVENTIONS.wellKnownAttributes).toHaveProperty(
+      "technical_specs",
+    );
+    expect(BARCODE_ENRICHMENT_CONVENTIONS.wellKnownAttributes).toHaveProperty(
+      "country_of_origin",
+    );
+  });
+
+  it("preserves unknown future fields and custom open tokens through parseCurrentDataset, mergeProductMetadata, exportDataset, and importDataset", () => {
+    const rawDataset = {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      format: DATASET_FORMAT,
+      projects: [{
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "project",
+        id: "proj-fwd",
+        name: "Forward",
+        defaultCurrency: "SEK",
+        archived: false,
+      }],
+      categories: [{
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "category",
+        id: UNCATEGORIZED_CATEGORY_ID,
+        name: "Uncategorized",
+        sortOrder: 0,
+        archived: false,
+        system: true,
+      }],
+      expenses: [],
+      receipts: [receiptFixture({ id: "rec-fwd", projectId: "proj-fwd" })],
+      receiptPurchaseLines: [
+        {
+          ...lineFixture("line-fwd", "Banan", "-25", "rec-fwd"),
+          projectId: "proj-fwd",
+        },
+      ],
+      receiptAdjustments: [],
+      barcodeObservations: [{
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "barcode-observation",
+        id: "bobs-fwd",
+        projectId: "proj-fwd",
+        ownerType: "receipt",
+        ownerId: "rec-fwd",
+        rawValue: "4011",
+        symbology: "aztec",
+        identifierId: "pid-fwd",
+        captureOrigin: "web_share",
+        productUrl: "https://handla.ica.se/p/banan",
+        fieldName: "plu",
+        capturedAt: NOW,
+        future_obs_key: { deep: [1, true, "ok"] },
+      }],
+      barcodeAssociations: [{
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "barcode-association",
+        id: "bass-fwd",
+        projectId: "proj-fwd",
+        receiptId: "rec-fwd",
+        observationId: "bobs-fwd",
+        targetType: "receipt-purchase-line",
+        targetId: "line-fwd",
+        relationshipType: "gift_with_purchase",
+        future_assoc_key: "kept",
+      }],
+      productIdentifiers: [{
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "product-identifier",
+        id: "pid-fwd",
+        kind: "swedish_plu",
+        scope: "retailer:ica",
+        normalizedValue: "4011",
+        displayValue: "4011",
+        fieldName: "plu",
+        productId: "prod-fwd",
+        future_ident_key: 123,
+      }],
+      products: [{
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "product",
+        id: "prod-fwd",
+        standardizedName: "Ekologisk banan",
+        package: { netContent: "1", unit: "tub", future_pkg_key: "x" },
+        externalReferences: [{
+          kind: "custom_ref",
+          value: "REF-1",
+          future_ref_key: true,
+        }],
+        fieldMeta: {},
+        createdAt: NOW,
+        updatedAt: NOW,
+        future_product_key: "preserved",
+      }],
+      devices: [],
+      tombstones: [],
+      retirementMarkers: [],
+      revisions: [],
+      settings: {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "portable-settings",
+        id: "settings-portable",
+        expenseDayBoundary: "03:00",
+      },
+    };
+
+    const parsed = parseCurrentDataset(rawDataset);
+    const merged = mergeProductMetadata(
+      parsed.products[0],
+      "prod-fwd",
+      { brand: "ICA I love eco", defaultStatus: "documented" },
+      LATER,
+    );
+    expect((merged.product as Record<string, unknown>).future_product_key).toBe(
+      "preserved",
+    );
+    expect(
+      (merged.product.package as Record<string, unknown>).future_pkg_key,
+    ).toBe("x");
+
+    const exported = exportDataset({ ...parsed, products: [merged.product] });
+    const reimported = importDataset(exported);
+    expect(
+      (reimported.barcodeObservations[0] as Record<string, unknown>)
+        .future_obs_key,
+    ).toEqual({ deep: [1, true, "ok"] });
+    expect(
+      (reimported.barcodeAssociations[0] as Record<string, unknown>)
+        .relationshipType,
+    ).toBe("gift_with_purchase");
+    expect(
+      (reimported.barcodeAssociations[0] as Record<string, unknown>)
+        .future_assoc_key,
+    ).toBe("kept");
+    expect(reimported.productIdentifiers[0]?.kind).toBe("swedish_plu");
+    expect(
+      (reimported.productIdentifiers[0] as Record<string, unknown>)
+        .future_ident_key,
+    ).toBe(123);
+    expect(
+      (reimported.products[0] as Record<string, unknown>).future_product_key,
+    ).toBe("preserved");
   });
 });

@@ -225,3 +225,124 @@ test("two-device causal sync preserves financial records, syncs enrichment, and 
     attributes: { sheets: 72 },
   });
 });
+
+test("two-device causal sync preserves unknown future fields, productUrl, standardizedName, and custom identifier kinds", () => {
+  const base = baseDataset();
+  const customIdent = buildProductIdentifier({
+    rawValue: "SW-44-3456",
+    symbology: "custom_label_v2",
+    kind: "swedish_plu",
+    scope: "retailer:clas-ohlson",
+    fieldName: "art.nr",
+  });
+  const extended: PortableDataset = {
+    ...base,
+    productIdentifiers: [
+      ...base.productIdentifiers,
+      {
+        ...customIdent,
+        productId: "prod-ext",
+        futureIdentifierFlag: true,
+      } as PortableDataset["productIdentifiers"][number],
+    ],
+    barcodeObservations: [
+      ...base.barcodeObservations,
+      {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "barcode-observation",
+        id: "bobs-ext",
+        projectId: "proj-sync",
+        ownerType: "receipt",
+        ownerId: "rec-sync",
+        rawValue: "SW-44-3456",
+        symbology: "custom_label_v2",
+        identifierId: customIdent.id,
+        captureOrigin: "mcp",
+        productUrl: "https://www.clasohlson.com/se/p/44-3456",
+        fieldName: "art.nr",
+        capturedAt: T1,
+        futureObsField: { nested: [1, "two"] },
+      } as PortableDataset["barcodeObservations"][number],
+    ],
+    products: [
+      {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "product",
+        id: "prod-ext",
+        standardizedName: "Example Tool 200mm",
+        manufacturer: "Maker AB",
+        externalReferences: [
+          {
+            kind: "varunummer",
+            value: "11402",
+            scope: "retailer:systembolaget",
+            futureRefField: "keep-me",
+          } as NonNullable<
+            PortableDataset["products"][number]["externalReferences"]
+          >[number],
+        ],
+        fieldMeta: {},
+        createdAt: T1,
+        updatedAt: T1,
+        futureProductField: "preserved",
+      } as PortableDataset["products"][number],
+    ],
+  };
+
+  const baseChange = createDatasetChange({
+    id: "change-base-ext",
+    actorId: "device-a",
+    sequence: 1,
+    parents: [],
+    dataset: base,
+  });
+  const extChange = createDatasetChange({
+    id: "change-ext",
+    actorId: "device-a",
+    sequence: 2,
+    parents: [baseChange.id],
+    dataset: extended,
+  });
+  const peerChange = createDatasetChange({
+    id: "change-peer",
+    actorId: "device-b",
+    sequence: 1,
+    parents: [baseChange.id],
+    dataset: base,
+  });
+
+  const merged = mergeCausalSnapshots(
+    {
+      generation: 1,
+      heads: [extChange.id],
+      changes: [baseChange, extChange],
+      dataset: extended,
+    },
+    {
+      generation: 1,
+      heads: [peerChange.id],
+      changes: [baseChange, peerChange],
+      dataset: base,
+    },
+  );
+  expect(merged.conflicts).toEqual([]);
+  const syncedIdent = merged.snapshot.dataset.productIdentifiers.find((i) =>
+    i.id === customIdent.id
+  ) as Record<string, unknown>;
+  expect(syncedIdent.kind).toBe("swedish_plu");
+  expect(syncedIdent.futureIdentifierFlag).toBe(true);
+  const syncedObs = merged.snapshot.dataset.barcodeObservations.find((o) =>
+    o.id === "bobs-ext"
+  ) as Record<string, unknown>;
+  expect(syncedObs.productUrl).toBe("https://www.clasohlson.com/se/p/44-3456");
+  expect(syncedObs.futureObsField).toEqual({ nested: [1, "two"] });
+  const syncedProd = merged.snapshot.dataset.products.find((p) =>
+    p.id === "prod-ext"
+  ) as Record<string, unknown>;
+  expect(syncedProd.standardizedName).toBe("Example Tool 200mm");
+  expect(syncedProd.futureProductField).toBe("preserved");
+  expect(
+    (syncedProd.externalReferences as Array<Record<string, unknown>>)[0]
+      ?.futureRefField,
+  ).toBe("keep-me");
+});

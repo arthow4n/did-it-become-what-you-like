@@ -16,6 +16,7 @@ import {
   BarcodeRawValueSchema,
   classifyAndNormalizeBarcode,
   MAX_BARCODES_PER_RECORD,
+  normalizeProductUrl,
 } from "../../domain/index.ts";
 import {
   type CapturedBarcode,
@@ -37,6 +38,15 @@ function identityKey(
   symbology: BarcodeObservationDraft["symbology"],
 ): string {
   return classifyAndNormalizeBarcode({ rawValue, symbology }).id;
+}
+
+function urlHostHint(productUrl: string | undefined): string | undefined {
+  if (!productUrl) return undefined;
+  try {
+    return new URL(productUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    return undefined;
+  }
 }
 
 export function BarcodeField({
@@ -100,11 +110,15 @@ export function BarcodeField({
           setMessage("This record already has the maximum number of barcodes.");
           return;
         }
+        const isUrl = normalizeProductUrl(item.rawValue) !== null;
         additions.push({
           rawValue: item.rawValue,
-          symbology: item.symbology,
+          symbology: isUrl && item.symbology === "unknown"
+            ? "url"
+            : item.symbology,
           captureOrigin: manual ? "manual" : "camera",
           capturedAt,
+          ...(isUrl ? { productUrl: item.rawValue } : {}),
         });
       }
 
@@ -192,6 +206,7 @@ export function BarcodeField({
                   <Stack gap={2}>
                     <TextField
                       label="Enter barcode"
+                      description="Barcode, product URL, or store article number"
                       value={entry}
                       autoComplete="off"
                       spellCheck={false}
@@ -231,10 +246,16 @@ export function BarcodeField({
                             const label =
                               (obs.id ? productLabels?.[obs.id] : undefined) ??
                                 productLabels?.[obs.rawValue];
+                            const hostHint = obs.productUrl &&
+                                obs.productUrl !== obs.rawValue
+                              ? urlHostHint(obs.productUrl)
+                              : undefined;
                             return (
                               <li key={obs.id ?? `${obs.rawValue}-${index}`}>
                                 <span>
+                                  {obs.fieldName ? `${obs.fieldName}: ` : ""}
                                   {obs.rawValue}
+                                  {hostHint ? ` (${hostHint})` : ""}
                                   {label ? ` · ${label}` : ""}
                                 </span>
                                 <IconButton

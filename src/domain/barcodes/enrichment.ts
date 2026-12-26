@@ -37,6 +37,7 @@ export function getProductFieldValue(
     return product.attributes?.[key];
   }
   if (field === "name") return product.name;
+  if (field === "standardizedName") return product.standardizedName;
   if (field === "brand") return product.brand;
   if (field === "variant") return product.variant;
   if (field === "productType") return product.productType;
@@ -51,6 +52,7 @@ export function normalizeRequestedFieldName(field: string): string {
   const trimmed = field.trim();
   const coreSet = new Set([
     "name",
+    "standardizedName",
     "brand",
     "variant",
     "productType",
@@ -90,9 +92,14 @@ export function computePurchaseContextFingerprint(input: {
         .map((assoc) => input.linesById.get(assoc.targetId)?.description ?? "")
         .sort()
         .join(",");
-      return `${obs.rawValue}|${obs.symbology}|${
-        obs.note ?? ""
-      }|${ownerLabel}|${linkedLines}`;
+      const refs = (obs.externalReferences ?? [])
+        .map((r) => `${r.kind}:${r.scope ?? ""}:${r.value}`)
+        .sort()
+        .join(",");
+      const meta = obs.metadata ? JSON.stringify(obs.metadata) : "";
+      return `${obs.rawValue}|${obs.symbology}|${obs.productUrl ?? ""}|${
+        obs.fieldName ?? ""
+      }|${refs}|${meta}|${obs.note ?? ""}|${ownerLabel}|${linkedLines}`;
     })
     .sort();
   return stableHashHex(parts.join("\n"), 20);
@@ -316,7 +323,9 @@ export type EnrichmentCandidateSummary = {
   readonly productSummary?: {
     readonly id: string;
     readonly name?: string;
+    readonly standardizedName?: string;
     readonly brand?: string;
+    readonly manufacturer?: string;
     readonly variant?: string;
     readonly productType?: string;
   };
@@ -329,6 +338,15 @@ export type EnrichmentCandidateSummary = {
   readonly spendingByCurrency: Readonly<Record<string, string>>;
   readonly merchants: readonly string[];
   readonly rawValues: readonly string[];
+  readonly productUrls?: readonly string[];
+  readonly fieldNames?: readonly string[];
+  readonly externalReferences?: readonly {
+    readonly kind: string;
+    readonly value: string;
+    readonly scope?: string;
+    readonly fieldName?: string;
+    readonly url?: string;
+  }[];
   readonly evidenceFingerprint: string;
 };
 
@@ -426,15 +444,55 @@ export function discoverEnrichmentCandidates(
     const projectIdSet = new Set<string>();
     const merchantSet = new Set<string>();
     const rawValueSet = new Set<string>();
+    const productUrlSet = new Set<string>();
+    const fieldNameSet = new Set<string>();
+    const refByKey = new Map<
+      string,
+      {
+        readonly kind: string;
+        readonly value: string;
+        readonly scope?: string;
+        readonly fieldName?: string;
+        readonly url?: string;
+      }
+    >();
     const countedSpendKeys = new Set<string>();
     const spendByCurrency: Record<string, string> = {};
     let firstDate: string | undefined;
     let lastDate: string | undefined;
 
+    if (identifier.fieldName) fieldNameSet.add(identifier.fieldName);
+    for (const ref of product?.externalReferences ?? []) {
+      if (ref.kind === "product_url") productUrlSet.add(ref.value);
+      if (ref.url) productUrlSet.add(ref.url);
+      if (ref.fieldName) fieldNameSet.add(ref.fieldName);
+      refByKey.set(`${ref.kind}\u0000${ref.scope ?? ""}\u0000${ref.value}`, {
+        kind: ref.kind,
+        value: ref.value,
+        ...(ref.scope === undefined ? {} : { scope: ref.scope }),
+        ...(ref.fieldName === undefined ? {} : { fieldName: ref.fieldName }),
+        ...(ref.url === undefined ? {} : { url: ref.url }),
+      });
+    }
+
     for (const obs of matchedObs) {
       purchaseKeys.add(`${obs.ownerType}:${obs.ownerId}`);
       projectIdSet.add(obs.projectId);
       rawValueSet.add(obs.rawValue);
+      if (obs.productUrl) productUrlSet.add(obs.productUrl);
+      if (obs.fieldName) fieldNameSet.add(obs.fieldName);
+      for (const ref of obs.externalReferences ?? []) {
+        if (ref.kind === "product_url") productUrlSet.add(ref.value);
+        if (ref.url) productUrlSet.add(ref.url);
+        if (ref.fieldName) fieldNameSet.add(ref.fieldName);
+        refByKey.set(`${ref.kind}\u0000${ref.scope ?? ""}\u0000${ref.value}`, {
+          kind: ref.kind,
+          value: ref.value,
+          ...(ref.scope === undefined ? {} : { scope: ref.scope }),
+          ...(ref.fieldName === undefined ? {} : { fieldName: ref.fieldName }),
+          ...(ref.url === undefined ? {} : { url: ref.url }),
+        });
+      }
       if (obs.ownerType === "receipt") {
         const receipt = receiptsById.get(obs.ownerId);
         if (receipt) {
@@ -476,7 +534,13 @@ export function discoverEnrichmentCandidates(
         productSummary: {
           id: product.id,
           ...(product.name === undefined ? {} : { name: product.name }),
+          ...(product.standardizedName === undefined
+            ? {}
+            : { standardizedName: product.standardizedName }),
           ...(product.brand === undefined ? {} : { brand: product.brand }),
+          ...(product.manufacturer === undefined
+            ? {}
+            : { manufacturer: product.manufacturer }),
           ...(product.variant === undefined
             ? {}
             : { variant: product.variant }),
@@ -494,6 +558,15 @@ export function discoverEnrichmentCandidates(
       spendingByCurrency: spendByCurrency,
       merchants: [...merchantSet].sort().slice(0, 10),
       rawValues: [...rawValueSet].sort().slice(0, 10),
+      ...(productUrlSet.size === 0
+        ? {}
+        : { productUrls: [...productUrlSet].sort().slice(0, 10) }),
+      ...(fieldNameSet.size === 0
+        ? {}
+        : { fieldNames: [...fieldNameSet].sort().slice(0, 10) }),
+      ...(refByKey.size === 0
+        ? {}
+        : { externalReferences: [...refByKey.values()].slice(0, 16) }),
       evidenceFingerprint,
     });
   }

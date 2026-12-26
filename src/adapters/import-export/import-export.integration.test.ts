@@ -652,3 +652,98 @@ test("import-export adapter: legacy dataset without barcode arrays imports clean
   assertEquals(restored.productIdentifiers, []);
   assertEquals(restored.products, []);
 });
+
+test("import-export adapter: unknown future fields and custom open tokens survive backup export and restore", async () => {
+  const now = "2026-12-20T10:00:00.000Z";
+  const base = expenseDataset("-50");
+  const forwardDataset: PortableDataset = {
+    ...base,
+    productIdentifiers: [
+      {
+        schemaVersion: 1,
+        type: "product-identifier",
+        id: "pid-custom-1",
+        kind: "swedish_plu",
+        scope: "retailer:ica",
+        normalizedValue: "4011",
+        displayValue: "4011",
+        fieldName: "plu",
+        productId: "prod-custom-1",
+        futureIdentExtra: "kept",
+      } as PortableDataset["productIdentifiers"][number],
+    ],
+    products: [
+      {
+        schemaVersion: 1,
+        type: "product",
+        id: "prod-custom-1",
+        standardizedName: "Ekologisk banan",
+        manufacturer: "Exempel Odling",
+        package: {
+          netContent: "1",
+          unit: "tub",
+          futurePkgExtra: 42,
+        } as PortableDataset["products"][number]["package"],
+        externalReferences: [
+          {
+            kind: "product_url",
+            value: "https://handla.ica.se/produkt/banan-4011",
+            scope: "host:handla.ica.se",
+            fieldName: "artikelnummer",
+            futureRefExtra: true,
+          } as NonNullable<
+            PortableDataset["products"][number]["externalReferences"]
+          >[number],
+        ],
+        fieldMeta: {},
+        createdAt: now,
+        updatedAt: now,
+        futureProductExtra: ["a", "b"],
+      } as PortableDataset["products"][number],
+    ],
+    barcodeObservations: [
+      {
+        schemaVersion: 1,
+        type: "barcode-observation",
+        id: "bobs-custom-1",
+        projectId: "project-main",
+        ownerType: "expense",
+        ownerId: base.expenses[0]!.id,
+        rawValue: "4011",
+        symbology: "aztec",
+        identifierId: "pid-custom-1",
+        captureOrigin: "web_share",
+        productUrl: "https://handla.ica.se/produkt/banan-4011",
+        fieldName: "plu",
+        capturedAt: now,
+        futureObsExtra: { source: "scanner-v3" },
+      } as PortableDataset["barcodeObservations"][number],
+    ],
+  };
+
+  const sourceDeps = dependencies();
+  await sourceDeps.local.transaction("readwrite", async (tx) => {
+    for (const entry of datasetEntries(forwardDataset)) {
+      await tx.put("records", entry.key, entry.value);
+    }
+  });
+  const exported = await createImportExportAdapter(sourceDeps).exportDocument();
+  const targetDeps = dependencies();
+  const targetAdapter = createImportExportAdapter(targetDeps);
+  await targetAdapter.commitImport({
+    document: exported.document,
+    mode: "replace",
+    driveConfigured: false,
+    online: false,
+  });
+
+  const { expect } = await import("vitest");
+  const restored = (await targetAdapter.exportDocument()).document.dataset;
+  expect(restored.productIdentifiers).toEqual(
+    forwardDataset.productIdentifiers,
+  );
+  expect(restored.products).toEqual(forwardDataset.products);
+  expect(restored.barcodeObservations).toEqual(
+    forwardDataset.barcodeObservations,
+  );
+});

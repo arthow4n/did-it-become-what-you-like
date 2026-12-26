@@ -305,16 +305,13 @@ function normalizedDraft(
     ...(review.parent.time === undefined ? {} : { time: review.parent.time }),
     ...(review.parent.barcodeObservations?.length
       ? {
-        barcodeObservations: review.parent.barcodeObservations.map((obs) => ({
-          ...(obs.id === undefined ? {} : { id: obs.id }),
-          rawValue: obs.rawValue,
-          symbology: obs.symbology,
-          captureOrigin: obs.captureOrigin,
-          ...(obs.capturedAt === undefined
-            ? {}
-            : { capturedAt: obs.capturedAt }),
-          ...(obs.note === undefined ? {} : { note: obs.note }),
-        })),
+        barcodeObservations: review.parent.barcodeObservations.map((obs) => {
+          const entry: Record<string, unknown> = {};
+          for (const [key, value] of Object.entries(obs)) {
+            if (value !== undefined) entry[key] = value;
+          }
+          return entry as typeof obs;
+        }),
       }
       : {}),
     ...(review.parent.merchant === undefined ||

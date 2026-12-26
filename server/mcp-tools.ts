@@ -1,6 +1,5 @@
 import { z } from "zod";
 import {
-  buildProductIdentifier,
   classifyAndNormalizeBarcode,
   matchesBarcodeQuery,
 } from "../src/domain/barcodes/index.ts";
@@ -27,20 +26,16 @@ import {
   BarcodeAssociationRelationshipSchema,
   BarcodeAssociationSchema,
   type BarcodeObservation,
-  BarcodeObservationSchema,
   BarcodeRawValueSchema,
-  BarcodeScopeSchema,
-  BarcodeSymbologySchema,
   CalendarDateSchema,
   CanonicalDecimalSchema,
   CurrencyCodeSchema,
   CURRENT_SCHEMA_VERSION,
   ExpenseSchema,
-  InstantSchema,
+  KNOWN_ASSOCIATION_RELATIONSHIPS,
   NonEmptyTextSchema,
   type Product,
   type ProductIdentifier,
-  ProductIdentifierKindSchema,
   type ReceiptAdjustment,
   type ReceiptPurchaseLine,
   StableIdSchema,
@@ -48,9 +43,14 @@ import {
   UNCATEGORIZED_CATEGORY_ID,
 } from "../src/domain/schema/index.ts";
 import {
+  BaseObservationInputZodFields,
   executeMcpBarcodeTool,
   isBarcodeMcpTool,
   MCP_BARCODE_TOOLS,
+  OBSERVATION_JSON_PROPERTIES,
+  refineObservationHasIdentifier,
+  resolveIdentifierFromInput,
+  resolveObservationInput,
 } from "./mcp-barcode-tools.ts";
 import type { McpDriveState } from "./mcp-drive.ts";
 import type { McpInboxRow, McpStore } from "./mcp-store.ts";
@@ -67,41 +67,10 @@ export type McpToolDefinition = {
   };
 };
 
-const SYMBOLOGY_ENUM = [
-  "ean_13",
-  "ean_8",
-  "upc_a",
-  "upc_e",
-  "gtin_14",
-  "itf",
-  "code_128",
-  "code_39",
-  "code_93",
-  "codabar",
-  "qr_code",
-  "data_matrix",
-  "gs1_databar",
-  "pdf417",
-  "unknown",
-];
-
-const IDENTIFIER_KIND_ENUM = [
-  "gtin",
-  "restricted_circulation",
-  "retailer_specific",
-  "gs1_complex",
-  "opaque",
-];
-
-const RELATIONSHIP_ENUM = [
-  "exact_item",
-  "bundle_component",
-  "multipack",
-  "deposit",
-  "discount_target",
-  "partial_match",
-  "other",
-];
+const RELATIONSHIP_DESCRIPTION =
+  `Optional lower_snake_case relationship token. Known values: ${
+    KNOWN_ASSOCIATION_RELATIONSHIPS.join(", ")
+  }. Custom future tokens are accepted and preserved.`;
 
 const PENDING_OP_TYPE_ENUM = [
   "add_expense",
@@ -117,7 +86,7 @@ function barcodesInputDescription(description: string) {
     type: "array",
     description,
     maxItems: 200,
-    items: { type: "string", minLength: 1, maxLength: 256 },
+    items: { type: "string", minLength: 1, maxLength: 2048 },
   };
 }
 
@@ -199,7 +168,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         barcode: {
           type: "string",
           description:
-            "Match barcode observation raw value or equivalent global GTIN format. Receipt-level matches return distinct rows without splitting amounts.",
+            "Match barcode raw value, equivalent global GTIN, canonicalized product URL, or retailer/article number (including externalReferences on observations). Receipt-level matches return distinct rows without splitting amounts.",
         },
         identifierId: {
           type: "string",
@@ -342,24 +311,18 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           description: "Optional expense description.",
         },
         barcodes: barcodesInputDescription(
-          "Shorthand barcode strings for this expense (leading zeros preserved). Creates barcode observations owned by the expense.",
+          "Shorthand barcode, product URL, or article reference strings for this expense (leading zeros preserved). Creates observations owned by the expense.",
         ),
         barcodeObservations: {
           type: "array",
           maxItems: 100,
           description:
-            "Structured barcode observations preserving rawValue, symbology, scope, kind, and optional note.",
+            "Structured observations supporting barcodes (rawValue), product URLs (productUrl), Swedish/retailer article numbers (articleNumber + fieldName), externalReferences, and extensible metadata.",
           items: {
             type: "object",
             properties: {
-              rawValue: { type: "string", minLength: 1, maxLength: 256 },
-              symbology: { type: "string", enum: SYMBOLOGY_ENUM },
-              scope: { type: "string" },
-              kind: { type: "string", enum: IDENTIFIER_KIND_ENUM },
-              note: { type: "string", maxLength: 500 },
-              capturedAt: { type: "string" },
+              ...OBSERVATION_JSON_PROPERTIES,
             },
-            required: ["rawValue"],
             additionalProperties: false,
           },
         },
@@ -382,7 +345,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "add_receipt",
     description:
-      "Queue a multi-line receipt atomically into the inbox (parent + purchase lines + optional discounts/deposits/adjustments + optional receipt-level barcode observations and line associations). Purchase lines are normalized to negative outflows. Adjustment amounts keep their sign: positive for discounts/refunds/returns, negative for bottle-deposit charges or fees.",
+      "Queue a multi-line receipt atomically into the inbox (parent + purchase lines + optional discounts/deposits/adjustments + optional receipt-level barcode/URL/article observations and line associations). Purchase lines are normalized to negative outflows. Adjustment amounts keep their sign: positive for discounts/refunds/returns, negative for bottle-deposit charges or fees.",
     inputSchema: {
       type: "object",
       properties: {
@@ -407,22 +370,17 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
             "Optional printed receipt total as a decimal string. Defaults to the sum of all lines.",
         },
         barcodes: barcodesInputDescription(
-          "Shorthand unassigned receipt-level barcode strings. Leading zeros are preserved.",
+          "Shorthand unassigned receipt-level barcode, product URL, or article reference strings. Leading zeros are preserved.",
         ),
         barcodeObservations: {
           type: "array",
           maxItems: 200,
           description:
-            "Structured receipt-level barcode observations with optional 0-based purchaseLineIndexes/adjustmentIndexes references for atomic associations.",
+            "Structured receipt-level observations (barcodes, productUrl, articleNumber, fieldName, externalReferences, metadata) with optional 0-based purchaseLineIndexes/adjustmentIndexes references for atomic associations.",
           items: {
             type: "object",
             properties: {
-              rawValue: { type: "string", minLength: 1, maxLength: 256 },
-              symbology: { type: "string", enum: SYMBOLOGY_ENUM },
-              scope: { type: "string" },
-              kind: { type: "string", enum: IDENTIFIER_KIND_ENUM },
-              note: { type: "string", maxLength: 500 },
-              capturedAt: { type: "string" },
+              ...OBSERVATION_JSON_PROPERTIES,
               purchaseLineIndexes: {
                 type: "array",
                 maxItems: 50,
@@ -433,12 +391,14 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
                 maxItems: 50,
                 items: { type: "integer", minimum: 0 },
               },
-              relationshipType: { type: "string", enum: RELATIONSHIP_ENUM },
+              relationshipType: {
+                type: "string",
+                description: RELATIONSHIP_DESCRIPTION,
+              },
               quantity: { type: "string" },
               allocatedAmount: { type: "string" },
               allocatedCurrency: { type: "string" },
             },
-            required: ["rawValue"],
             additionalProperties: false,
           },
         },
@@ -620,28 +580,18 @@ const SpendingSummaryInputSchema = z.object({
 }).strict();
 
 const ExpenseBarcodeObservationInputSchema = z.object({
-  rawValue: BarcodeRawValueSchema,
-  symbology: BarcodeSymbologySchema.optional(),
-  scope: BarcodeScopeSchema.optional(),
-  kind: ProductIdentifierKindSchema.optional(),
-  note: z.string().trim().min(1).max(500).optional(),
-  capturedAt: InstantSchema.optional(),
-}).strict();
+  ...BaseObservationInputZodFields,
+}).strict().superRefine(refineObservationHasIdentifier);
 
 const ReceiptBarcodeObservationInputSchema = z.object({
-  rawValue: BarcodeRawValueSchema,
-  symbology: BarcodeSymbologySchema.optional(),
-  scope: BarcodeScopeSchema.optional(),
-  kind: ProductIdentifierKindSchema.optional(),
-  note: z.string().trim().min(1).max(500).optional(),
-  capturedAt: InstantSchema.optional(),
+  ...BaseObservationInputZodFields,
   purchaseLineIndexes: z.array(z.number().int().min(0)).max(50).optional(),
   adjustmentIndexes: z.array(z.number().int().min(0)).max(50).optional(),
   relationshipType: BarcodeAssociationRelationshipSchema.optional(),
   quantity: CanonicalDecimalSchema.optional(),
   allocatedAmount: CanonicalDecimalSchema.optional(),
   allocatedCurrency: CurrencyCodeSchema.optional(),
-}).strict();
+}).strict().superRefine(refineObservationHasIdentifier);
 
 const AddExpenseInputSchema = z.object({
   projectId: StableIdSchema,
@@ -889,11 +839,17 @@ function summarizeProductLightweight(product: Product) {
   return {
     id: product.id,
     ...(product.name === undefined ? {} : { name: product.name }),
+    ...(product.standardizedName === undefined
+      ? {}
+      : { standardizedName: product.standardizedName }),
     ...(product.brand === undefined ? {} : { brand: product.brand }),
     ...(product.variant === undefined ? {} : { variant: product.variant }),
     ...(product.productType === undefined
       ? {}
       : { productType: product.productType }),
+    ...(product.manufacturer === undefined
+      ? {}
+      : { manufacturer: product.manufacturer }),
     ...(product.package === undefined ? {} : { package: product.package }),
   };
 }
@@ -1167,19 +1123,25 @@ export async function executeMcpTool(
           ).values(),
         ];
         if (includeBarcodes) {
-          row.barcodeObservations = info.direct.map((obs) => ({
+          const formatObsRow = (obs: BarcodeObservation) => ({
             id: obs.id,
             rawValue: obs.rawValue,
             symbology: obs.symbology,
             identifierId: obs.identifierId,
-          }));
+            ...(obs.productUrl === undefined
+              ? {}
+              : { productUrl: obs.productUrl }),
+            ...(obs.fieldName === undefined
+              ? {}
+              : { fieldName: obs.fieldName }),
+            ...(obs.externalReferences === undefined
+              ? {}
+              : { externalReferences: obs.externalReferences }),
+            ...(obs.metadata === undefined ? {} : { metadata: obs.metadata }),
+          });
+          row.barcodeObservations = info.direct.map(formatObsRow);
           if (item.receiptId) {
-            row.receiptBarcodeObservations = info.receipt.map((obs) => ({
-              id: obs.id,
-              rawValue: obs.rawValue,
-              symbology: obs.symbology,
-              identifierId: obs.identifierId,
-            }));
+            row.receiptBarcodeObservations = info.receipt.map(formatObsRow);
             row.associations = info.associations.map((assoc) => ({
               id: assoc.id,
               observationId: assoc.observationId,
@@ -1310,11 +1272,7 @@ export async function executeMcpTool(
           }).id
         ),
         ...(input.barcodeObservations ?? []).map((obs) =>
-          classifyAndNormalizeBarcode({
-            rawValue: obs.rawValue,
-            symbology: obs.symbology ?? "unknown",
-            merchant: input.merchant,
-          }).id
+          resolveIdentifierFromInput(obs, input.merchant).identifier.id
         ),
       ]),
     ].sort();
@@ -1395,48 +1353,33 @@ export async function executeMcpTool(
     const identifiersMap = new Map<string, ProductIdentifier>();
     const observations: BarcodeObservation[] = [];
     for (const rawValue of input.barcodes ?? []) {
-      const ident = buildProductIdentifier({
-        rawValue,
-        merchant: input.merchant,
-      });
-      identifiersMap.set(ident.id, ident);
-      observations.push(BarcodeObservationSchema.parse({
-        schemaVersion: CURRENT_SCHEMA_VERSION,
-        type: "barcode-observation",
-        id: ctx.randomId("bobs"),
-        projectId: project.id,
-        ownerType: "expense",
-        ownerId: expenseId,
-        rawValue,
-        symbology: "unknown",
-        identifierId: ident.id,
-        captureOrigin: "mcp",
-        capturedAt: nowIso,
-      }));
+      const { identifier, observation } = resolveObservationInput(
+        { rawValue },
+        {
+          observationId: ctx.randomId("bobs"),
+          projectId: project.id,
+          ownerType: "expense",
+          ownerId: expenseId,
+          merchant: input.merchant,
+          captureOrigin: "mcp",
+          defaultCapturedAt: nowIso,
+        },
+      );
+      identifiersMap.set(identifier.id, identifier);
+      observations.push(observation);
     }
     for (const obsInput of input.barcodeObservations ?? []) {
-      const ident = buildProductIdentifier({
-        rawValue: obsInput.rawValue,
-        symbology: obsInput.symbology,
-        scope: obsInput.scope,
-        kind: obsInput.kind,
-        merchant: input.merchant,
-      });
-      identifiersMap.set(ident.id, ident);
-      observations.push(BarcodeObservationSchema.parse({
-        schemaVersion: CURRENT_SCHEMA_VERSION,
-        type: "barcode-observation",
-        id: ctx.randomId("bobs"),
+      const { identifier, observation } = resolveObservationInput(obsInput, {
+        observationId: ctx.randomId("bobs"),
         projectId: project.id,
         ownerType: "expense",
         ownerId: expenseId,
-        rawValue: obsInput.rawValue,
-        symbology: obsInput.symbology ?? "unknown",
-        identifierId: ident.id,
+        merchant: input.merchant,
         captureOrigin: "mcp",
-        capturedAt: obsInput.capturedAt ?? nowIso,
-        ...(obsInput.note === undefined ? {} : { note: obsInput.note }),
-      }));
+        defaultCapturedAt: nowIso,
+      });
+      identifiersMap.set(identifier.id, identifier);
+      observations.push(observation);
     }
 
     const op = McpInboxOperationSchema.parse({
@@ -1586,56 +1529,48 @@ export async function executeMcpTool(
       associations.push(assoc);
     };
 
-    // Shorthand unassigned receipt-level barcodes
+    // Shorthand unassigned receipt-level barcodes/URLs/article numbers
     for (const rawValue of input.barcodes ?? []) {
-      const ident = buildProductIdentifier({
-        rawValue,
-        merchant: input.merchant,
-      });
-      identifiersMap.set(ident.id, ident);
-      observations.push(BarcodeObservationSchema.parse({
-        schemaVersion: CURRENT_SCHEMA_VERSION,
-        type: "barcode-observation",
-        id: ctx.randomId("bobs"),
-        projectId: project.id,
-        ownerType: "receipt",
-        ownerId: receiptId,
-        rawValue,
-        symbology: "unknown",
-        identifierId: ident.id,
-        captureOrigin: "mcp",
-        capturedAt: nowIso,
-      }));
+      const { identifier, observation } = resolveObservationInput(
+        { rawValue },
+        {
+          observationId: ctx.randomId("bobs"),
+          projectId: project.id,
+          ownerType: "receipt",
+          ownerId: receiptId,
+          merchant: input.merchant,
+          captureOrigin: "mcp",
+          defaultCapturedAt: nowIso,
+        },
+      );
+      identifiersMap.set(identifier.id, identifier);
+      observations.push(observation);
     }
 
     // Shorthand purchaseLines[].barcodes -> receipt-owned observation + line association
     for (const [lineIndex, lineInput] of input.purchaseLines.entries()) {
       const targetLine = purchaseLines[lineIndex]!;
       for (const rawValue of lineInput.barcodes ?? []) {
-        const ident = buildProductIdentifier({
-          rawValue,
-          merchant: input.merchant,
-        });
-        identifiersMap.set(ident.id, ident);
         const obsId = ctx.randomId("bobs");
-        observations.push(BarcodeObservationSchema.parse({
-          schemaVersion: CURRENT_SCHEMA_VERSION,
-          type: "barcode-observation",
-          id: obsId,
-          projectId: project.id,
-          ownerType: "receipt",
-          ownerId: receiptId,
-          rawValue,
-          symbology: "unknown",
-          identifierId: ident.id,
-          captureOrigin: "mcp",
-          capturedAt: nowIso,
-          associationReview: AssociationReviewSchema.parse({
-            status: "completed",
-            reviewedAt: nowIso,
-            reviewedBy: "mcp",
-          }),
-        }));
+        const { identifier, observation } = resolveObservationInput(
+          { rawValue },
+          {
+            observationId: obsId,
+            projectId: project.id,
+            ownerType: "receipt",
+            ownerId: receiptId,
+            merchant: input.merchant,
+            captureOrigin: "mcp",
+            defaultCapturedAt: nowIso,
+            associationReview: AssociationReviewSchema.parse({
+              status: "completed",
+              reviewedAt: nowIso,
+              reviewedBy: "mcp",
+            }),
+          },
+        );
+        identifiersMap.set(identifier.id, identifier);
+        observations.push(observation);
         addAssociationUnique(BarcodeAssociationSchema.parse({
           schemaVersion: CURRENT_SCHEMA_VERSION,
           type: "barcode-association",
@@ -1657,14 +1592,6 @@ export async function executeMcpTool(
     for (
       const [obsIndex, obsInput] of (input.barcodeObservations ?? []).entries()
     ) {
-      const ident = buildProductIdentifier({
-        rawValue: obsInput.rawValue,
-        symbology: obsInput.symbology,
-        scope: obsInput.scope,
-        kind: obsInput.kind,
-        merchant: input.merchant,
-      });
-      identifiersMap.set(ident.id, ident);
       const obsId = ctx.randomId("bobs");
       const targetPurchaseIndexes = obsInput.purchaseLineIndexes ?? [];
       const targetAdjIndexes = obsInput.adjustmentIndexes ?? [];
@@ -1684,19 +1611,14 @@ export async function executeMcpTool(
       }
       const hasLinks = targetPurchaseIndexes.length > 0 ||
         targetAdjIndexes.length > 0;
-      observations.push(BarcodeObservationSchema.parse({
-        schemaVersion: CURRENT_SCHEMA_VERSION,
-        type: "barcode-observation",
-        id: obsId,
+      const { identifier, observation } = resolveObservationInput(obsInput, {
+        observationId: obsId,
         projectId: project.id,
         ownerType: "receipt",
         ownerId: receiptId,
-        rawValue: obsInput.rawValue,
-        symbology: obsInput.symbology ?? "unknown",
-        identifierId: ident.id,
+        merchant: input.merchant,
         captureOrigin: "mcp",
-        capturedAt: obsInput.capturedAt ?? nowIso,
-        ...(obsInput.note === undefined ? {} : { note: obsInput.note }),
+        defaultCapturedAt: nowIso,
         ...(hasLinks
           ? {
             associationReview: AssociationReviewSchema.parse({
@@ -1706,7 +1628,9 @@ export async function executeMcpTool(
             }),
           }
           : {}),
-      }));
+      });
+      identifiersMap.set(identifier.id, identifier);
+      observations.push(observation);
       for (const pIndex of targetPurchaseIndexes) {
         const line = purchaseLines[pIndex]!;
         addAssociationUnique(BarcodeAssociationSchema.parse({

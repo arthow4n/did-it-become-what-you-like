@@ -316,13 +316,14 @@ export const McpProductFieldMetaInputSchema = z.object({
 
 export const McpProductMetadataPatchSchema = z.object({
   name: NonEmptyTextSchema.max(300).optional(),
+  standardizedName: NonEmptyTextSchema.max(300).optional(),
   brand: NonEmptyTextSchema.max(200).optional(),
   variant: NonEmptyTextSchema.max(200).optional(),
   productType: NonEmptyTextSchema.max(200).optional(),
   manufacturer: NonEmptyTextSchema.max(200).optional(),
   modelNumber: NonEmptyTextSchema.max(200).optional(),
   package: ProductPackageSchema.optional(),
-  externalReferences: z.array(ProductExternalReferenceSchema).max(32)
+  externalReferences: z.array(ProductExternalReferenceSchema).max(64)
     .optional(),
   attributes: z.record(
     z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),

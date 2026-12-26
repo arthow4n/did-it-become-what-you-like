@@ -10,7 +10,10 @@ import {
   ReceiptPurchaseLineSchema,
   UNCATEGORIZED_CATEGORY_ID,
 } from "../schema/index.ts";
-import { buildProductIdentifier } from "../barcodes/normalize.ts";
+import {
+  buildProductIdentifier,
+  normalizeProductUrl,
+} from "../barcodes/normalize.ts";
 import type { OrganizationStore } from "../organization.ts";
 import {
   type ReceiptCommitRequest,
@@ -153,28 +156,56 @@ export function createReceiptCommitService(
             throw new ReceiptDomainError("conflict");
           }
           used.add(obsId);
+          const {
+            id: _draftId,
+            kind,
+            scope,
+            productUrl: draftProductUrl,
+            fieldName,
+            externalReferences,
+            metadata,
+            note,
+            capturedAt,
+            rawValue,
+            symbology,
+            captureOrigin,
+            ...extraDraftFields
+          } = draftObs;
+          const autoProductUrl = draftProductUrl ??
+            (normalizeProductUrl(rawValue) !== null ? rawValue : undefined);
           const identifier = buildProductIdentifier({
-            rawValue: draftObs.rawValue,
-            symbology: draftObs.symbology,
+            rawValue,
+            symbology,
+            kind,
+            scope,
             merchant: receipt.merchant,
+            ...(fieldName === undefined ? {} : { fieldName }),
+            ...(metadata === undefined ? {} : { metadata }),
           });
           if (!knownIdentifierIds.has(identifier.id)) {
             knownIdentifierIds.add(identifier.id);
             identifiersToPut.push(identifier);
           }
           barcodeObservations.push(BarcodeObservationSchema.parse({
+            ...extraDraftFields,
             schemaVersion: CURRENT_SCHEMA_VERSION,
             type: "barcode-observation",
             id: obsId,
             projectId: project.id,
             ownerType: "receipt",
             ownerId: receipt.id,
-            rawValue: draftObs.rawValue,
-            symbology: draftObs.symbology,
+            rawValue,
+            symbology,
             identifierId: identifier.id,
-            captureOrigin: draftObs.captureOrigin,
-            capturedAt: draftObs.capturedAt ?? committedAt,
-            ...(draftObs.note === undefined ? {} : { note: draftObs.note }),
+            captureOrigin,
+            capturedAt: capturedAt ?? committedAt,
+            ...(autoProductUrl === undefined
+              ? {}
+              : { productUrl: autoProductUrl }),
+            ...(fieldName === undefined ? {} : { fieldName }),
+            ...(externalReferences === undefined ? {} : { externalReferences }),
+            ...(metadata === undefined ? {} : { metadata }),
+            ...(note === undefined ? {} : { note }),
           }));
         }
 

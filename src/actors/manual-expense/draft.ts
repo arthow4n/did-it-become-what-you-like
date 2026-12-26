@@ -162,6 +162,12 @@ export function observationDraftsFromRecords(
     symbology: obs.symbology,
     captureOrigin: obs.captureOrigin,
     ...(obs.capturedAt === undefined ? {} : { capturedAt: obs.capturedAt }),
+    ...(obs.productUrl === undefined ? {} : { productUrl: obs.productUrl }),
+    ...(obs.fieldName === undefined ? {} : { fieldName: obs.fieldName }),
+    ...(obs.externalReferences === undefined
+      ? {}
+      : { externalReferences: obs.externalReferences }),
+    ...(obs.metadata === undefined ? {} : { metadata: obs.metadata }),
     ...(obs.note === undefined ? {} : { note: obs.note }),
   }));
 }

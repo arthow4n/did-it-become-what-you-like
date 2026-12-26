@@ -14,6 +14,7 @@ import {
   CURRENT_SCHEMA_VERSION,
   type Expense,
   ExpenseSchema,
+  normalizeProductUrl,
   PortableSettingsSchema,
   ProductIdentifierSchema,
   ProductSchema,
@@ -119,7 +120,8 @@ async function readExpenseObservationsAndLabels(
       ? products.get(identifier.productId)
       : undefined;
     if (!product) continue;
-    const label = [product.brand, product.name].filter(Boolean).join(" · ");
+    const label = [product.brand, product.standardizedName ?? product.name]
+      .filter(Boolean).join(" · ");
     if (label) productLabels[obs.id] = label;
   }
   return { observations, productLabels };
@@ -407,36 +409,81 @@ export async function commitExpense(
       const timestamp = clock.now();
       const keptIds = new Set<string>();
       for (const draftObs of draft.barcodeObservations ?? []) {
+        const {
+          id: _draftId,
+          kind,
+          scope,
+          productUrl: draftProductUrl,
+          fieldName,
+          externalReferences,
+          metadata,
+          note,
+          capturedAt,
+          rawValue,
+          symbology,
+          captureOrigin,
+          ...extraDraftFields
+        } = draftObs;
+        const autoProductUrl = draftProductUrl ??
+          (normalizeProductUrl(rawValue) !== null ? rawValue : undefined);
         const prior = draftObs.id
           ? existingObsById.get(draftObs.id)
           : undefined;
         if (prior) {
           keptIds.add(prior.id);
-          const rawChanged = prior.rawValue !== draftObs.rawValue ||
-            prior.symbology !== draftObs.symbology;
+          const rawChanged = prior.rawValue !== rawValue ||
+            prior.symbology !== symbology ||
+            kind !== undefined ||
+            scope !== undefined;
           const identifier = rawChanged
             ? buildProductIdentifier({
-              rawValue: draftObs.rawValue,
-              symbology: draftObs.symbology,
+              rawValue,
+              symbology,
+              kind,
+              scope,
               merchant: expense.merchant,
+              ...(fieldName === undefined ? {} : { fieldName }),
+              ...(metadata === undefined ? {} : { metadata }),
             })
             : undefined;
           if (identifier && !knownIdentifierIds.has(identifier.id)) {
             knownIdentifierIds.add(identifier.id);
             await tx.put("records", identifier.id, asJsonValue(identifier));
           }
-          const noteChanged = (prior.note ?? undefined) !==
-            (draftObs.note ?? undefined);
+          const noteChanged = (prior.note ?? undefined) !== (note ?? undefined);
+          const urlChanged = (prior.productUrl ?? undefined) !==
+            (autoProductUrl ?? undefined);
+          const fieldNameChanged = (prior.fieldName ?? undefined) !==
+            (fieldName ?? undefined);
+          const refsChanged = JSON.stringify(prior.externalReferences ?? []) !==
+            JSON.stringify(externalReferences ?? []);
+          const metaChanged = JSON.stringify(prior.metadata ?? {}) !==
+            JSON.stringify(metadata ?? {});
           const projectChanged = prior.projectId !== expense.projectId;
-          if (rawChanged || noteChanged || projectChanged) {
-            const updated = BarcodeObservationSchema.parse({
+          if (
+            rawChanged || noteChanged || urlChanged || fieldNameChanged ||
+            refsChanged || metaChanged || projectChanged
+          ) {
+            const nextObs: Record<string, unknown> = {
               ...prior,
+              ...extraDraftFields,
               projectId: expense.projectId,
-              rawValue: draftObs.rawValue,
-              symbology: draftObs.symbology,
+              rawValue,
+              symbology,
               identifierId: identifier?.id ?? prior.identifierId,
-              ...(draftObs.note === undefined ? {} : { note: draftObs.note }),
-            });
+            };
+            if (autoProductUrl === undefined) delete nextObs.productUrl;
+            else nextObs.productUrl = autoProductUrl;
+            if (fieldName === undefined) delete nextObs.fieldName;
+            else nextObs.fieldName = fieldName;
+            if (externalReferences === undefined) {
+              delete nextObs.externalReferences;
+            } else nextObs.externalReferences = externalReferences;
+            if (metadata === undefined) delete nextObs.metadata;
+            else nextObs.metadata = metadata;
+            if (note === undefined) delete nextObs.note;
+            else nextObs.note = note;
+            const updated = BarcodeObservationSchema.parse(nextObs);
             await tx.put("records", updated.id, asJsonValue(updated));
           }
           continue;
@@ -444,27 +491,38 @@ export async function commitExpense(
         const obsId = draftObs.id ?? ids.next("barcode-observation");
         keptIds.add(obsId);
         const identifier = buildProductIdentifier({
-          rawValue: draftObs.rawValue,
-          symbology: draftObs.symbology,
+          rawValue,
+          symbology,
+          kind,
+          scope,
           merchant: expense.merchant,
+          ...(fieldName === undefined ? {} : { fieldName }),
+          ...(metadata === undefined ? {} : { metadata }),
         });
         if (!knownIdentifierIds.has(identifier.id)) {
           knownIdentifierIds.add(identifier.id);
           await tx.put("records", identifier.id, asJsonValue(identifier));
         }
         const observation = BarcodeObservationSchema.parse({
+          ...extraDraftFields,
           schemaVersion: CURRENT_SCHEMA_VERSION,
           type: "barcode-observation",
           id: obsId,
           projectId: expense.projectId,
           ownerType: "expense",
           ownerId: expense.id,
-          rawValue: draftObs.rawValue,
-          symbology: draftObs.symbology,
+          rawValue,
+          symbology,
           identifierId: identifier.id,
-          captureOrigin: draftObs.captureOrigin,
-          capturedAt: draftObs.capturedAt ?? timestamp,
-          ...(draftObs.note === undefined ? {} : { note: draftObs.note }),
+          captureOrigin,
+          capturedAt: capturedAt ?? timestamp,
+          ...(autoProductUrl === undefined
+            ? {}
+            : { productUrl: autoProductUrl }),
+          ...(fieldName === undefined ? {} : { fieldName }),
+          ...(externalReferences === undefined ? {} : { externalReferences }),
+          ...(metadata === undefined ? {} : { metadata }),
+          ...(note === undefined ? {} : { note }),
         });
         await tx.put("records", observation.id, asJsonValue(observation));
       }

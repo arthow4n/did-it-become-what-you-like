@@ -42,7 +42,9 @@ export function computeObservationEvidenceHash(input: {
       ? {
         id: input.product.id,
         name: input.product.name ?? "",
+        standardizedName: input.product.standardizedName ?? "",
         brand: input.product.brand ?? "",
+        manufacturer: input.product.manufacturer ?? "",
         variant: input.product.variant ?? "",
         package: input.product.package?.rawText ?? "",
       }
@@ -411,7 +413,13 @@ export function buildReceiptAssociationContext(
           product: options.includeFullProductAttributes ? product : {
             id: product.id,
             ...(product.name === undefined ? {} : { name: product.name }),
+            ...(product.standardizedName === undefined
+              ? {}
+              : { standardizedName: product.standardizedName }),
             ...(product.brand === undefined ? {} : { brand: product.brand }),
+            ...(product.manufacturer === undefined
+              ? {}
+              : { manufacturer: product.manufacturer }),
             ...(product.variant === undefined
               ? {}
               : { variant: product.variant }),

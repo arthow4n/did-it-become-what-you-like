@@ -9,8 +9,11 @@ import {
   DEFAULT_ENRICHMENT_FIELDS,
   discoverEnrichmentCandidates,
   evaluateIdentifierEnrichment,
+  mergeExternalReferences,
   mergeProductMetadata,
+  normalizeProductUrl,
   normalizeRequestedFieldName,
+  normalizeScope,
   queryBarcodeObservations,
   summarizeBarcodeCoverage,
 } from "../src/domain/barcodes/index.ts";
@@ -40,7 +43,16 @@ import {
   EvidenceSourceSchema,
   IdentifierEnrichmentStatusSchema,
   InstantSchema,
+  KNOWN_ASSOCIATION_RELATIONSHIPS,
+  KNOWN_BARCODE_SYMBOLOGIES,
+  KNOWN_EXTERNAL_REFERENCE_KINDS,
+  KNOWN_PRODUCT_IDENTIFIER_KINDS,
+  MAX_EXTERNAL_REFERENCES,
+  MAX_OBSERVATION_EXTERNAL_REFERENCES,
   NonEmptyTextSchema,
+  type ProductAttributes,
+  ProductAttributesSchema,
+  type ProductExternalReference,
   ProductExternalReferenceSchema,
   ProductFieldStatusSchema,
   type ProductIdentifier,
@@ -48,6 +60,7 @@ import {
   ProductPackageSchema,
   type ReceiptAdjustment,
   type ReceiptPurchaseLine,
+  SafeUrlSchema,
   StableIdSchema,
   VerifiedProductSnapshotSchema,
 } from "../src/domain/schema/index.ts";
@@ -115,41 +128,20 @@ function parseStoredInboxOperations(
   return ops;
 }
 
-const SYMBOLOGY_ENUM = [
-  "ean_13",
-  "ean_8",
-  "upc_a",
-  "upc_e",
-  "gtin_14",
-  "itf",
-  "code_128",
-  "code_39",
-  "code_93",
-  "codabar",
-  "qr_code",
-  "data_matrix",
-  "gs1_databar",
-  "pdf417",
-  "unknown",
-];
+const SYMBOLOGY_DESCRIPTION =
+  `Optional lower_snake_case symbology token. Known values: ${
+    KNOWN_BARCODE_SYMBOLOGIES.join(", ")
+  }. Custom future tokens are accepted and preserved.`;
 
-const IDENTIFIER_KIND_ENUM = [
-  "gtin",
-  "restricted_circulation",
-  "retailer_specific",
-  "gs1_complex",
-  "opaque",
-];
+const IDENTIFIER_KIND_DESCRIPTION =
+  `Optional lower_snake_case identifier kind token. Known values: ${
+    KNOWN_PRODUCT_IDENTIFIER_KINDS.join(", ")
+  }. Custom future tokens are accepted and preserved.`;
 
-const RELATIONSHIP_ENUM = [
-  "exact_item",
-  "bundle_component",
-  "multipack",
-  "deposit",
-  "discount_target",
-  "partial_match",
-  "other",
-];
+const RELATIONSHIP_DESCRIPTION =
+  `Optional lower_snake_case relationship token. Known values: ${
+    KNOWN_ASSOCIATION_RELATIONSHIPS.join(", ")
+  }. Custom future tokens are accepted and preserved.`;
 
 const ASSOC_REVIEW_STATUS_ENUM = [
   "unreviewed",
@@ -178,11 +170,94 @@ const FIELD_STATUS_ENUM = [
   "ambiguous",
 ];
 
+export const EXTERNAL_REFERENCE_JSON_ITEM_SCHEMA = {
+  type: "object",
+  properties: {
+    kind: {
+      type: "string",
+      description: `Lower_snake_case reference kind. Known values: ${
+        KNOWN_EXTERNAL_REFERENCE_KINDS.join(", ")
+      }.`,
+    },
+    value: { type: "string", minLength: 1, maxLength: 2048 },
+    scope: {
+      type: "string",
+      description:
+        "Optional namespace scope (e.g. 'retailer:ikea', 'host:ikea.com', 'merchant:ica-maxi').",
+    },
+    fieldName: {
+      type: "string",
+      maxLength: 128,
+      description:
+        "Optional source field label (e.g. 'artikelnummer', 'varunummer', 'art.nr').",
+    },
+    url: { type: "string", maxLength: 2048 },
+    label: { type: "string", maxLength: 200 },
+    metadata: {
+      type: "object",
+      description: "Optional extensible lower_snake_case metadata.",
+    },
+  },
+  required: ["kind", "value"],
+  additionalProperties: true,
+};
+
+export const OBSERVATION_JSON_PROPERTIES = {
+  rawValue: {
+    type: "string",
+    minLength: 1,
+    maxLength: 2048,
+    description:
+      "Original scanned barcode, product URL, or article reference string verbatim (preserves leading zeros). Optional if productUrl or articleNumber is provided.",
+  },
+  productUrl: {
+    type: "string",
+    minLength: 1,
+    maxLength: 2048,
+    description:
+      "Optional http/https product URL associated with this observation (canonicalized for deduplication without fetching).",
+  },
+  articleNumber: {
+    type: "string",
+    minLength: 1,
+    maxLength: 256,
+    description:
+      "Optional retailer/Swedish article number (e.g. IKEA '802.758.87', Systembolaget '11402', Clas Ohlson '44-3456').",
+  },
+  fieldName: {
+    type: "string",
+    maxLength: 128,
+    description:
+      "Optional source field name/label for the identifier (e.g. 'artikelnummer', 'varunummer', 'art.nr', 'benämning').",
+  },
+  symbology: { type: "string", description: SYMBOLOGY_DESCRIPTION },
+  scope: {
+    type: "string",
+    description:
+      "Optional namespace scope (e.g. 'global', 'merchant:ica-maxi', 'retailer:ikea', 'host:ikea.com').",
+  },
+  kind: { type: "string", description: IDENTIFIER_KIND_DESCRIPTION },
+  externalReferences: {
+    type: "array",
+    maxItems: MAX_OBSERVATION_EXTERNAL_REFERENCES,
+    items: EXTERNAL_REFERENCE_JSON_ITEM_SCHEMA,
+    description:
+      "Optional additional structured references (URLs, article numbers, varunummer, SKU, MPN) captured with this observation.",
+  },
+  metadata: {
+    type: "object",
+    description:
+      "Optional extensible lower_snake_case metadata preserved forward-compatibly on this observation.",
+  },
+  note: { type: "string", maxLength: 500 },
+  capturedAt: { type: "string" },
+};
+
 export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
   {
     name: "add_barcode_observations",
     description:
-      "Add one or more barcode observations retrospectively to an existing receipt or standalone manual expense (synchronized or pending in the inbox). Preserves leading zeros verbatim and does not mutate financial values. Optionally attach receipt observations to specific receipt lines.",
+      "Add one or more product identifier observations (barcodes, product URLs, or Swedish/retailer article numbers) retrospectively to an existing receipt or standalone manual expense (synchronized or pending in the inbox). Preserves leading zeros verbatim and does not mutate financial values. Optionally attach receipt observations to specific receipt lines.",
     inputSchema: {
       type: "object",
       properties: {
@@ -202,22 +277,7 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
           items: {
             type: "object",
             properties: {
-              rawValue: {
-                type: "string",
-                minLength: 1,
-                maxLength: 256,
-                description:
-                  "Original scanned barcode string verbatim, preserving leading zeros.",
-              },
-              symbology: { type: "string", enum: SYMBOLOGY_ENUM },
-              scope: {
-                type: "string",
-                description:
-                  "Optional namespace scope (e.g. 'global', 'merchant:ica-maxi', 'retailer:coop').",
-              },
-              kind: { type: "string", enum: IDENTIFIER_KIND_ENUM },
-              note: { type: "string", maxLength: 500 },
-              capturedAt: { type: "string" },
+              ...OBSERVATION_JSON_PROPERTIES,
               targetLineIds: {
                 type: "array",
                 maxItems: 50,
@@ -225,12 +285,14 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
                 description:
                   "Optional receipt purchase-line or adjustment IDs to associate with this observation (receipt owners only).",
               },
-              relationshipType: { type: "string", enum: RELATIONSHIP_ENUM },
+              relationshipType: {
+                type: "string",
+                description: RELATIONSHIP_DESCRIPTION,
+              },
               quantity: { type: "string" },
               allocatedAmount: { type: "string" },
               allocatedCurrency: { type: "string" },
             },
-            required: ["rawValue"],
             additionalProperties: false,
           },
         },
@@ -327,7 +389,10 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
                 type: "string",
                 description: "Purchase line or adjustment ID on this receipt.",
               },
-              relationshipType: { type: "string", enum: RELATIONSHIP_ENUM },
+              relationshipType: {
+                type: "string",
+                description: RELATIONSHIP_DESCRIPTION,
+              },
               verificationStatus: {
                 type: "string",
                 enum: ["unverified", "inferred", "verified"],
@@ -428,8 +493,20 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
       properties: {
         identifierId: { type: "string" },
         productId: { type: "string" },
-        rawValue: { type: "string" },
-        symbology: { type: "string", enum: SYMBOLOGY_ENUM },
+        rawValue: { type: "string", maxLength: 2048 },
+        productUrl: {
+          type: "string",
+          maxLength: 2048,
+          description:
+            "Optional http/https product URL to look up (canonicalized without fetching).",
+        },
+        articleNumber: {
+          type: "string",
+          maxLength: 256,
+          description:
+            "Optional retailer/Swedish article number to look up (pair with scope when known).",
+        },
+        symbology: { type: "string", description: SYMBOLOGY_DESCRIPTION },
         scope: { type: "string" },
         includePurchaseContext: { type: "boolean" },
         purchaseContextLimit: { type: "integer", minimum: 1, maximum: 50 },
@@ -441,7 +518,7 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
         includeConventions: {
           type: "boolean",
           description:
-            "Include canonical core fields, package units, and well-known attributes.* schemas.",
+            "Include canonical core fields, package units, identifier kinds, and well-known attributes.* schemas.",
         },
       },
       additionalProperties: false,
@@ -456,7 +533,7 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
   {
     name: "upsert_product_metadata",
     description:
-      "Create or partially update shared Product metadata for one or more identifiers without overwriting unrelated attributes or stronger evidence/manual corrections. Use defaultSources or fieldStatus.<field>.sources for provenance. Never store transaction prices or purchased quantities here.",
+      "Create or partially update shared Product metadata for one or more identifiers without overwriting unrelated attributes or stronger evidence/manual corrections. Supports standardizedName, maker/manufacturer, productUrl/productUrls, Swedish/retailer articleNumbers, externalReferences (union-merged), and extensible attributes. Never store transaction prices or purchased quantities here.",
     inputSchema: {
       type: "object",
       properties: {
@@ -481,24 +558,130 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
               rawBarcodes: {
                 type: "array",
                 maxItems: 20,
+                description:
+                  "Identifiers (barcodes, product URLs, or article numbers) to create/link to this product.",
                 items: {
                   type: "object",
                   properties: {
-                    rawValue: { type: "string", minLength: 1, maxLength: 256 },
-                    symbology: { type: "string", enum: SYMBOLOGY_ENUM },
+                    rawValue: { type: "string", minLength: 1, maxLength: 2048 },
+                    productUrl: {
+                      type: "string",
+                      minLength: 1,
+                      maxLength: 2048,
+                    },
+                    articleNumber: {
+                      type: "string",
+                      minLength: 1,
+                      maxLength: 256,
+                    },
+                    fieldName: { type: "string", maxLength: 128 },
+                    symbology: {
+                      type: "string",
+                      description: SYMBOLOGY_DESCRIPTION,
+                    },
                     scope: { type: "string" },
-                    kind: { type: "string", enum: IDENTIFIER_KIND_ENUM },
+                    kind: {
+                      type: "string",
+                      description: IDENTIFIER_KIND_DESCRIPTION,
+                    },
+                    metadata: { type: "object" },
                   },
-                  required: ["rawValue"],
+                  additionalProperties: false,
+                },
+              },
+              identifiers: {
+                type: "array",
+                maxItems: 20,
+                description:
+                  "Alias for rawBarcodes accepting barcodes, productUrl, or articleNumber entries.",
+                items: {
+                  type: "object",
+                  properties: {
+                    rawValue: { type: "string", minLength: 1, maxLength: 2048 },
+                    productUrl: {
+                      type: "string",
+                      minLength: 1,
+                      maxLength: 2048,
+                    },
+                    articleNumber: {
+                      type: "string",
+                      minLength: 1,
+                      maxLength: 256,
+                    },
+                    fieldName: { type: "string", maxLength: 128 },
+                    symbology: {
+                      type: "string",
+                      description: SYMBOLOGY_DESCRIPTION,
+                    },
+                    scope: { type: "string" },
+                    kind: {
+                      type: "string",
+                      description: IDENTIFIER_KIND_DESCRIPTION,
+                    },
+                    metadata: { type: "object" },
+                  },
                   additionalProperties: false,
                 },
               },
               name: { type: "string", maxLength: 300 },
+              standardizedName: {
+                type: "string",
+                maxLength: 300,
+                description:
+                  "Canonical normalized product name suitable for cross-retailer grouping/analysis (e.g. 'Havredryck Original 1 L').",
+              },
               brand: { type: "string", maxLength: 200 },
               variant: { type: "string", maxLength: 200 },
               productType: { type: "string", maxLength: 200 },
-              manufacturer: { type: "string", maxLength: 200 },
+              manufacturer: {
+                type: "string",
+                maxLength: 200,
+                description: "Maker / manufacturer / producer name.",
+              },
+              maker: {
+                type: "string",
+                maxLength: 200,
+                description:
+                  "Alias for manufacturer (used when manufacturer is omitted).",
+              },
               modelNumber: { type: "string", maxLength: 200 },
+              productUrl: {
+                type: "string",
+                maxLength: 2048,
+                description:
+                  "Convenience field folded into externalReferences as kind='product_url' (canonicalized, never fetched).",
+              },
+              productUrls: {
+                type: "array",
+                maxItems: 16,
+                items: { type: "string", minLength: 1, maxLength: 2048 },
+                description:
+                  "Additional product URLs folded into externalReferences as kind='product_url'.",
+              },
+              articleNumbers: {
+                type: "array",
+                maxItems: 32,
+                description:
+                  "Retailer/Swedish article numbers (e.g. IKEA artikelnummer, Systembolaget varunummer) folded into externalReferences.",
+                items: {
+                  type: "object",
+                  properties: {
+                    value: { type: "string", minLength: 1, maxLength: 256 },
+                    kind: {
+                      type: "string",
+                      description:
+                        "Defaults to 'article_number' (e.g. 'varunummer', 'sku', 'mpn').",
+                    },
+                    scope: { type: "string" },
+                    fieldName: { type: "string", maxLength: 128 },
+                    url: { type: "string", maxLength: 2048 },
+                    label: { type: "string", maxLength: 200 },
+                    metadata: { type: "object" },
+                  },
+                  required: ["value"],
+                  additionalProperties: true,
+                },
+              },
               package: {
                 type: "object",
                 properties: {
@@ -509,31 +692,22 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
                   totalNetContent: { type: "string" },
                   rawText: { type: "string" },
                 },
-                additionalProperties: false,
+                additionalProperties: true,
               },
               externalReferences: {
                 type: "array",
-                maxItems: 32,
-                items: {
-                  type: "object",
-                  properties: {
-                    kind: { type: "string" },
-                    value: { type: "string" },
-                    label: { type: "string" },
-                  },
-                  required: ["kind", "value"],
-                  additionalProperties: false,
-                },
+                maxItems: MAX_EXTERNAL_REFERENCES,
+                items: EXTERNAL_REFERENCE_JSON_ITEM_SCHEMA,
               },
               attributes: {
                 type: "object",
                 description:
-                  "Extensible lower_snake_case structured attributes (e.g. ingredients, inci, nutrition, materials, technicalSpecs, countryOfOrigin).",
+                  "Extensible lower_snake_case structured attributes (e.g. ingredients, inci, nutrition, allergens, certifications, materials, technical_specs, country_of_origin, comparison_unit, alcohol_by_volume).",
               },
               fieldStatus: {
                 type: "object",
                 description:
-                  "Optional per-field provenance overrides keyed by field name (e.g. 'name', 'package', 'attributes.ingredients').",
+                  "Optional per-field provenance overrides keyed by field name (e.g. 'name', 'standardizedName', 'package', 'attributes.ingredients').",
               },
               defaultStatus: { type: "string", enum: FIELD_STATUS_ENUM },
               defaultManualOverride: { type: "boolean" },
@@ -550,7 +724,7 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
                     asOfDate: { type: "string" },
                   },
                   required: ["retrievedAt"],
-                  additionalProperties: false,
+                  additionalProperties: true,
                 },
               },
               defaultNotes: { type: "string", maxLength: 1000 },
@@ -698,23 +872,220 @@ export function isBarcodeMcpTool(name: string): boolean {
   return BARCODE_TOOL_NAMES.has(name);
 }
 
+export const BaseObservationInputZodFields = {
+  rawValue: BarcodeRawValueSchema.optional(),
+  productUrl: SafeUrlSchema.optional(),
+  articleNumber: z.string().trim().min(1).max(256).optional(),
+  fieldName: z.string().trim().min(1).max(128).optional(),
+  symbology: BarcodeSymbologySchema.optional(),
+  scope: BarcodeScopeSchema.optional(),
+  kind: ProductIdentifierKindSchema.optional(),
+  externalReferences: z.array(ProductExternalReferenceSchema)
+    .max(MAX_OBSERVATION_EXTERNAL_REFERENCES)
+    .optional(),
+  metadata: ProductAttributesSchema.optional(),
+  note: z.string().trim().min(1).max(500).optional(),
+  capturedAt: InstantSchema.optional(),
+};
+
+export type BaseObservationInput = {
+  readonly rawValue?: string;
+  readonly productUrl?: string;
+  readonly articleNumber?: string;
+  readonly fieldName?: string;
+  readonly symbology?: string;
+  readonly scope?: string;
+  readonly kind?: string;
+  readonly externalReferences?: readonly ProductExternalReference[];
+  readonly metadata?: ProductAttributes;
+  readonly note?: string;
+  readonly capturedAt?: string;
+};
+
+export function refineObservationHasIdentifier(
+  obs: {
+    readonly rawValue?: string;
+    readonly productUrl?: string;
+    readonly articleNumber?: string;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (!obs.rawValue && !obs.productUrl && !obs.articleNumber) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["rawValue"],
+      message:
+        "Provide at least one of rawValue, productUrl, or articleNumber.",
+    });
+  }
+}
+
+export const IdentifierRefInputSchema = z.object({
+  rawValue: BarcodeRawValueSchema.optional(),
+  productUrl: SafeUrlSchema.optional(),
+  articleNumber: z.string().trim().min(1).max(256).optional(),
+  fieldName: z.string().trim().min(1).max(128).optional(),
+  symbology: BarcodeSymbologySchema.optional(),
+  scope: BarcodeScopeSchema.optional(),
+  kind: ProductIdentifierKindSchema.optional(),
+  metadata: ProductAttributesSchema.optional(),
+}).strict().superRefine(refineObservationHasIdentifier);
+
+export function resolveIdentifierFromInput(
+  input: {
+    readonly rawValue?: string;
+    readonly productUrl?: string;
+    readonly articleNumber?: string;
+    readonly fieldName?: string;
+    readonly symbology?: string;
+    readonly scope?: string;
+    readonly kind?: string;
+    readonly metadata?: ProductAttributes;
+  },
+  merchant?: string,
+): {
+  readonly rawValue: string;
+  readonly symbology: string;
+  readonly productUrl?: string;
+  readonly effectiveScope?: string;
+  readonly identifier: ProductIdentifier;
+} {
+  const urlInfo = input.productUrl
+    ? normalizeProductUrl(input.productUrl)
+    : input.rawValue
+    ? normalizeProductUrl(input.rawValue)
+    : null;
+  const rawValue = input.rawValue ??
+    input.articleNumber ??
+    input.productUrl!;
+  const inferredKind = input.kind ??
+    (input.rawValue
+      ? undefined
+      : input.articleNumber
+      ? "article_number"
+      : input.productUrl
+      ? "product_url"
+      : undefined);
+  const inferredSymbology = input.symbology ??
+    (inferredKind === "product_url"
+      ? "url"
+      : inferredKind === "article_number"
+      ? "article_number"
+      : "unknown");
+  const effectiveScope = input.scope ??
+    (!merchant && inferredKind === "product_url" && urlInfo
+      ? urlInfo.hostScope
+      : undefined);
+  const rawAsUrl = input.productUrl ??
+    (input.rawValue && SafeUrlSchema.safeParse(input.rawValue).success
+      ? input.rawValue
+      : undefined);
+
+  const identifier = buildProductIdentifier({
+    rawValue,
+    symbology: inferredSymbology,
+    scope: effectiveScope,
+    kind: inferredKind,
+    merchant: inferredKind === "product_url" ? undefined : merchant,
+    ...(input.fieldName === undefined ? {} : { fieldName: input.fieldName }),
+    ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+  });
+
+  return {
+    rawValue,
+    symbology: input.symbology ??
+      (identifier.kind === "product_url"
+        ? "url"
+        : identifier.kind === "article_number"
+        ? "article_number"
+        : "unknown"),
+    ...(rawAsUrl === undefined ? {} : { productUrl: rawAsUrl }),
+    ...(effectiveScope === undefined ? {} : { effectiveScope }),
+    identifier,
+  };
+}
+
+export function resolveObservationInput(
+  obsInput: BaseObservationInput,
+  context: {
+    readonly observationId: string;
+    readonly projectId: string;
+    readonly ownerType: "receipt" | "expense";
+    readonly ownerId: string;
+    readonly merchant?: string;
+    readonly captureOrigin: string;
+    readonly defaultCapturedAt: string;
+    readonly associationReview?: z.infer<typeof AssociationReviewSchema>;
+  },
+): {
+  readonly identifier: ProductIdentifier;
+  readonly observation: BarcodeObservation;
+} {
+  const resolved = resolveIdentifierFromInput(obsInput, context.merchant);
+  const extraRefs: ProductExternalReference[] = [];
+  if (obsInput.rawValue && obsInput.articleNumber) {
+    const refScope = resolved.effectiveScope ??
+      (context.merchant
+        ? normalizeScope(undefined, context.merchant)
+        : undefined);
+    extraRefs.push(ProductExternalReferenceSchema.parse({
+      kind: "article_number",
+      value: obsInput.articleNumber,
+      ...(refScope === undefined ? {} : { scope: refScope }),
+      ...(obsInput.fieldName === undefined
+        ? {}
+        : { fieldName: obsInput.fieldName }),
+      ...(resolved.productUrl === undefined
+        ? {}
+        : { url: resolved.productUrl }),
+    }));
+  }
+  const mergedRefs = mergeExternalReferences(
+    obsInput.externalReferences,
+    extraRefs,
+  ).slice(0, MAX_OBSERVATION_EXTERNAL_REFERENCES);
+
+  const observation = BarcodeObservationSchema.parse({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    type: "barcode-observation",
+    id: context.observationId,
+    projectId: context.projectId,
+    ownerType: context.ownerType,
+    ownerId: context.ownerId,
+    rawValue: resolved.rawValue,
+    symbology: resolved.symbology,
+    identifierId: resolved.identifier.id,
+    captureOrigin: context.captureOrigin,
+    capturedAt: obsInput.capturedAt ?? context.defaultCapturedAt,
+    ...(resolved.productUrl === undefined
+      ? {}
+      : { productUrl: resolved.productUrl }),
+    ...(obsInput.fieldName === undefined
+      ? {}
+      : { fieldName: obsInput.fieldName }),
+    ...(mergedRefs.length === 0 ? {} : { externalReferences: mergedRefs }),
+    ...(obsInput.metadata === undefined ? {} : { metadata: obsInput.metadata }),
+    ...(obsInput.note === undefined ? {} : { note: obsInput.note }),
+    ...(context.associationReview === undefined
+      ? {}
+      : { associationReview: context.associationReview }),
+  });
+
+  return { identifier: resolved.identifier, observation };
+}
+
 const AddObservationsInputSchema = z.object({
   ownerType: z.enum(["receipt", "expense"]),
   ownerId: StableIdSchema,
   observations: z.array(
     z.object({
-      rawValue: BarcodeRawValueSchema,
-      symbology: BarcodeSymbologySchema.optional(),
-      scope: BarcodeScopeSchema.optional(),
-      kind: ProductIdentifierKindSchema.optional(),
-      note: z.string().trim().min(1).max(500).optional(),
-      capturedAt: InstantSchema.optional(),
+      ...BaseObservationInputZodFields,
       targetLineIds: z.array(StableIdSchema).max(50).optional(),
       relationshipType: BarcodeAssociationRelationshipSchema.optional(),
       quantity: CanonicalDecimalSchema.optional(),
       allocatedAmount: CanonicalDecimalSchema.optional(),
       allocatedCurrency: CurrencyCodeSchema.optional(),
-    }).strict(),
+    }).strict().superRefine(refineObservationHasIdentifier),
   ).min(1).max(100),
   idempotencyKey: z.string().trim().min(1).max(200).optional(),
 }).strict();
@@ -778,6 +1149,8 @@ const GetProductMetadataInputSchema = z.object({
   identifierId: StableIdSchema.optional(),
   productId: StableIdSchema.optional(),
   rawValue: BarcodeRawValueSchema.optional(),
+  productUrl: SafeUrlSchema.optional(),
+  articleNumber: z.string().trim().min(1).max(256).optional(),
   symbology: BarcodeSymbologySchema.optional(),
   scope: BarcodeScopeSchema.optional(),
   includePurchaseContext: z.boolean().optional(),
@@ -794,32 +1167,39 @@ const FieldMetaInputSchema = z.object({
   notes: z.string().trim().min(1).max(1000).optional(),
 }).strict();
 
+const ArticleNumberInputSchema = z.object({
+  value: z.string().trim().min(1).max(256),
+  kind: ProductIdentifierKindSchema.optional(),
+  scope: BarcodeScopeSchema.optional(),
+  fieldName: z.string().trim().min(1).max(128).optional(),
+  url: SafeUrlSchema.optional(),
+  label: z.string().trim().min(1).max(200).optional(),
+  metadata: ProductAttributesSchema.optional(),
+}).catchall(BarcodeJsonValueSchema);
+
 const UpsertProductMetadataInputSchema = z.object({
   items: z.array(
     z.object({
       productId: StableIdSchema.optional(),
       identifierIds: z.array(StableIdSchema).max(20).optional(),
-      rawBarcodes: z.array(
-        z.object({
-          rawValue: BarcodeRawValueSchema,
-          symbology: BarcodeSymbologySchema.optional(),
-          scope: BarcodeScopeSchema.optional(),
-          kind: ProductIdentifierKindSchema.optional(),
-        }).strict(),
-      ).max(20).optional(),
+      rawBarcodes: z.array(IdentifierRefInputSchema).max(20).optional(),
+      identifiers: z.array(IdentifierRefInputSchema).max(20).optional(),
       name: NonEmptyTextSchema.max(300).optional(),
+      standardizedName: NonEmptyTextSchema.max(300).optional(),
       brand: NonEmptyTextSchema.max(200).optional(),
       variant: NonEmptyTextSchema.max(200).optional(),
       productType: NonEmptyTextSchema.max(200).optional(),
       manufacturer: NonEmptyTextSchema.max(200).optional(),
+      maker: NonEmptyTextSchema.max(200).optional(),
       modelNumber: NonEmptyTextSchema.max(200).optional(),
+      productUrl: SafeUrlSchema.optional(),
+      productUrls: z.array(SafeUrlSchema).max(16).optional(),
+      articleNumbers: z.array(ArticleNumberInputSchema).max(32).optional(),
       package: ProductPackageSchema.optional(),
-      externalReferences: z.array(ProductExternalReferenceSchema).max(32)
+      externalReferences: z.array(ProductExternalReferenceSchema)
+        .max(MAX_EXTERNAL_REFERENCES)
         .optional(),
-      attributes: z.record(
-        z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
-        BarcodeJsonValueSchema,
-      ).optional(),
+      attributes: ProductAttributesSchema.optional(),
       fieldStatus: z.record(
         z.string().min(1).max(128),
         FieldMetaInputSchema,
@@ -834,10 +1214,7 @@ const UpsertProductMetadataInputSchema = z.object({
           confirmedAt: InstantSchema.optional(),
           confirmedBy: z.enum(["mcp", "user"]).optional(),
           note: z.string().trim().min(1).max(1000).optional(),
-          attributes: z.record(
-            z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
-            BarcodeJsonValueSchema,
-          ).optional(),
+          attributes: ProductAttributesSchema.optional(),
         }).strict(),
       ).max(50).optional(),
     }).strict(),
@@ -958,29 +1335,18 @@ export async function executeMcpBarcodeTool(
     const observations: BarcodeObservation[] = [];
     const associations: BarcodeAssociation[] = [];
     for (const [index, obsInput] of input.observations.entries()) {
-      const identifier = buildProductIdentifier({
-        rawValue: obsInput.rawValue,
-        symbology: obsInput.symbology,
-        scope: obsInput.scope,
-        kind: obsInput.kind,
-        merchant: owner.merchant,
-      });
-      identifiersMap.set(identifier.id, identifier);
       const obsId = ctx.randomId("bobs");
-      observations.push(BarcodeObservationSchema.parse({
-        schemaVersion: CURRENT_SCHEMA_VERSION,
-        type: "barcode-observation",
-        id: obsId,
+      const { identifier, observation } = resolveObservationInput(obsInput, {
+        observationId: obsId,
         projectId: owner.projectId,
         ownerType: input.ownerType,
         ownerId: owner.id,
-        rawValue: obsInput.rawValue,
-        symbology: obsInput.symbology ?? "unknown",
-        identifierId: identifier.id,
+        merchant: owner.merchant,
         captureOrigin: "mcp",
-        capturedAt: obsInput.capturedAt ?? nowIso,
-        ...(obsInput.note === undefined ? {} : { note: obsInput.note }),
-      }));
+        defaultCapturedAt: nowIso,
+      });
+      identifiersMap.set(identifier.id, identifier);
+      observations.push(observation);
       if (obsInput.targetLineIds?.length) {
         if (input.ownerType !== "receipt") {
           return toolError(
@@ -1063,6 +1429,11 @@ export async function executeMcpBarcodeTool(
         rawValue: obs.rawValue,
         symbology: obs.symbology,
         identifierId: obs.identifierId,
+        ...(obs.productUrl === undefined ? {} : { productUrl: obs.productUrl }),
+        ...(obs.fieldName === undefined ? {} : { fieldName: obs.fieldName }),
+        ...(obs.externalReferences === undefined
+          ? {}
+          : { externalReferences: obs.externalReferences }),
       })),
       associations: associations.map((assoc) => ({
         id: assoc.id,
@@ -1317,13 +1688,62 @@ export async function executeMcpBarcodeTool(
         scope: input.scope,
       });
       resolvedIdentifier = identById.get(classified.id);
+    } else if (input.productUrl) {
+      const classified = classifyAndNormalizeBarcode({
+        rawValue: input.productUrl,
+        symbology: input.symbology ?? "url",
+        kind: "product_url",
+        scope: input.scope,
+      });
+      resolvedIdentifier = identById.get(classified.id);
+    } else if (input.articleNumber) {
+      const classified = classifyAndNormalizeBarcode({
+        rawValue: input.articleNumber,
+        symbology: input.symbology ?? "article_number",
+        kind: "article_number",
+        scope: input.scope,
+      });
+      resolvedIdentifier = identById.get(classified.id);
     }
 
-    const resolvedProduct = input.productId
+    let resolvedProduct = input.productId
       ? productById.get(input.productId)
       : resolvedIdentifier?.productId
       ? productById.get(resolvedIdentifier.productId)
       : undefined;
+
+    if (!resolvedProduct && !input.productId) {
+      if (input.productUrl) {
+        const targetUrl =
+          normalizeProductUrl(input.productUrl)?.normalizedUrl ??
+            input.productUrl.trim();
+        resolvedProduct = overlaid.products.find((product) =>
+          product.externalReferences?.some((ref) => {
+            const valUrl = normalizeProductUrl(ref.value)?.normalizedUrl;
+            if (valUrl === targetUrl || ref.value.trim() === targetUrl) {
+              return true;
+            }
+            if (ref.url) {
+              const refUrl = normalizeProductUrl(ref.url)?.normalizedUrl;
+              return refUrl === targetUrl || ref.url.trim() === targetUrl;
+            }
+            return false;
+          })
+        );
+      } else if (input.articleNumber) {
+        const targetArticle = input.articleNumber.trim();
+        const targetScope = input.scope?.trim().toLowerCase();
+        resolvedProduct = overlaid.products.find((product) =>
+          product.externalReferences?.some((ref) => {
+            if (ref.value.trim() !== targetArticle) return false;
+            if (targetScope !== undefined && ref.scope !== targetScope) {
+              return false;
+            }
+            return true;
+          })
+        );
+      }
+    }
 
     const linkedIdentifiers = resolvedProduct
       ? overlaid.productIdentifiers.filter((i) =>
@@ -1379,6 +1799,14 @@ export async function executeMcpBarcodeTool(
         .filter((o) => linkedIds.has(o.identifierId))
         .slice(0, limit);
       purchaseContext = obs.map((o) => {
+        const obsExtras = {
+          ...(o.productUrl === undefined ? {} : { productUrl: o.productUrl }),
+          ...(o.fieldName === undefined ? {} : { fieldName: o.fieldName }),
+          ...(o.externalReferences === undefined
+            ? {}
+            : { externalReferences: o.externalReferences }),
+          ...(o.metadata === undefined ? {} : { metadata: o.metadata }),
+        };
         if (o.ownerType === "receipt") {
           const receipt = receiptsById.get(o.ownerId);
           const linkedLines = (associationsByObsId.get(o.id) ?? []).map((a) => {
@@ -1395,6 +1823,7 @@ export async function executeMcpBarcodeTool(
             observationId: o.id,
             rawValue: o.rawValue,
             symbology: o.symbology,
+            ...obsExtras,
             projectId: o.projectId,
             ownerType: "receipt",
             ownerId: o.ownerId,
@@ -1409,6 +1838,7 @@ export async function executeMcpBarcodeTool(
           observationId: o.id,
           rawValue: o.rawValue,
           symbology: o.symbology,
+          ...obsExtras,
           projectId: o.projectId,
           ownerType: "expense",
           ownerId: o.ownerId,
@@ -1465,10 +1895,15 @@ export async function executeMcpBarcodeTool(
         }
         identifierIds.push(identId);
       }
-      for (const rawInput of item.rawBarcodes ?? []) {
-        const built = buildProductIdentifier(rawInput);
-        identifiers.push(built);
-        identifierIds.push(built.id);
+      for (
+        const rawInput of [
+          ...(item.rawBarcodes ?? []),
+          ...(item.identifiers ?? []),
+        ]
+      ) {
+        const resolved = resolveIdentifierFromInput(rawInput);
+        identifiers.push(resolved.identifier);
+        identifierIds.push(resolved.identifier.id);
       }
 
       // Resolve target productId: explicit > already linked on an identifier > fresh.
@@ -1494,23 +1929,67 @@ export async function executeMcpBarcodeTool(
         }
       }
 
+      const foldedExternalRefs: ProductExternalReference[] = [];
+      const allProductUrls = [
+        ...(item.productUrl === undefined ? [] : [item.productUrl]),
+        ...(item.productUrls ?? []),
+      ];
+      for (const rawUrl of allProductUrls) {
+        const normalized = normalizeProductUrl(rawUrl);
+        foldedExternalRefs.push(ProductExternalReferenceSchema.parse({
+          kind: "product_url",
+          value: normalized?.normalizedUrl ?? rawUrl,
+          ...(normalized ? { scope: normalized.hostScope } : {}),
+        }));
+      }
+      for (const art of item.articleNumbers ?? []) {
+        const {
+          value,
+          kind,
+          scope,
+          fieldName,
+          url,
+          label,
+          metadata,
+          ...extra
+        } = art;
+        foldedExternalRefs.push(ProductExternalReferenceSchema.parse({
+          ...extra,
+          kind: kind ?? "article_number",
+          value,
+          ...(scope === undefined ? {} : { scope }),
+          ...(fieldName === undefined ? {} : { fieldName }),
+          ...(url === undefined ? {} : { url }),
+          ...(label === undefined ? {} : { label }),
+          ...(metadata === undefined ? {} : { metadata }),
+        }));
+      }
+      const mergedIncomingRefs = mergeExternalReferences(
+        foldedExternalRefs,
+        item.externalReferences,
+      );
+      const effectiveManufacturer = item.manufacturer ?? item.maker;
+
       const patch = {
         ...(item.name === undefined ? {} : { name: item.name }),
+        ...(item.standardizedName === undefined
+          ? {}
+          : { standardizedName: item.standardizedName }),
         ...(item.brand === undefined ? {} : { brand: item.brand }),
         ...(item.variant === undefined ? {} : { variant: item.variant }),
         ...(item.productType === undefined
           ? {}
           : { productType: item.productType }),
-        ...(item.manufacturer === undefined
+        ...(effectiveManufacturer === undefined
           ? {}
-          : { manufacturer: item.manufacturer }),
+          : { manufacturer: effectiveManufacturer }),
         ...(item.modelNumber === undefined
           ? {}
           : { modelNumber: item.modelNumber }),
         ...(item.package === undefined ? {} : { package: item.package }),
-        ...(item.externalReferences === undefined
+        ...(mergedIncomingRefs.length === 0
           ? {}
-          : { externalReferences: item.externalReferences }),
+          : { externalReferences: mergedIncomingRefs }),
         ...(item.attributes === undefined
           ? {}
           : { attributes: item.attributes }),

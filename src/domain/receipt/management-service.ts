@@ -21,7 +21,10 @@ import {
   TombstoneSchema,
   UNCATEGORIZED_CATEGORY_ID,
 } from "../schema/index.ts";
-import { buildProductIdentifier } from "../barcodes/normalize.ts";
+import {
+  buildProductIdentifier,
+  normalizeProductUrl,
+} from "../barcodes/normalize.ts";
 
 import type {
   OrganizationStore,
@@ -143,9 +146,10 @@ function aggregateFromRecords(
       ? productsById.get(identifier.productId)
       : undefined;
     if (!product) continue;
+    const displayName = product.standardizedName ?? product.name;
     productSummaries[obs.id] = {
       productId: product.id,
-      ...(product.name === undefined ? {} : { name: product.name }),
+      ...(displayName === undefined ? {} : { name: displayName }),
       ...(product.brand === undefined ? {} : { brand: product.brand }),
       ...(product.variant === undefined ? {} : { variant: product.variant }),
       ...(product.package?.rawText !== undefined
@@ -513,18 +517,41 @@ export function createReceiptManagementService(
           const observationsToPut: BarcodeObservation[] = [];
           const timestamp = now();
           for (const draftObs of changes.barcodeObservations) {
+            const {
+              id: _draftId,
+              kind,
+              scope,
+              productUrl: draftProductUrl,
+              fieldName,
+              externalReferences,
+              metadata,
+              note,
+              capturedAt,
+              rawValue,
+              symbology,
+              captureOrigin,
+              ...extraDraftFields
+            } = draftObs;
+            const autoProductUrl = draftProductUrl ??
+              (normalizeProductUrl(rawValue) !== null ? rawValue : undefined);
             const existing = draftObs.id
               ? existingById.get(draftObs.id)
               : undefined;
             if (existing) {
               keptIds.add(existing.id);
-              const rawChanged = existing.rawValue !== draftObs.rawValue ||
-                existing.symbology !== draftObs.symbology;
+              const rawChanged = existing.rawValue !== rawValue ||
+                existing.symbology !== symbology ||
+                kind !== undefined ||
+                scope !== undefined;
               const identifier = rawChanged
                 ? buildProductIdentifier({
-                  rawValue: draftObs.rawValue,
-                  symbology: draftObs.symbology,
+                  rawValue,
+                  symbology,
+                  kind,
+                  scope,
                   merchant: receipt.merchant,
+                  ...(fieldName === undefined ? {} : { fieldName }),
+                  ...(metadata === undefined ? {} : { metadata }),
                 })
                 : undefined;
               if (identifier && !knownIdentifierIds.has(identifier.id)) {
@@ -532,17 +559,39 @@ export function createReceiptManagementService(
                 identifiersToPut.push(identifier);
               }
               const noteChanged = (existing.note ?? undefined) !==
-                (draftObs.note ?? undefined);
-              if (rawChanged || noteChanged) {
-                observationsToPut.push(BarcodeObservationSchema.parse({
+                (note ?? undefined);
+              const urlChanged = (existing.productUrl ?? undefined) !==
+                (autoProductUrl ?? undefined);
+              const fieldNameChanged = (existing.fieldName ?? undefined) !==
+                (fieldName ?? undefined);
+              const refsChanged = JSON.stringify(
+                existing.externalReferences ?? [],
+              ) !== JSON.stringify(externalReferences ?? []);
+              const metaChanged = JSON.stringify(existing.metadata ?? {}) !==
+                JSON.stringify(metadata ?? {});
+              if (
+                rawChanged || noteChanged || urlChanged || fieldNameChanged ||
+                refsChanged || metaChanged
+              ) {
+                const nextObs: Record<string, unknown> = {
                   ...existing,
-                  rawValue: draftObs.rawValue,
-                  symbology: draftObs.symbology,
+                  ...extraDraftFields,
+                  rawValue,
+                  symbology,
                   identifierId: identifier?.id ?? existing.identifierId,
-                  ...(draftObs.note === undefined
-                    ? {}
-                    : { note: draftObs.note }),
-                }));
+                };
+                if (autoProductUrl === undefined) delete nextObs.productUrl;
+                else nextObs.productUrl = autoProductUrl;
+                if (fieldName === undefined) delete nextObs.fieldName;
+                else nextObs.fieldName = fieldName;
+                if (externalReferences === undefined) {
+                  delete nextObs.externalReferences;
+                } else nextObs.externalReferences = externalReferences;
+                if (metadata === undefined) delete nextObs.metadata;
+                else nextObs.metadata = metadata;
+                if (note === undefined) delete nextObs.note;
+                else nextObs.note = note;
+                observationsToPut.push(BarcodeObservationSchema.parse(nextObs));
               }
               continue;
             }
@@ -556,27 +605,40 @@ export function createReceiptManagementService(
             }
             keptIds.add(obsId);
             const identifier = buildProductIdentifier({
-              rawValue: draftObs.rawValue,
-              symbology: draftObs.symbology,
+              rawValue,
+              symbology,
+              kind,
+              scope,
               merchant: receipt.merchant,
+              ...(fieldName === undefined ? {} : { fieldName }),
+              ...(metadata === undefined ? {} : { metadata }),
             });
             if (!knownIdentifierIds.has(identifier.id)) {
               knownIdentifierIds.add(identifier.id);
               identifiersToPut.push(identifier);
             }
             observationsToPut.push(BarcodeObservationSchema.parse({
+              ...extraDraftFields,
               schemaVersion: CURRENT_SCHEMA_VERSION,
               type: "barcode-observation",
               id: obsId,
               projectId: receipt.projectId,
               ownerType: "receipt",
               ownerId: receipt.id,
-              rawValue: draftObs.rawValue,
-              symbology: draftObs.symbology,
+              rawValue,
+              symbology,
               identifierId: identifier.id,
-              captureOrigin: draftObs.captureOrigin,
-              capturedAt: draftObs.capturedAt ?? timestamp,
-              ...(draftObs.note === undefined ? {} : { note: draftObs.note }),
+              captureOrigin,
+              capturedAt: capturedAt ?? timestamp,
+              ...(autoProductUrl === undefined
+                ? {}
+                : { productUrl: autoProductUrl }),
+              ...(fieldName === undefined ? {} : { fieldName }),
+              ...(externalReferences === undefined
+                ? {}
+                : { externalReferences }),
+              ...(metadata === undefined ? {} : { metadata }),
+              ...(note === undefined ? {} : { note }),
             }));
           }
 

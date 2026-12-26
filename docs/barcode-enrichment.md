@@ -15,17 +15,17 @@ Four record types live alongside them in the IndexedDB `records` store and in
 
 | Record type | Entity | Ownership / Scope | Purpose |
 | --- | --- | --- | --- |
-| `barcode-observation` | `BarcodeObservation` | Owned by a `receipt` or standalone manual `expense` (`projectId`, `ownerType`, `ownerId`) | Preserves the exact scanned `rawValue` (including leading zeros), `symbology`, `captureOrigin`, `capturedAt`, `identifierId`, optional `associationReview`, and optional historical `verifiedProductSnapshot`. Multiple scans of the same code remain separate observations. |
-| `barcode-association` | `BarcodeAssociation` | Project/receipt-scoped (`projectId`, `receiptId`) | Optional many-to-many link between a receipt-owned `observationId` and a `receipt-purchase-line` or `receipt-adjustment` (`targetId`). Supports `relationshipType`, `verificationStatus`, `quantity`, and explicitly known `allocatedAmount`/`allocatedCurrency`. Uses fresh UUIDs so removing and re-adding never collides with tombstones. |
-| `product-identifier` | `ProductIdentifier` | User-global across all projects | Reusable normalized identifier keyed deterministically by `(kind, scope, normalizedValue)`. Holds optional `productId` link and `enrichment` research tracking (`status`, `attemptCount`, `lastAttemptAt`, `retryAfter`, `researchedFields`, `notApplicableFields`, `sources`, `candidates`, `evidenceFingerprint`). |
-| `product` | `Product` | User-global across all projects | Shared product metadata (`name`, `brand`, `variant`, `productType`, `manufacturer`, `modelNumber`, `package`, `externalReferences`, extensible `attributes`, and per-field `fieldMeta` provenance/conflicts). |
+| `barcode-observation` | `BarcodeObservation` | Owned by a `receipt` or standalone manual `expense` (`projectId`, `ownerType`, `ownerId`) | Preserves the exact scanned/entered `rawValue` (including leading zeros, up to 2048 chars), optional `productUrl`, optional source `fieldName` (e.g. `artikelnummer`, `varunummer`, `art.nr`), `externalReferences`, extensible `metadata`, `symbology`, `captureOrigin`, `capturedAt`, `identifierId`, optional `associationReview`, and optional historical `verifiedProductSnapshot`. Multiple scans of the same code remain separate observations. |
+| `barcode-association` | `BarcodeAssociation` | Project/receipt-scoped (`projectId`, `receiptId`) | Optional many-to-many link between a receipt-owned `observationId` and a `receipt-purchase-line` or `receipt-adjustment` (`targetId`). Supports open `relationshipType`, `verificationStatus`, `quantity`, explicitly known `allocatedAmount`/`allocatedCurrency`, and extensible `metadata`. Uses fresh UUIDs so removing and re-adding never collides with tombstones. |
+| `product-identifier` | `ProductIdentifier` | User-global across all projects | Reusable normalized identifier keyed deterministically by `(kind, scope, normalizedValue)` (supports GTINs, product URLs, Swedish/retailer article numbers, manufacturer part numbers, and custom future kinds). Holds optional `fieldName`, `metadata`, `productId` link, and `enrichment` research tracking (`status`, `attemptCount`, `lastAttemptAt`, `retryAfter`, `researchedFields`, `notApplicableFields`, `sources`, `candidates`, `evidenceFingerprint`). |
+| `product` | `Product` | User-global across all projects | Shared product metadata (`name`, `standardizedName`, `brand`, `variant`, `productType`, `manufacturer` (maker), `modelNumber`, `package`, union-merged `externalReferences`, extensible `attributes`, and per-field `fieldMeta` provenance/conflicts). |
 
 ## Normalization & Scoped Identifiers
 
 Deterministic normalization lives in `src/domain/barcodes/normalize.ts`:
 
 - **Original preservation**: Every `BarcodeObservation.rawValue` keeps the exact
-  scanned string, including leading zeros.
+  scanned or entered string (up to 2048 chars), including leading zeros.
 - **Unambiguous GTIN equivalence**: Valid Mod-10 `gtin_8`, `upc_a`, `ean_13`,
   `gtin_14`, and explicitly typed `upc_e` codes (when not restricted-circulation
   and not given a non-global scope) normalize to a single 14-digit global GTIN
@@ -34,14 +34,51 @@ Deterministic normalization lives in `src/domain/barcodes/normalize.ts`:
   different devices produce byte-identical `ProductIdentifier` records.
 - **Packaging indicators stay distinct**: GTIN-14 codes with non-zero indicator
   digits (e.g. cases/multipacks) are never collapsed into consumer-unit GTINs.
+- **Product URLs (never auto-fetched)**: `http`/`https` URLs (explicit
+  `productUrl` or auto-detected `rawValue`) are canonicalized by lowercasing
+  scheme/host, stripping `#hash` fragments and common tracking query parameters
+  (`utm_*`, `fbclid`, `gclid`, `yclid`, `mc_cid`, `mc_eid`, `ref`, `ref_`,
+  `srsltid`, `msclkid`, `igsh`), sorting remaining query parameters, and
+  trimming trailing non-root slashes. Default scope is derived from the bare
+  hostname (e.g. `host:ikea.com`, `host:systembolaget.se`). Dibwyl never fetches
+  or auto-opens stored URLs, and the UI displays only a plain-text hostname hint.
+- **Swedish & retailer-specific article numbers**: Store identifiers such as
+  IKEA `artikelnummer` (`802.758.87`), Systembolaget `varunummer` (`11402`),
+  and Clas Ohlson `art.nr` (`44-3456`) stay scoped (`retailer:<slug>` or
+  `merchant:<slug>`) and verbatim with their optional `fieldName` label so
+  identical numbers at different retailers never collide.
 - **Restricted-circulation & retailer scoping**: Prefixes reserved for in-store
   / variable-weight / coupon use (e.g. EAN-13 `20–29`, `981–984`, `99`; UPC-A
   `2`, `4`, `5`, `99`) and explicitly scoped retailer codes are stored under
   `merchant:<slug>`, `retailer:<slug>`, or `unscoped` — never merged globally
   across merchants.
 - **Non-destructive fallback**: GS1-complex payloads (with FNC1/GS separators
-  or AI markers), invalid checksums, URLs, QR codes, and opaque codes are kept
-  verbatim under deterministic hashed IDs (`pid-<kind>-<sha256Hex24>`).
+  or AI markers), invalid checksums, QR codes, custom future identifier kinds,
+  and opaque codes are kept verbatim under deterministic hashed IDs
+  (`pid-<prefix>-<sha256Hex24>`).
+
+## Forward-Compatible Extensibility
+
+To avoid dropping data or requiring destructive schema migrations as new retail
+formats, countries, and attributes are added over time:
+
+- **Open JSON catchalls**: All persisted and nested barcode/product Zod schemas
+  use `.catchall(BarcodeJsonValueSchema)` instead of `.strict()`. Unknown future
+  fields added by newer clients survive parsing (`parseCurrentDataset`), metadata
+  merges (`mergeProductMetadata`), UI edits (via `...prior` spreads), causal
+  two-device sync, and backup export/restore (`exportDataset` / `importDataset`).
+- **Open lower_snake_case vocabularies**: `symbology`, `captureOrigin`,
+  identifier `kind`, package `unit`, association `relationshipType`, and
+  `externalReferences[].kind` accept any `^[a-z][a-z0-9_]{0,63}$` token rather
+  than closed enums. Known values are documented in `KNOWN_*` constants and
+  returned via `get_product_metadata({ includeConventions: true })`.
+- **Extensible attributes & references**: `Product.attributes` (up to 128 keys)
+  and `metadata` bags accept arbitrary structured JSON without schema changes.
+  `Product.externalReferences` (up to 64 entries) holds typed references across
+  retailers (`product_url`, `manufacturer_url`, `datasheet_url`,
+  `article_number`, `varunummer`, `sku`, `mpn`, `asin`, `isbn`, `issn`, `other`,
+  plus custom kinds) with optional `scope`, `fieldName`, `url`, `label`, and
+  `metadata`.
 
 ## Incremental Enrichment & Completeness
 
@@ -50,15 +87,24 @@ and purchase context (`src/domain/barcodes/enrichment.ts`):
 
 - **Field-specific completeness**: Callers pass `requestedFields` (defaulting
   to core fields such as `name`, `brand`, `variant`, `productType`, `package`).
-  Specialized attributes use `attributes.<key>` (e.g. `attributes.ingredients`).
-  A product marked `completed` for core fields is automatically rediscovered
-  when a session later requests a new attribute such as `attributes.ingredients`.
+  Core fields also include `standardizedName` (canonical cross-retailer name)
+  and `manufacturer` (maker/producer; MCP accepts `maker` as an alias).
+  Specialized attributes use `attributes.<key>` (e.g. `attributes.ingredients`,
+  `attributes.technical_specs`, `attributes.country_of_origin`,
+  `attributes.allergens`, `attributes.certifications`,
+  `attributes.comparison_unit`, `attributes.alcohol_by_volume`). A product
+  marked `completed` for core fields is automatically rediscovered when a
+  session later requests a new attribute such as `attributes.ingredients`.
 - **Evidence strength & manual overrides**: `mergeProductMetadata` enforces:
   `manualOverride: true` (100) > `verified` (80) > `documented` / `not_applicable`
   (60) > `inferred` (40) > `ambiguous` (20) > `not_found` (10). Weaker updates
   never overwrite stronger values or manual overrides; instead they preserve the
   existing value and append a conflict entry in `fieldMeta[field].conflicts`.
   Unrelated fields and custom attributes are always preserved.
+- **Union-merged `externalReferences`**: Distinct `(kind, scope, normalizedValue)`
+  references are union-merged across updates even when existing
+  `externalReferences` carry higher evidence rank, so adding a second retailer's
+  article number or product URL never erases an earlier one.
 - **Retry eligibility**: Unsuccessful attempts (`not_found`, `temporary_failure`,
   `ambiguous`) persist via `record_enrichment_attempt` with optional `retryAfter`
   and `evidenceFingerprint`. Candidates remain suppressed until `retryAfter`
@@ -89,6 +135,18 @@ Dibwyl reuses the existing Cloudflare D1 `mcp_inbox` and Google Drive
   `add_expense`, `add_receipt`, `add_barcode_observations`,
   `mutate_barcode_associations`, `upsert_product_metadata`, and
   `record_enrichment_attempt`.
+- Observations sent via `add_expense`, `add_receipt`, or
+  `add_barcode_observations` accept any combination of `rawValue`, `productUrl`,
+  and `articleNumber` (at least one required), plus optional `fieldName`,
+  `externalReferences`, and `metadata`. When both `rawValue` and `articleNumber`
+  are supplied, the article number is preserved inside `externalReferences`.
+- `upsert_product_metadata` accepts `standardizedName`, `manufacturer` (or
+  alias `maker`), `productUrl`/`productUrls`, `articleNumbers`,
+  `externalReferences`, and `identifiers` (alias for `rawBarcodes`).
+- `get_product_metadata` accepts `productUrl` and `articleNumber` alongside
+  `identifierId`, `productId`, and `rawValue`, and falls back to matching
+  `Product.externalReferences` when the URL or article number is not a
+  standalone `ProductIdentifier`.
 - Every read tool overlays pending inbox operations chronologically on top of
   the latest `mcp-snapshot.json`, giving immediate read-after-write consistency
   for both pending and already-synchronized records.
@@ -101,10 +159,12 @@ Dibwyl reuses the existing Cloudflare D1 `mcp_inbox` and Google Drive
   `not_found` or `temporary_failure`, its status advances to `partial` and
   `retryAfter` is cleared.
 - `query_expenses` keeps default responses lean. Pass `includeBarcodes: true`
-  or `includeProductMetadata: true` to attach observations, associations, and
-  lightweight product summaries. Filtering by `barcode`, `identifierId`, or
-  `productId` matches distinct rows without duplicating multi-barcode items or
-  splitting/inflating financial totals.
+  or `includeProductMetadata: true` to attach observations (including
+  `productUrl`, `fieldName`, `externalReferences`, `metadata`), associations,
+  and lightweight product summaries (including `standardizedName` and
+  `manufacturer`). Filtering by `barcode` matches raw values, equivalent global
+  GTINs, canonicalized product URLs, and article numbers (including observation
+  `externalReferences`) without duplicating rows or splitting/inflating totals.
 - `add_expense` deduplicates retries within the duplicate window by sorted
   unique `identifierId`s (while preserving all raw observations on the initial
   write); all barcode tools also accept an explicit `idempotencyKey`.
@@ -113,12 +173,14 @@ Dibwyl reuses the existing Cloudflare D1 `mcp_inbox` and Google Drive
 
 - All four record types sync together through the existing Automerge/Drive
   causal snapshot (`src/adapters/sync/causal.ts`) and conflict resolution
-  (`src/domain/conflict/merge.ts`), including optional-field clearing.
+  (`src/domain/conflict/merge.ts`), including optional-field clearing and
+  unknown future fields.
 - Disjoint edits on concurrent devices merge cleanly, so a stale device adding
   an expense cannot erase newer enrichment synced from another device.
 - Canonical JSON export/import preserves all observations, associations,
-  identifiers, products, provenance, conflicts, and research progress. Older v1
-  datasets without the four barcode arrays default them to `[]` cleanly.
+  identifiers, products, provenance, conflicts, research progress, and unknown
+  future fields. Older v1 datasets without the four barcode arrays default them
+  to `[]` cleanly.
 - Deleting a receipt purchase line or adjustment preserves receipt-level
   observations and deletes + tombstones obsolete associations targeting that
   line. Deleting a receipt or project removes project-scoped observations and
@@ -255,6 +317,55 @@ Dibwyl reuses the existing Cloudflare D1 `mcp_inbox` and Google Drive
    remaining enrichment and association counts and field conventions, then call
    `discover_enrichment_candidates` or `query_barcode_observations({ needsAssociationWork: true })`
    — no full ledger scan required.
+
+7. **Capture a Swedish store article number & product URL, then enrich**
+
+   ```json
+   {
+     "tool": "add_barcode_observations",
+     "arguments": {
+       "ownerType": "receipt",
+       "ownerId": "receipt-ikea-1",
+       "observations": [
+         {
+           "articleNumber": "802.758.87",
+           "fieldName": "artikelnummer",
+           "scope": "retailer:ikea",
+           "productUrl": "https://www.ikea.com/se/sv/p/kallax-hylla-vit-80275887/"
+         }
+       ],
+       "idempotencyKey": "ikea-art-1"
+     }
+   }
+   ```
+
+   ```json
+   {
+     "tool": "upsert_product_metadata",
+     "arguments": {
+       "items": [
+         {
+           "identifiers": [
+             {
+               "articleNumber": "802.758.87",
+               "scope": "retailer:ikea",
+               "fieldName": "artikelnummer"
+             }
+           ],
+           "name": "KALLAX",
+           "standardizedName": "KALLAX Shelf unit white 77x147 cm",
+           "maker": "IKEA of Sweden",
+           "productUrl": "https://www.ikea.com/se/sv/p/kallax-hylla-vit-80275887/",
+           "articleNumbers": [
+             { "value": "802.758.87", "scope": "retailer:ikea", "fieldName": "artikelnummer" }
+           ],
+           "attributes": { "country_of_origin": "PL", "technical_specs": { "width_cm": 77 } }
+         }
+       ],
+       "idempotencyKey": "ikea-meta-1"
+     }
+   }
+   ```
 
 ## Breaking Changes (Barcode-Specific)
 

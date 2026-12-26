@@ -529,6 +529,10 @@ export function createReceiptManagementService(
                 "Enter a valid unit price.",
               );
             }
+            if (changes.barcodes !== undefined) {
+              if (changes.barcodes.length === 0) delete nextLine.barcodes;
+              else nextLine.barcodes = changes.barcodes;
+            }
             updated = ReceiptPurchaseLineSchema.parse(nextLine);
           } else {
             if (
@@ -647,6 +651,9 @@ export function createReceiptManagementService(
               description: changes.description,
               ...(quantity === undefined ? {} : { quantity }),
               ...(unitPrice === undefined ? {} : { unitPrice }),
+              ...(changes.barcodes?.length
+                ? { barcodes: changes.barcodes }
+                : {}),
               lineTotal: ensureOutflowSign(
                 canonicalValue(changes.lineTotal, "Enter a valid line total."),
               ),

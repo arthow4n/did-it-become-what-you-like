@@ -14,6 +14,7 @@ export type ReceiptLineEditorValue = {
   amount: string;
   quantity?: string;
   unitPrice?: string;
+  barcodes?: string[];
   lineId?: string;
 };
 

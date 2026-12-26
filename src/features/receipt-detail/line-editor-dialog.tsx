@@ -9,6 +9,8 @@ import {
   Stack,
 } from "../../design-system/index.ts";
 
+import { BarcodeField } from "../barcode/barcode-field.tsx";
+
 export type ReceiptLineEditorDialogProps = {
   readonly isOpen: boolean;
   readonly isDismissable: boolean;
@@ -63,6 +65,15 @@ export function ReceiptLineEditorDialog({
               linkOptions={linkOptions}
               onChange={onChange}
             />
+            {value.type === "purchase"
+              ? (
+                <BarcodeField
+                  barcodes={value.barcodes}
+                  onChange={(barcodes) => onChange({ ...value, barcodes })}
+                  disabled={mutationFailure || !isDismissable}
+                />
+              )
+              : null}
             {mutationFailure
               ? (
                 <InlineNotice tone="danger" title="Save failed">

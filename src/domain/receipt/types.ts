@@ -130,6 +130,7 @@ export type ReceiptPurchaseLineChanges = {
   readonly quantity?: string | null;
   readonly unitPrice?: string | null;
   readonly lineTotal: string;
+  readonly barcodes?: string[];
 };
 
 export type ReceiptAdjustmentChanges = {

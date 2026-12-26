@@ -81,9 +81,10 @@ and multi-device synchronization according to the agreed sync design.
   scan. It lets the owner enter merchant/date/time/currency/total once and add
   multiple categorized purchase lines; it commits the receipt parent and lines
   atomically using the same receipt model.
-- Expenses and receipt parents can have optional barcode lists. The expense
-  form and receipt review can scan multiple product codes in one camera session,
-  and users can add or remove typed codes. The same code is stored once per
+- Expenses, receipt parents and purchase lines can have optional barcode
+  lists. The expense form, receipt review and saved receipt editors can scan
+  multiple product codes in one camera session, and users can add or remove
+  typed codes. Edits are staged until saved. The same code is stored once per
   record; repeating a scan does not change quantity. Barcode capture is local
   and independent of receipt-photo AI. Receipt-level codes are not inferred
   to describe a specific line. Supported product identifiers with a valid GTIN
@@ -390,10 +391,11 @@ and multi-device synchronization according to the agreed sync design.
 - Receipt detail shows the merchant, occurred-at date and optional time,
   currency, printed total, selected-line total, difference, purchase lines, and
   adjustments before edit or destructive actions are offered.
-- The editable metadata allowlist is merchant, calendar date, optional time, and
-  printed total. Currency and project assignment are read-only in this
-  milestone; changing either would require a separate conversion or aggregate
-  reassignment contract.
+- The editable metadata allowlist is merchant, calendar date, optional time,
+  printed total, and receipt-level barcodes. A purchase line editor can edit
+  the barcodes associated with that specific line. Currency and project
+  assignment are read-only; changing either would require a separate conversion
+  or aggregate reassignment contract.
 - Metadata and line edits are staged in their focused editor and commit only
   after an explicit **Save changes** action. Input changes do not mutate the
   saved aggregate. A dirty editor offers **Keep editing** and **Discard

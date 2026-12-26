@@ -303,6 +303,7 @@ export const savedReceiptMachine = setup({
               quantity: line.quantity ?? null,
               unitPrice: line.unitPrice ?? null,
               lineTotal: line.lineTotal,
+              barcodes: line.barcodes,
             },
           }
           : {

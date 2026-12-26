@@ -13,12 +13,20 @@ import {
 } from "./types.ts";
 
 export function ReceiptDetailEditors(
-  { actor, categories, linkOptions, currency, quickUpdating }: {
+  {
+    actor,
+    categories,
+    linkOptions,
+    currency,
+    quickUpdating,
+    quickMetadataUpdating = false,
+  }: {
     actor: SavedReceiptActor;
     categories: readonly Category[];
     linkOptions: SelectOption[];
     currency: string;
     quickUpdating: boolean;
+    quickMetadataUpdating?: boolean;
   },
 ) {
   const view = useSelector(actor, selectReceiptEditor, shallowEqual);
@@ -26,11 +34,12 @@ export function ReceiptDetailEditors(
   const {
     lineDraft,
     addLineDraft,
-    editingMetadata,
     editingAddLine,
     mutationFailure,
     pendingMutationKind,
   } = view;
+  const editingMetadata = view.editingMetadata &&
+    !(quickMetadataUpdating && !mutationFailure);
   const editingLine = view.editingLine && !(quickUpdating && !mutationFailure);
   const activeLineEditorValue = lineDraft
     ? editorValue(lineDraft)

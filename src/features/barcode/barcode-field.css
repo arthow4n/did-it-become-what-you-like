@@ -5,8 +5,11 @@
 }
 
 .barcode-field__trigger {
+  width: auto;
   min-height: 2.75rem;
   padding-inline: var(--space-3);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .barcode-field__viewfinder {
@@ -21,7 +24,7 @@
 .barcode-field__preview {
   display: block;
   width: 100%;
-  height: clamp(7rem, 27dvh, 15rem);
+  height: clamp(7rem, 22dvh, 13rem);
   object-fit: contain;
 }
 
@@ -41,15 +44,30 @@
   place-content: center;
 }
 
+.barcode-field__entry-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.barcode-field__entry-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.barcode-field__add-button {
+  flex-shrink: 0;
+}
+
 .barcode-field__status {
   display: grid;
   gap: var(--space-1);
-  min-height: 2.75rem;
   overflow-wrap: anywhere;
 }
 
 .barcode-field__codes {
-  max-height: 28dvh;
+  max-height: 22dvh;
   overflow: auto;
   padding: 0;
   margin: 0;

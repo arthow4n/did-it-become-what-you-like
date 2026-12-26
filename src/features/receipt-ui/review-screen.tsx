@@ -325,52 +325,74 @@ export function ReceiptReviewScreen({
   return (
     <ContentContainer size="review">
       <Stack gap={5}>
-        <PageHeader
-          title={pageTitle}
-          headingLevel={1}
-          leading={dirty
-            ? (
-              <AdaptiveDialog
-                trigger={
-                  <IconButton
-                    icon={<X />}
-                    aria-label="Close"
-                    variant="quiet"
-                  />
-                }
-                title="Discard receipt review?"
-              >
-                {(close) => (
-                  <Stack gap={4}>
-                    <Text>Your saved review draft will be removed.</Text>
-                    <Inline>
-                      <Button variant="quiet" onPress={close}>
-                        Keep reviewing
-                      </Button>
-                      <Button
-                        variant="danger"
-                        onPress={() => {
-                          send({ type: "receipt.review.discard" });
-                          close();
-                        }}
-                      >
-                        Discard review
-                      </Button>
-                    </Inline>
-                  </Stack>
-                )}
-              </AdaptiveDialog>
-            )
-            : (
-              <IconButton
-                icon={<X />}
-                aria-label="Close"
-                variant="quiet"
-                isDisabled={snapshot.hasTag("saving")}
-                onPress={closeReview}
+        <div className="local-ui-compact-header">
+          <PageHeader
+            title={pageTitle}
+            headingLevel={1}
+            leading={dirty
+              ? (
+                <AdaptiveDialog
+                  trigger={
+                    <IconButton
+                      icon={<X />}
+                      aria-label="Close"
+                      variant="quiet"
+                    />
+                  }
+                  title="Discard receipt review?"
+                >
+                  {(close) => (
+                    <Stack gap={4}>
+                      <Text>Your saved review draft will be removed.</Text>
+                      <Inline>
+                        <Button variant="quiet" onPress={close}>
+                          Keep reviewing
+                        </Button>
+                        <Button
+                          variant="danger"
+                          onPress={() => {
+                            send({ type: "receipt.review.discard" });
+                            close();
+                          }}
+                        >
+                          Discard review
+                        </Button>
+                      </Inline>
+                    </Stack>
+                  )}
+                </AdaptiveDialog>
+              )
+              : (
+                <IconButton
+                  icon={<X />}
+                  aria-label="Close"
+                  variant="quiet"
+                  isDisabled={snapshot.hasTag("saving")}
+                  onPress={closeReview}
+                />
+              )}
+            actions={
+              <BarcodeField
+                observations={review.parent.barcodeObservations}
+                disabled={snapshot.hasTag("saving")}
+                onChange={(barcodeObservations) => {
+                  const current = actor.getSnapshot().context.review;
+                  if (current) {
+                    send({
+                      type: "receipt.review.change-parent",
+                      parent: {
+                        ...current.parent,
+                        barcodeObservations: barcodeObservations.length
+                          ? barcodeObservations
+                          : undefined,
+                      },
+                    });
+                  }
+                }}
               />
-            )}
-        />
+            }
+          />
+        </div>
         <ReceiptMetadata
           metadata={{
             merchant: review.parent.merchant,
@@ -387,24 +409,6 @@ export function ReceiptReviewScreen({
           hideTotal={isMenu &&
             moneyCompare(review.parent.printedTotal, "0") === 0}
           onEdit={openMetadata}
-        />
-        <BarcodeField
-          observations={review.parent.barcodeObservations}
-          disabled={snapshot.hasTag("saving")}
-          onChange={(barcodeObservations) => {
-            const current = actor.getSnapshot().context.review;
-            if (current) {
-              send({
-                type: "receipt.review.change-parent",
-                parent: {
-                  ...current.parent,
-                  barcodeObservations: barcodeObservations.length
-                    ? barcodeObservations
-                    : undefined,
-                },
-              });
-            }
-          }}
         />
         {!isMenu
           ? (

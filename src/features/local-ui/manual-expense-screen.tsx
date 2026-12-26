@@ -37,7 +37,10 @@ import {
   Stack,
 } from "../../design-system/index.ts";
 import { useNotifyLocalMutation } from "../sync-ui/index.ts";
-import { ManualExpenseFields } from "./manual-expense-fields.tsx";
+import {
+  ExpenseBarcodeAction,
+  ManualExpenseFields,
+} from "./manual-expense-fields.tsx";
 import { LoadingScreen } from "./navigation.tsx";
 export function ManualExpenseRecoveryScreen({
   message,
@@ -580,40 +583,50 @@ function ManualExpenseFormContent({
     () =>
       isEditingExisting
         ? (
-          <PageHeader
-            headingLevel={1}
-            title="Edit expense"
-            leading={
-              <IconButton
-                icon={<X />}
-                aria-label="Close"
-                variant="quiet"
-                isDisabled={formLocked}
-                onPress={handleBack}
-              />
-            }
-          />
+          <div className="local-ui-manual-expense__header">
+            <PageHeader
+              headingLevel={1}
+              title="Edit expense"
+              leading={
+                <IconButton
+                  icon={<X />}
+                  aria-label="Close"
+                  variant="quiet"
+                  isDisabled={formLocked}
+                  onPress={handleBack}
+                />
+              }
+              actions={
+                <ExpenseBarcodeAction actor={actor} isDisabled={formLocked} />
+              }
+            />
+          </div>
         )
         : (
           <div className="local-ui-manual-expense__header">
             <PageHeader
               headingLevel={1}
               title="New expense"
-              actions={onManualReceipt
-                ? (
-                  <IconButton
-                    icon={<ReceiptText size={18} />}
-                    aria-label="Enter receipt manually"
-                    title="Enter receipt manually"
-                    variant="quiet"
-                    onPress={onManualReceipt}
-                  />
-                )
-                : undefined}
+              actions={
+                <>
+                  <ExpenseBarcodeAction actor={actor} isDisabled={formLocked} />
+                  {onManualReceipt
+                    ? (
+                      <IconButton
+                        icon={<ReceiptText size={18} />}
+                        aria-label="Enter receipt manually"
+                        title="Enter receipt manually"
+                        variant="quiet"
+                        onPress={onManualReceipt}
+                      />
+                    )
+                    : null}
+                </>
+              }
             />
           </div>
         ),
-    [formLocked, handleBack, isEditingExisting, onManualReceipt],
+    [actor, formLocked, handleBack, isEditingExisting, onManualReceipt],
   );
   return (
     <ContentContainer size="form">

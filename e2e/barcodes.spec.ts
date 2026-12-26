@@ -60,23 +60,25 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
     "Barcode market",
   );
   const trigger = page.getByRole("button", {
-    name: "Scan barcodes",
+    name: "Barcodes",
     exact: true,
   });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
   await page.evaluate(() => sessionStorage.setItem("scan-fixture", "active"));
   await trigger.click();
-  const scanner = page.getByRole("dialog", { name: "Scan barcodes" });
+  const scanner = page.getByRole("dialog", { name: "Barcodes" });
   await expect(scanner).toBeVisible();
   await expect(scanner.getByLabel("Live barcode camera preview")).toBeVisible();
+  await expect(scanner.getByRole("textbox", { name: "Enter barcode" }))
+    .toBeVisible();
   await expect(scanner.getByRole("status")).toContainText(
     "2 barcodes on this entry",
   );
   await scanner.getByRole("button", { name: "Done", exact: true }).click();
   await expect(scanner).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Scan barcodes (2)", exact: true }),
+    page.getByRole("button", { name: "Barcodes (2)", exact: true }),
   ).toBeVisible();
   await page.evaluate(() => sessionStorage.removeItem("scan-fixture"));
   await page.getByRole("button", { name: "Save expense" }).click();
@@ -86,9 +88,8 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
   await page.getByLabel("Expenses").getByRole("button", {
     name: /Barcode market/,
   }).click();
-  await page.getByRole("button", { name: "Scan barcodes (2)", exact: true })
+  await page.getByRole("button", { name: "Barcodes (2)", exact: true })
     .click();
-  await page.getByRole("button", { name: "Enter or edit codes" }).click();
   await expect(page.getByText("036000291452", { exact: true })).toBeVisible();
   await expect(page.getByText("LOCAL-DEMO", { exact: true })).toBeVisible();
 
@@ -102,9 +103,8 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
   await page.getByLabel("Expenses").getByRole("button", {
     name: /Barcode market/,
   }).click();
-  await page.getByRole("button", { name: "Scan barcodes (2)", exact: true })
+  await page.getByRole("button", { name: "Barcodes (2)", exact: true })
     .click();
-  await page.getByRole("button", { name: "Enter or edit codes" }).click();
   await expect(page.getByText("EDITED-EXPENSE", { exact: true })).toBeVisible();
   await expect(page.getByText("LOCAL-DEMO", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -121,9 +121,8 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
   await item.getByLabel("Description").fill("Receipt item");
   await item.getByLabel("Amount paid").fill("5");
   await item.getByRole("button", { name: "Save line" }).click();
-  await page.getByRole("button", { name: "Scan barcodes", exact: true })
+  await page.getByRole("button", { name: "Barcodes", exact: true })
     .click();
-  await page.getByRole("button", { name: "Enter or edit codes" }).click();
   await page.getByRole("textbox", { name: "Enter barcode" }).fill(
     "RECEIPT-DEMO",
   );
@@ -140,38 +139,25 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
   }
   await viewReceipt.click();
   await expect(page.getByText("1 barcode", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
-  const savedDetails = page.getByRole("dialog", {
-    name: "Edit receipt details",
-  });
-  await savedDetails.getByRole("button", {
-    name: "Scan barcodes (1)",
+  await page.getByRole("button", {
+    name: "Barcodes (1)",
     exact: true,
-  })
-    .click();
-  const savedScanner = page.getByRole("dialog", { name: "Scan barcodes" });
-  await savedScanner.getByRole("button", { name: "Enter or edit codes" })
-    .click();
+  }).click();
+  const savedScanner = page.getByRole("dialog", { name: "Barcodes" });
   await expect(savedScanner.getByText("RECEIPT-DEMO", { exact: true }))
     .toBeVisible();
-  await savedScanner.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(savedDetails).toBeVisible();
-  await savedDetails.getByRole("button", { name: "Scan barcodes (1)" }).click();
-  await savedScanner.getByRole("button", { name: "Enter or edit codes" })
-    .click();
   await savedScanner.getByRole("textbox", { name: "Enter barcode" }).fill(
     "EDITED-RECEIPT",
   );
   await savedScanner.getByRole("button", { name: "Add barcode" }).click();
   await savedScanner.getByRole("button", { name: "Done", exact: true }).click();
-  await savedDetails.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("2 barcodes", { exact: true })).toBeVisible();
 
   const editLine = page.getByRole("region", { name: "Purchase lines" })
     .getByRole("button", { name: "Edit", exact: true });
   const lineEditor = page.getByRole("dialog", { name: "Edit receipt line" });
   await editLine.click();
-  await expect(lineEditor.getByRole("button", { name: /Scan barcodes/ }))
+  await expect(lineEditor.getByRole("button", { name: /Barcodes/ }))
     .toHaveCount(0);
   await lineEditor.getByRole("button", { name: "Cancel", exact: true }).click();
 });

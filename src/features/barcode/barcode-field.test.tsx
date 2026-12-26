@@ -41,8 +41,7 @@ test("manual entry preserves leading zeroes, allows repeated observations, never
       </form>,
     );
     expect(view.queryByRole("dialog")).toBeNull();
-    fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
-    fireEvent.click(view.getByRole("button", { name: "Enter or edit codes" }));
+    fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
     const entry = view.getByRole("textbox", { name: "Enter barcode" });
     fireEvent.change(entry, { target: { value: " 036000291452 " } });
     expect(fireEvent.keyDown(entry, { key: "Enter" })).toBe(false);
@@ -120,7 +119,7 @@ test("camera continuously adds new codes verbatim including QR, suppresses same-
       });
       const onChange = vi.fn();
       const view = render(<ControlledField onChange={onChange} />);
-      fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
+      fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
       await waitFor(() =>
         expect(detect.mock.calls.length).toBeGreaterThanOrEqual(3)
       );
@@ -200,7 +199,7 @@ test("a camera stream returned after close is released without ever scanning", a
         value: { getUserMedia },
       });
       const view = render(<ControlledField onChange={vi.fn()} />);
-      fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
+      fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
       await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
       fireEvent.click(
         view.getByRole("button", { name: "Close barcode scanner" }),
@@ -221,12 +220,9 @@ test("keeps manual entry available when the browser lacks a scanner", async () =
     try {
       const onChange = vi.fn();
       const view = render(<ControlledField onChange={onChange} />);
-      fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
+      fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
       await waitFor(() =>
         expect(view.getByText(/This browser cannot scan barcodes/)).toBeTruthy()
-      );
-      fireEvent.click(
-        view.getByRole("button", { name: "Enter or edit codes" }),
       );
       const field = view.getByRole("textbox", { name: "Enter barcode" });
       fireEvent.change(field, { target: { value: "FALLBACK-TEST" } });
@@ -254,8 +250,7 @@ test("supports >256-char product URLs and Swedish article numbers without clicka
     expect(longUrl.length).toBeGreaterThan(256);
 
     const view = render(<ControlledField onChange={onChange} />);
-    fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
-    fireEvent.click(view.getByRole("button", { name: "Enter or edit codes" }));
+    fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
     const field = view.getByRole("textbox", { name: "Enter barcode" });
     expect(
       view.getByText("Barcode, product URL, or store article number"),
@@ -303,8 +298,7 @@ test("renders fieldName prefix and plain-text hostname hint when productUrl diff
         onChange={vi.fn()}
       />,
     );
-    fireEvent.click(view.getByRole("button", { name: "Scan barcodes (1)" }));
-    fireEvent.click(view.getByRole("button", { name: "Enter or edit codes" }));
+    fireEvent.click(view.getByRole("button", { name: "Barcodes (1)" }));
     expect(
       view.getByText("artikelnummer: 802.758.87 (ikea.com) · KALLAX Shelf"),
     ).toBeTruthy();

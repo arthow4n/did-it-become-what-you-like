@@ -305,14 +305,22 @@
     min-width: 0;
   }
 
+  .local-ui-compact-header .ds-page-header,
   .local-ui-manual-expense__header .ds-page-header {
     flex-wrap: nowrap;
     gap: var(--space-2);
   }
 
+  .local-ui-compact-header .ds-page-header__title,
+  .local-ui-manual-expense__header .ds-page-header__title {
+    flex: 1 1 auto;
+  }
+
+  .local-ui-compact-header .ds-page-header__actions,
   .local-ui-manual-expense__header .ds-page-header__actions {
     width: auto;
     flex: 0 0 auto;
+    flex-wrap: nowrap;
   }
 
   .local-ui-manual-expense__form > .ds-form-layout > .ds-stack {

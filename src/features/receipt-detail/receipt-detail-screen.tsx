@@ -1,12 +1,15 @@
 import { shallowEqual, useActorRef, useSelector } from "@xstate/react";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
+  type BarcodeObservation,
+  type BarcodeObservationDraft,
   moneySubtract,
   moneySum,
   receiptLineAmount,
 } from "../../domain/index.ts";
 import { createSavedReceiptMachine } from "../../actors/saved-receipt.ts";
+import { BarcodeField } from "../barcode/barcode-field.tsx";
 import type { SavedReceiptActorOutput } from "../../actors/contracts/saved-receipt.ts";
 import {
   Button,
@@ -37,6 +40,25 @@ import { ReceiptDetailEditors } from "./editors.tsx";
 import { selectReceiptDetailView } from "./selectors.ts";
 import { QuickCategoryDialog } from "../receipt-ui/review-screen.tsx";
 
+function toObservationDrafts(
+  observations: readonly BarcodeObservation[],
+): BarcodeObservationDraft[] {
+  return observations.map((obs) => ({
+    id: obs.id,
+    rawValue: obs.rawValue,
+    symbology: obs.symbology,
+    captureOrigin: obs.captureOrigin,
+    ...(obs.capturedAt === undefined ? {} : { capturedAt: obs.capturedAt }),
+    ...(obs.productUrl === undefined ? {} : { productUrl: obs.productUrl }),
+    ...(obs.fieldName === undefined ? {} : { fieldName: obs.fieldName }),
+    ...(obs.externalReferences === undefined
+      ? {}
+      : { externalReferences: obs.externalReferences }),
+    ...(obs.metadata === undefined ? {} : { metadata: obs.metadata }),
+    ...(obs.note === undefined ? {} : { note: obs.note }),
+  }));
+}
+
 export function ReceiptDetailScreen({
   service,
   receiptId,
@@ -60,6 +82,12 @@ export function ReceiptDetailScreen({
   const focusedLineRef = useRef<string | undefined>(undefined);
   const pendingAddedLineIds = useRef<Set<string> | null>(null);
   const quickCategoryIdRef = useRef<string | null>(null);
+  const quickMetadataUpdatingRef = useRef(false);
+  const [quickBarcodesDraft, setQuickBarcodesDraft] = useState<
+    BarcodeObservationDraft[] | null
+  >(null);
+  const quickBarcodesDraftRef = useRef<BarcodeObservationDraft[] | null>(null);
+  const quickBarcodesDirtyRef = useRef(false);
 
   const {
     mutationFailure,
@@ -70,6 +98,7 @@ export function ReceiptDetailScreen({
   useEffect(() => {
     if (view.ready) {
       quickCategoryIdRef.current = null;
+      quickMetadataUpdatingRef.current = false;
     }
   }, [view.ready]);
 
@@ -342,23 +371,71 @@ export function ReceiptDetailScreen({
   const closeDeleteDialog = () => {
     send({ type: "receipt.detail.cancel-delete" });
   };
+  const savedBarcodeDrafts = toObservationDrafts(aggregate.barcodeObservations);
+  const productLabels = Object.fromEntries(
+    Object.entries(aggregate.productSummaries).flatMap(([obsId, summary]) => {
+      const label = [summary.brand, summary.name].filter(Boolean).join(" · ");
+      return label ? [[obsId, label]] : [];
+    }),
+  );
 
   return (
     <ContentContainer size="review" className="local-ui-receipt-detail">
       <Stack gap={5}>
-        <PageHeader
-          title={receipt.merchant || "Receipt"}
-          eyebrow="Saved receipt"
-          headingLevel={1}
-          leading={
-            <IconButton
-              icon={<ArrowLeft />}
-              aria-label="Back to expenses"
-              variant="quiet"
-              onPress={() => send({ type: "receipt.detail.back" })}
-            />
-          }
-        />
+        <div className="local-ui-compact-header">
+          <PageHeader
+            title={receipt.merchant || "Receipt"}
+            eyebrow="Saved receipt"
+            headingLevel={1}
+            leading={
+              <IconButton
+                icon={<ArrowLeft />}
+                aria-label="Back to expenses"
+                variant="quiet"
+                onPress={() => send({ type: "receipt.detail.back" })}
+              />
+            }
+            actions={
+              <BarcodeField
+                observations={quickBarcodesDraft ?? savedBarcodeDrafts}
+                productLabels={productLabels}
+                disabled={isMutating}
+                onOpenChange={(open) => {
+                  if (open) {
+                    quickBarcodesDraftRef.current = savedBarcodeDrafts;
+                    setQuickBarcodesDraft(savedBarcodeDrafts);
+                    quickBarcodesDirtyRef.current = false;
+                    return;
+                  }
+                  const draftToSave = quickBarcodesDraftRef.current;
+                  if (quickBarcodesDirtyRef.current && draftToSave !== null) {
+                    quickMetadataUpdatingRef.current = true;
+                    send({ type: "receipt.detail.edit-metadata" });
+                    send({
+                      type: "receipt.detail.change-metadata",
+                      changes: {
+                        merchant: receipt.merchant ?? null,
+                        date: receipt.date,
+                        time: receipt.time ?? null,
+                        printedTotal: receipt.printedTotal,
+                        barcodeObservations: draftToSave,
+                      },
+                    });
+                    send({ type: "receipt.detail.save-metadata" });
+                  }
+                  quickBarcodesDraftRef.current = null;
+                  setQuickBarcodesDraft(null);
+                  quickBarcodesDirtyRef.current = false;
+                }}
+                onChange={(next) => {
+                  quickBarcodesDirtyRef.current = true;
+                  quickBarcodesDraftRef.current = next;
+                  setQuickBarcodesDraft(next);
+                }}
+              />
+            }
+          />
+        </div>
 
         <ReceiptMetadata
           metadata={{
@@ -580,6 +657,7 @@ export function ReceiptDetailScreen({
         linkOptions={links}
         currency={receipt.currency}
         quickUpdating={quickCategoryIdRef.current !== null}
+        quickMetadataUpdating={quickMetadataUpdatingRef.current}
       />
 
       <ConfirmDialog

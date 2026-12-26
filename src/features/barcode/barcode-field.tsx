@@ -27,8 +27,10 @@ import "./barcode-field.css";
 type BarcodeFieldProps = {
   observations?: readonly BarcodeObservationDraft[];
   onChange: (observations: BarcodeObservationDraft[]) => void;
+  onOpenChange?: (open: boolean) => void;
   productLabels?: Readonly<Record<string, string>>;
   disabled?: boolean;
+  triggerLabel?: string;
 };
 
 const emptyObservations: readonly BarcodeObservationDraft[] = [];
@@ -52,11 +54,13 @@ function urlHostHint(productUrl: string | undefined): string | undefined {
 export function BarcodeField({
   observations = emptyObservations,
   onChange,
+  onOpenChange,
   productLabels,
   disabled = false,
+  triggerLabel = "Barcodes",
 }: BarcodeFieldProps) {
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<"scan" | "edit">("scan");
+  const [cameraOpen, setCameraOpen] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [entry, setEntry] = useState("");
   const [message, setMessage] = useState("");
@@ -149,14 +153,10 @@ export function BarcodeField({
   const openChange = (next: boolean) => {
     suppressed.current.clear();
     setOpen(next);
-    setMode("scan");
+    setCameraOpen(true);
     setEntry("");
     setMessage("");
-  };
-
-  const switchMode = (next: "scan" | "edit") => {
-    setMode(next);
-    setMessage("");
+    onOpenChange?.(next);
   };
 
   const count = observations.length === 1
@@ -168,7 +168,7 @@ export function BarcodeField({
       <AdaptiveDialog
         isOpen={open && !disabled}
         onOpenChange={openChange}
-        title="Scan barcodes"
+        title="Barcodes"
         closeLabel="Close barcode scanner"
         className="barcode-field__dialog"
         trigger={
@@ -176,6 +176,7 @@ export function BarcodeField({
             type="button"
             variant="secondary"
             className="barcode-field__trigger"
+            title="Scan or add barcodes"
             aria-haspopup="dialog"
             aria-expanded={open && !disabled}
             isDisabled={disabled}
@@ -183,9 +184,8 @@ export function BarcodeField({
             <span className="barcode-field__button-content">
               <ScanBarcode size={17} aria-hidden="true" />
               <span>
-                Scan barcodes{observations.length
-                  ? ` (${observations.length})`
-                  : ""}
+                {triggerLabel}
+                {observations.length ? ` (${observations.length})` : ""}
               </span>
             </span>
           </Button>
@@ -194,7 +194,7 @@ export function BarcodeField({
         {open && !disabled
           ? (
             <Stack gap={3}>
-              {mode === "scan"
+              {cameraOpen
                 ? (
                   <BarcodeCameraPreview
                     key={attempt}
@@ -202,88 +202,41 @@ export function BarcodeField({
                     onRetry={() => setAttempt((value) => value + 1)}
                   />
                 )
-                : (
-                  <Stack gap={2}>
-                    <TextField
-                      label="Enter barcode"
-                      description="Barcode, product URL, or store article number"
-                      value={entry}
-                      autoComplete="off"
-                      spellCheck={false}
-                      onChange={setEntry}
-                      onKeyDown={(event) => {
-                        if (event.key !== "Enter") return;
-                        event.preventDefault();
-                        if (entry.trim()) {
-                          applyCodes(
-                            [{ rawValue: entry, symbology: "unknown" }],
-                            true,
-                          );
-                        }
-                      }}
-                    />
-                    <Inline>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        isDisabled={!entry.trim()}
-                        onPress={() =>
-                          applyCodes(
-                            [{ rawValue: entry, symbology: "unknown" }],
-                            true,
-                          )}
-                      >
-                        Add barcode
-                      </Button>
-                    </Inline>
-                    {observations.length > 0
-                      ? (
-                        <ul
-                          className="barcode-field__codes"
-                          aria-label="Added barcodes"
-                        >
-                          {observations.map((obs, index) => {
-                            const label =
-                              (obs.id ? productLabels?.[obs.id] : undefined) ??
-                                productLabels?.[obs.rawValue];
-                            const hostHint = obs.productUrl &&
-                                obs.productUrl !== obs.rawValue
-                              ? urlHostHint(obs.productUrl)
-                              : undefined;
-                            return (
-                              <li key={obs.id ?? `${obs.rawValue}-${index}`}>
-                                <span>
-                                  {obs.fieldName ? `${obs.fieldName}: ` : ""}
-                                  {obs.rawValue}
-                                  {hostHint ? ` (${hostHint})` : ""}
-                                  {label ? ` · ${label}` : ""}
-                                </span>
-                                <IconButton
-                                  type="button"
-                                  variant="quiet"
-                                  icon={<X size={16} aria-hidden="true" />}
-                                  aria-label={`Remove barcode ${obs.rawValue}`}
-                                  onPress={() => {
-                                    suppressed.current.add(
-                                      identityKey(obs.rawValue, obs.symbology),
-                                    );
-                                    const next = latest.current.filter(
-                                      (_, candidateIndex) =>
-                                        candidateIndex !== index,
-                                    );
-                                    latest.current = next;
-                                    onChange(next);
-                                    setMessage(`Removed ${obs.rawValue}.`);
-                                  }}
-                                />
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )
-                      : null}
-                  </Stack>
-                )}
+                : null}
+              <div className="barcode-field__entry-row">
+                <TextField
+                  label="Enter barcode"
+                  description="Barcode, product URL, or store article number"
+                  value={entry}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={setEntry}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter") return;
+                    event.preventDefault();
+                    if (entry.trim()) {
+                      applyCodes(
+                        [{ rawValue: entry, symbology: "unknown" }],
+                        true,
+                      );
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  aria-label="Add barcode"
+                  className="barcode-field__add-button"
+                  isDisabled={!entry.trim()}
+                  onPress={() =>
+                    applyCodes(
+                      [{ rawValue: entry, symbology: "unknown" }],
+                      true,
+                    )}
+                >
+                  Add
+                </Button>
+              </div>
               <div
                 className="barcode-field__status"
                 role="status"
@@ -292,16 +245,64 @@ export function BarcodeField({
                 <strong>{count} on this entry</strong>
                 {message ? <span>{message}</span> : null}
               </div>
+              {observations.length > 0
+                ? (
+                  <ul
+                    className="barcode-field__codes"
+                    aria-label="Added barcodes"
+                  >
+                    {observations.map((obs, index) => {
+                      const label =
+                        (obs.id ? productLabels?.[obs.id] : undefined) ??
+                          productLabels?.[obs.rawValue];
+                      const hostHint = obs.productUrl &&
+                          obs.productUrl !== obs.rawValue
+                        ? urlHostHint(obs.productUrl)
+                        : undefined;
+                      return (
+                        <li key={obs.id ?? `${obs.rawValue}-${index}`}>
+                          <span>
+                            {obs.fieldName ? `${obs.fieldName}: ` : ""}
+                            {obs.rawValue}
+                            {hostHint ? ` (${hostHint})` : ""}
+                            {label ? ` · ${label}` : ""}
+                          </span>
+                          <IconButton
+                            type="button"
+                            variant="quiet"
+                            icon={<X size={16} aria-hidden="true" />}
+                            aria-label={`Remove barcode ${obs.rawValue}`}
+                            onPress={() => {
+                              suppressed.current.add(
+                                identityKey(obs.rawValue, obs.symbology),
+                              );
+                              const next = latest.current.filter(
+                                (_, candidateIndex) => candidateIndex !== index,
+                              );
+                              latest.current = next;
+                              onChange(next);
+                              setMessage(`Removed ${obs.rawValue}.`);
+                            }}
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )
+                : null}
               <Inline
                 justify="space-between"
                 className="barcode-field__actions"
               >
                 <Button
                   type="button"
-                  variant="secondary"
-                  onPress={() => switchMode(mode === "scan" ? "edit" : "scan")}
+                  variant="quiet"
+                  onPress={() => {
+                    setCameraOpen((value) => !value);
+                    setMessage("");
+                  }}
                 >
-                  {mode === "scan" ? "Enter or edit codes" : "Back to camera"}
+                  {cameraOpen ? "Hide camera" : "Use camera"}
                 </Button>
                 <Button type="button" onPress={() => openChange(false)}>
                   Done

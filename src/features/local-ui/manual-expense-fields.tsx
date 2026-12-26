@@ -51,6 +51,31 @@ export function ExpenseDraftField<K extends keyof ManualExpenseDraft>({
     : children(value as ManualExpenseDraft[K], onChange);
 }
 
+export const ExpenseBarcodeAction = memo(function ExpenseBarcodeAction({
+  actor,
+  isDisabled,
+}: {
+  actor: ManualExpenseActor;
+  isDisabled: boolean;
+}) {
+  const barcodeProductLabels = useSelector(
+    actor,
+    (s) => s.context.barcodeProductLabels,
+  );
+  return (
+    <ExpenseDraftField actor={actor} field="barcodeObservations">
+      {(value, onChange) => (
+        <BarcodeField
+          observations={value}
+          productLabels={barcodeProductLabels}
+          onChange={onChange}
+          disabled={isDisabled}
+        />
+      )}
+    </ExpenseDraftField>
+  );
+});
+
 export const ManualExpenseFields = memo(function ManualExpenseFields({
   actor,
   state,
@@ -67,10 +92,6 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
   const categoryId = useSelector(actor, (s) => s.context.draft?.categoryId);
   const projectId = useSelector(actor, (s) => s.context.draft?.projectId);
   const currency = useSelector(actor, (s) => s.context.draft?.currency);
-  const barcodeProductLabels = useSelector(
-    actor,
-    (s) => s.context.barcodeProductLabels,
-  );
   const categories = useMemo(
     () =>
       state.categories.filter((c) => !c.archived || c.id === categoryId)
@@ -128,16 +149,6 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
             onChange={onChange}
             error={validation.description}
             isDisabled={isDisabled}
-          />
-        )}
-      </ExpenseDraftField>
-      <ExpenseDraftField actor={actor} field="barcodeObservations">
-        {(value, onChange) => (
-          <BarcodeField
-            observations={value}
-            productLabels={barcodeProductLabels}
-            onChange={onChange}
-            disabled={isDisabled}
           />
         )}
       </ExpenseDraftField>

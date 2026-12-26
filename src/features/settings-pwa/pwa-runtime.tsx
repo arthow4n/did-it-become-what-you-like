@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import {
   Button,
   FormActions,
@@ -73,6 +73,9 @@ export type PwaController = {
   readonly error: string | null;
   readonly canInstall: boolean;
   readonly installOfferVisible: boolean;
+  readonly showUpdateOffer: boolean;
+  readonly canReloadToUpdate: boolean;
+  readonly deferUpdate: () => void;
   readonly install: () => void;
   readonly dismissInstall: () => void;
   readonly laterInstall: () => void;
@@ -87,6 +90,9 @@ const defaultPwaController: PwaController = {
   error: null,
   canInstall: false,
   installOfferVisible: false,
+  showUpdateOffer: false,
+  canReloadToUpdate: false,
+  deferUpdate: () => undefined,
   install: () => undefined,
   dismissInstall: () => undefined,
   laterInstall: () => undefined,
@@ -98,6 +104,59 @@ const PwaContext = createContext<PwaController>(defaultPwaController);
 
 export function usePwaController(): PwaController {
   return useContext(PwaContext);
+}
+
+/** This banner belongs to the expense overview, not the editor or app shell. */
+export function PwaUpdateNotice() {
+  const pwa = usePwaController();
+  if (!pwa.showUpdateOffer) return null;
+  const updating = pwa.status === "installing";
+  const failed = pwa.status === "error";
+  return (
+    <StatusMessage
+      className="settings-pwa-update"
+      tone={failed ? "warning" : "info"}
+    >
+      <div className="settings-pwa-update__row">
+        <Stack gap={1}>
+          <strong>
+            {updating
+              ? "Applying update…"
+              : failed
+              ? "Update couldn’t be applied"
+              : "Update available"}
+          </strong>
+          <Text size="caption" tone="secondary">
+            {updating
+              ? "Dibwyl will reload shortly."
+              : failed
+              ? "Keep using this version or check again."
+              : "Dibwyl will reload to apply the update."}
+          </Text>
+        </Stack>
+        {!updating
+          ? (
+            <Inline gap={2} className="settings-pwa-update__actions">
+              <Button
+                type="button"
+                onPress={failed ? pwa.checkForUpdates : pwa.reloadToUpdate}
+              >
+                <RefreshCw size={16} aria-hidden="true" />
+                {failed ? "Check again" : "Update now"}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onPress={pwa.deferUpdate}
+              >
+                Later
+              </Button>
+            </Inline>
+          )
+          : null}
+      </div>
+    </StatusMessage>
+  );
 }
 
 export function statusFromSnapshot(
@@ -189,13 +248,14 @@ export function PwaRuntime({
   const [canInstall, setCanInstall] = useState(port.canInstall());
   const [installRequested, setInstallRequested] = useState(false);
   const [updateNoticeDismissed, setUpdateNoticeDismissed] = useState(false);
+  const [reloadRequested, setReloadRequested] = useState(false);
   const latestUsefulAction = useRef(0);
   const latestSnapshot = useRef(snapshot);
   latestSnapshot.current = snapshot;
 
   useEffect(() => {
-    if (!snapshot.matches("updateReady") && !snapshot.matches("blocked")) {
-      setUpdateNoticeDismissed(false);
+    if (!snapshot.matches("reloading") && !snapshot.matches("failed")) {
+      setReloadRequested(false);
     }
   }, [snapshot]);
 
@@ -318,7 +378,10 @@ export function PwaRuntime({
     }
   }, [port, send]);
   const checkForUpdates = useCallback(() => {
-    if (latestSnapshot.current.matches("offline")) {
+    if (
+      latestSnapshot.current.matches("offline") ||
+      latestSnapshot.current.matches("failed")
+    ) {
       send({ type: "update.retry" });
     } else if (
       !latestSnapshot.current.matches("checking") &&
@@ -334,6 +397,7 @@ export function PwaRuntime({
     ) {
       return;
     }
+    if (!dirty) setReloadRequested(true);
     send({
       type: dirty ? "update.blocked-by-dirty" : "update.reload",
     });
@@ -342,6 +406,10 @@ export function PwaRuntime({
   const error = snapshot.context.error?.message ?? null;
   const installOfferVisible = snapshot.matches("installAvailable") &&
     latestUsefulAction.current > 0;
+  const canReloadToUpdate = status === "update-ready" && !dirty;
+  const showUpdateOffer = !dirty && !updateNoticeDismissed && !suppressed &&
+    (canReloadToUpdate || (reloadRequested &&
+      (installKind === "update" || status === "error")));
   const controller = useMemo<PwaController>(() => ({
     status,
     installKind,
@@ -349,6 +417,9 @@ export function PwaRuntime({
     error,
     canInstall,
     installOfferVisible,
+    showUpdateOffer,
+    canReloadToUpdate,
+    deferUpdate: () => setUpdateNoticeDismissed(true),
     install: requestInstall,
     dismissInstall: () => send({ type: "install.dismiss" }),
     laterInstall: () => send({ type: "install.later" }),
@@ -361,6 +432,8 @@ export function PwaRuntime({
     error,
     canInstall,
     installOfferVisible,
+    showUpdateOffer,
+    canReloadToUpdate,
     requestInstall,
     checkForUpdates,
     reloadToUpdate,
@@ -388,36 +461,6 @@ export function PwaRuntime({
               <Button onPress={controller.install}>Install app</Button>
             </FormActions>
           </PwaNotice>
-        )
-        : null}
-      {status === "update-ready" && !updateNoticeDismissed && !suppressed
-        ? (
-          <StatusMessage className="settings-pwa-toast" tone="info">
-            <span className="local-ui-screen-reader-heading">Update ready</span>
-            <Inline justify="space-between" gap={2}>
-              <Button
-                isDisabled={dirty}
-                onPress={controller.reloadToUpdate}
-                className="settings-pwa-toast__action"
-              >
-                Reload to update
-              </Button>
-              <IconButton
-                icon={<X size={18} />}
-                aria-label="Dismiss notification"
-                variant="quiet"
-                className="settings-pwa-toast__close"
-                onPress={() => setUpdateNoticeDismissed(true)}
-              />
-            </Inline>
-            {dirty
-              ? (
-                <Text size="caption" tone="secondary">
-                  Save or discard unsaved changes before reloading.
-                </Text>
-              )
-              : null}
-          </StatusMessage>
         )
         : null}
       {children}

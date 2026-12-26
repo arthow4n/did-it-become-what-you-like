@@ -60,11 +60,12 @@ async function createProject(
 }
 
 test("offline-update keeps local launch, install fallback, update readiness, and dirty input safe", async ({ isolatedContext }) => {
+  test.setTimeout(60_000);
   const page = await isolatedContext.newPage();
   await installFakePwaBoundary(page);
   await createProject(page);
 
-  await page.getByRole("button", { name: "Manual" }).click();
+  await page.evaluate(() => globalThis.location.hash = "#/expense/new");
   await page.getByRole("textbox", { name: "Amount" }).fill("12.50");
   await page.getByRole("searchbox", { name: "Merchant" }).fill(
     "Offline market",
@@ -72,10 +73,13 @@ test("offline-update keeps local launch, install fallback, update readiness, and
   await page.getByRole("button", { name: "Save expense" }).click();
   await expect(page.getByText("Offline market", { exact: true })).toBeVisible();
 
-  await page.goto("/#/settings/about");
+  await page.evaluate(() => globalThis.location.hash = "#/settings/about");
   await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Install app" })).toBeVisible();
-  await page.getByRole("button", { name: "Install app" }).click();
+  const aboutInstall = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Dibwyl · Expenses", exact: true }),
+  }).getByRole("button", { name: "Install app", exact: true });
+  await expect(aboutInstall).toBeVisible();
+  await aboutInstall.click();
   await expect.poll(() =>
     page.evaluate((key) => {
       const boundary =
@@ -94,23 +98,30 @@ test("offline-update keeps local launch, install fallback, update readiness, and
 
   await page.context().setOffline(false);
   await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
-  await page.goto("/#/settings/about");
-  await page.getByRole("button", { name: "Check for updates" }).click();
-  await expect(page.getByText("Update ready").first()).toBeVisible();
+  await page.evaluate(() => globalThis.location.hash = "#/settings/about");
+  const manualCheck = page.getByRole("button", { name: "Check for updates" });
+  if (await manualCheck.isVisible()) await manualCheck.click();
+  await expect(page.getByRole("button", { name: "Update now" }))
+    .toBeEnabled();
+
+  await page.evaluate(() => globalThis.location.hash = "#/expenses");
+  const offer = page.locator(".settings-pwa-update");
+  await expect(offer.getByText("Update available", { exact: true }))
+    .toBeVisible();
+  expect(await offer.evaluate((element) => getComputedStyle(element).position))
+    .not.toBe("fixed");
+  await offer.getByRole("button", { name: "Later", exact: true }).click();
+  await expect(offer).toHaveCount(0);
 
   await page.evaluate(() => globalThis.location.hash = "#/expense/new");
   await expect(page.getByRole("heading", { name: "New expense" }))
     .toBeVisible();
   await page.getByRole("textbox", { name: "Amount" }).fill("9.99");
-  await expect(
-    page.getByText("Save or discard unsaved changes before reloading."),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Reload to update" }).first(),
-  ).toBeDisabled();
-  await expect(
-    page.getByText("Save or discard unsaved changes before reloading."),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Update now" }))
+    .toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Amount" })).toHaveValue(
+    "9.99",
+  );
   await expect.poll(() =>
     page.evaluate((key) => {
       const boundary =

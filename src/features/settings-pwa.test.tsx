@@ -1,7 +1,10 @@
 import { test } from "vitest";
 import { within } from "@testing-library/dom";
 import { createElement } from "react";
-import { usePwaController } from "./settings-pwa/pwa-runtime.tsx";
+import {
+  PwaUpdateNotice,
+  usePwaController,
+} from "./settings-pwa/pwa-runtime.tsx";
 import { AboutScreen, PreferencesScreen, PwaRuntime } from "./settings-pwa.tsx";
 import {
   createFakeLocalPort,
@@ -436,15 +439,15 @@ test("settings: update protects dirty input and exposes offline status", async (
         ),
       );
       const view = within(document.body);
-      fireEvent.click(view.getByRole("button", { name: "Check for updates" }));
       await waitFor(() =>
-        assert(view.getAllByRole("button", { name: "Reload to update" }).length)
+        assert(
+          view.getAllByRole("button", { name: "Update now" }).length,
+        )
       );
       assert(
         view.getByText("Save or discard unsaved changes before reloading."),
       );
-      const reload =
-        view.getAllByRole("button", { name: "Reload to update" })[0];
+      const reload = view.getAllByRole("button", { name: "Update now" })[0];
       assert((reload as HTMLButtonElement).disabled);
       fireEvent.click(reload);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -483,57 +486,104 @@ test("settings: checks for updates when the app becomes active", async () => {
   });
 });
 
-test("settings: startup check exposes a waiting update", async () => {
-  await withComponentHarness(async ({ window, render, waitFor }) => {
+test("settings: the overview can defer an update without losing the About action", async () => {
+  await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
     await withAriaGlobals(window, async () => {
       const port = createFakeUpdateInstallPort();
       port.setUpdate();
-      render(
-        createElement(
-          PwaRuntime,
-          {
-            usefulActionVersion: 0,
-            dirty: false,
-            port,
-            children: createElement(AboutScreen, {
-              onClose: () => undefined,
-              onPrivacy: () => undefined,
-            }),
-          },
+      const mounted = render(createElement(PwaRuntime, {
+        usefulActionVersion: 0,
+        dirty: false,
+        port,
+        children: createElement(
+          "div",
+          null,
+          createElement(PwaUpdateNotice),
+          createElement(AboutScreen, {
+            onClose: () => undefined,
+            onPrivacy: () => undefined,
+          }),
         ),
-      );
+      }));
       const view = within(document.body);
-      await waitFor(() =>
-        assert(view.getAllByRole("button", { name: "Reload to update" }).length)
-      );
-      assert(view.getAllByText("Update ready").length);
-      assert(document.querySelector(".settings-pwa-update-offer") === null);
-      assert(document.querySelector(".settings-pwa-toast") !== null);
+      await waitFor(() => assert(view.getByRole("button", { name: "Later" })));
+      const banner = document.querySelector(".settings-pwa-update");
+      assert(banner !== null);
+      assert(within(banner as HTMLElement).getByText("Update available"));
+      fireEvent.click(view.getByRole("button", { name: "Later" }));
+      assert(document.querySelector(".settings-pwa-update") === null);
+      assert(port.reloadCount === 0);
+      fireEvent.click(view.getByRole("button", { name: "Update now" }));
+      await waitFor(() => assert(port.reloadCount === 1));
+      mounted.unmount();
     });
   });
 });
 
-test("settings: update notice is suppressed when suppressed prop is true", async () => {
-  await withComponentHarness(async ({ window, render }) => {
-    await withAriaGlobals(window, () => {
-      const port = createFakeUpdateInstallPort();
-      port.setUpdate();
-      render(
-        createElement(
-          PwaRuntime,
-          {
-            usefulActionVersion: 0,
-            dirty: false,
-            suppressed: true,
-            port,
-            children: createElement(AboutScreen, {
-              onClose: () => undefined,
-              onPrivacy: () => undefined,
-            }),
-          },
-        ),
+test("settings: update progress and failure stay visible on the overview", async () => {
+  await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
+    await withAriaGlobals(window, async () => {
+      const fixture = createFakeUpdateInstallPort();
+      fixture.setUpdate();
+      let rejectReload: (error: Error) => void = () => undefined;
+      const port = {
+        ...fixture,
+        reload: () =>
+          new Promise<void>((_, reject) => {
+            rejectReload = reject;
+          }),
+      };
+      const mounted = render(createElement(PwaRuntime, {
+        usefulActionVersion: 0,
+        dirty: false,
+        port,
+        children: createElement(PwaUpdateNotice),
+      }));
+      const view = within(document.body);
+      await waitFor(() =>
+        assert(view.getByRole("button", { name: "Update now" }))
       );
-      assert(document.querySelector(".settings-pwa-toast") === null);
+      fireEvent.click(view.getByRole("button", { name: "Update now" }));
+      await waitFor(() => assert(view.getByText("Applying update…")));
+      rejectReload(new Error("Fixture reload failed"));
+      await waitFor(() => assert(view.getByText("Update couldn’t be applied")));
+      fireEvent.click(view.getByRole("button", { name: "Check again" }));
+      await waitFor(() =>
+        assert(view.getByRole("button", { name: "Update now" }))
+      );
+      mounted.unmount();
+    });
+  });
+});
+
+test("settings: the overview does not show the update offer while dirty or suppressed", async () => {
+  await withComponentHarness(async ({ window, render, waitFor }) => {
+    await withAriaGlobals(window, async () => {
+      for (
+        const flags of [{ dirty: true }, { dirty: false, suppressed: true }]
+      ) {
+        const port = createFakeUpdateInstallPort();
+        port.setUpdate();
+        function CurrentStatus() {
+          return createElement("p", null, usePwaController().status);
+        }
+        const mounted = render(createElement(PwaRuntime, {
+          usefulActionVersion: 0,
+          ...flags,
+          port,
+          children: createElement(
+            "div",
+            null,
+            createElement(PwaUpdateNotice),
+            createElement(CurrentStatus),
+          ),
+        }));
+        const view = within(document.body);
+        await waitFor(() => assert(view.getByText("update-ready")));
+        assert(document.querySelector(".settings-pwa-update") === null);
+        assert(port.reloadCount === 0);
+        mounted.unmount();
+      }
     });
   });
 });
@@ -619,7 +669,7 @@ test("settings: PWA subscriptions survive actor updates and clean up once", asyn
     await waitFor(() => assert(viewText().includes("Up to date")));
     const baseline = [updateSubscriptions, installSubscriptions, cleanups];
     fake.setUpdate();
-    await waitFor(() => assert(viewText().includes("Update ready")));
+    await waitFor(() => assert(viewText().includes("Update available")));
     window.dispatchEvent(new window.Event("offline"));
     await waitFor(() =>
       assert(viewText().includes("Update check unavailable offline"))

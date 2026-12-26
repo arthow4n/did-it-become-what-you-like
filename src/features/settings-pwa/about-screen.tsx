@@ -1,4 +1,4 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, RefreshCw } from "lucide-react";
 import {
   Button,
   Card,
@@ -35,7 +35,7 @@ export function updateStatusLabel(controller: PwaController): string {
     case "current":
       return "Up to date";
     case "update-ready":
-      return controller.version ? "Update ready" : "Update ready to install";
+      return "Update available";
     case "installing":
       return controller.installKind === "app"
         ? "Installing app…"
@@ -84,28 +84,48 @@ export function AboutScreen({
                 { term: "License", description: LICENSE_NAME },
               ]}
             />
-            <InlineNotice tone="info" title="Update status">
-              {updateStatusLabel(pwa)}
-              {pwa.error ? " " + pwa.error : ""}
-            </InlineNotice>
-            <FormActions>
-              <Button
-                pending={pwa.status === "checking"}
-                isDisabled={pwa.status === "checking" ||
-                  pwa.status === "installing" ||
-                  pwa.status === "offline"}
-                onPress={pwa.checkForUpdates}
-              >
-                Check for updates
-              </Button>
-              {pwa.status === "update-ready"
-                ? (
-                  <Button onPress={pwa.reloadToUpdate}>
-                    Reload to update
-                  </Button>
-                )
-                : null}
-            </FormActions>
+            {pwa.status === "update-ready"
+              ? (
+                <InlineNotice
+                  tone="info"
+                  title="Update available"
+                  action={
+                    <FormActions>
+                      <Button
+                        type="button"
+                        isDisabled={!pwa.canReloadToUpdate}
+                        onPress={pwa.reloadToUpdate}
+                      >
+                        <RefreshCw size={16} aria-hidden="true" />
+                        Update now
+                      </Button>
+                    </FormActions>
+                  }
+                >
+                  {pwa.canReloadToUpdate
+                    ? "The app will reload to apply the update. Your saved expenses stay on this device."
+                    : "Save or discard unsaved changes before reloading."}
+                </InlineNotice>
+              )
+              : (
+                <>
+                  <InlineNotice tone="info" title="Update status">
+                    {updateStatusLabel(pwa)}
+                    {pwa.error ? " " + pwa.error : ""}
+                  </InlineNotice>
+                  <FormActions>
+                    <Button
+                      pending={pwa.status === "checking"}
+                      isDisabled={pwa.status === "checking" ||
+                        pwa.status === "installing" ||
+                        pwa.status === "offline"}
+                      onPress={pwa.checkForUpdates}
+                    >
+                      Check for updates
+                    </Button>
+                  </FormActions>
+                </>
+              )}
 
             {pwa.canInstall
               ? (

@@ -17,13 +17,20 @@
     width: 100%;
   }
 
-  .settings-pwa-toast__action {
-    flex: 1 1 auto;
+  .settings-pwa-update__row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-3);
   }
 
-  .settings-pwa-toast__close {
-    flex: 0 0 auto;
-    margin-inline-start: var(--space-2);
+  .settings-pwa-update__actions {
+    flex-wrap: wrap;
+  }
+
+  .settings-pwa-update__actions button {
+    min-height: 2.75rem;
   }
 
   .settings-pwa-toast .ds-form-actions {

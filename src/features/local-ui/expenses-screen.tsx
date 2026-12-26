@@ -38,6 +38,7 @@ import {
   ExpensesOfflineNotice,
   ExpensesSyncStatus,
 } from "./expenses-sync-status.tsx";
+import { PwaUpdateNotice } from "../settings-pwa/pwa-runtime.tsx";
 import { CURRENCY_OPTIONS } from "./types.ts";
 type CustomPeriodKind = "day" | "month" | "year";
 function localCalendarDate(now = new Date()): string {
@@ -408,6 +409,7 @@ export function ExpensesScreen({
         >
           Expenses
         </Heading>
+        <PwaUpdateNotice />
         {offline
           ? <ExpensesOfflineNotice onCheckConnection={onCheckConnection} />
           : null}

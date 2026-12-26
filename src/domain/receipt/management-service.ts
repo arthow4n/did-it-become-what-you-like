@@ -189,6 +189,7 @@ function parentWithChanges(
     "date",
     "time",
     "printedTotal",
+    "barcodes",
   ]);
   if (Object.keys(changes).some((key) => !allowed.has(key))) {
     throw new ReceiptDomainError(
@@ -225,6 +226,10 @@ function parentWithChanges(
         throw new ReceiptDomainError("invalid", "Enter a valid receipt time.");
       }
     }
+  }
+  if (changes.barcodes !== undefined) {
+    if (changes.barcodes.length === 0) delete next.barcodes;
+    else next.barcodes = changes.barcodes;
   }
   if (changes.printedTotal !== undefined) {
     const printedTotal = canonicalValue(

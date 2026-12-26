@@ -367,6 +367,7 @@ export function ReceiptDetailScreen({
             time: receipt.time,
             currency: receipt.currency,
             printedTotal: receipt.printedTotal,
+            barcodes: receipt.barcodes,
           }}
           onEdit={() => send({ type: "receipt.detail.edit-metadata" })}
         />

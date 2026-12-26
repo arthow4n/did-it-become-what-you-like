@@ -26,6 +26,7 @@ export type ManualExpenseDraft = {
   readonly currency: string;
   readonly merchant?: string;
   readonly description: string;
+  readonly barcodes?: string[];
   readonly direction: ExpenseDirection;
 };
 
@@ -37,7 +38,8 @@ export type ManualExpenseField =
   | "projectId"
   | "time"
   | "merchant"
-  | "description";
+  | "description"
+  | "barcodes";
 
 export type ManualExpenseValidationErrors = Partial<
   Record<ManualExpenseField, string>

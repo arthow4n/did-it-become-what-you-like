@@ -1,3 +1,4 @@
+import { BarcodeField } from "../barcode/barcode-field.tsx";
 import type { ReceiptMetadataChanges } from "../../domain/index.ts";
 import {
   AdaptiveDialog,
@@ -96,6 +97,11 @@ export function ReceiptMetadataEditorDialog({
                   printedTotal,
                 })}
               isDisabled={mutationFailure}
+            />
+            <BarcodeField
+              barcodes={metadataDraft.barcodes}
+              onChange={(barcodes) => onChange({ ...metadataDraft, barcodes })}
+              disabled={mutationFailure || !isDismissable}
             />
             {mutationFailure
               ? (

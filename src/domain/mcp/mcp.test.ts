@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  BarcodesSchema,
   CURRENT_SCHEMA_VERSION,
   DATASET_FORMAT,
   type PortableDataset,
@@ -8,6 +9,7 @@ import {
 import {
   buildMcpSnapshot,
   type McpInboxOperation,
+  McpInboxOperationSchema,
   mcpSnapshotContentFingerprint,
   overlayInboxOnSnapshot,
   parseMcpSnapshot,
@@ -544,4 +546,67 @@ test("planMcpInboxIngestion skips operations referencing a deleted project with 
   expect(plan.skippedWarnings).toEqual([
     "Skipped AI expense \"Ghost Cafe\" (2026-12-10) because its project was deleted.",
   ]);
+});
+
+test("barcode associations survive inbox ingestion and the next synced MCP snapshot", () => {
+  const dataset = makeDataset();
+  const expense = makeExpenseOp();
+  const receipt = makeReceiptOp();
+  if (expense.opType !== "add_expense" || receipt.opType !== "add_receipt") {
+    throw new Error("Unexpected fixture operation");
+  }
+
+  const expenseCodes = ["036000291452", "0036000291452"];
+  const receiptCodes = ["4006381333931"];
+  const lineCodes = [" 0012345 ", "0012345"];
+  const operations = [
+    McpInboxOperationSchema.parse({
+      ...expense,
+      expense: { ...expense.expense, barcodes: expenseCodes },
+    }),
+    McpInboxOperationSchema.parse({
+      ...receipt,
+      receipt: { ...receipt.receipt, barcodes: receiptCodes },
+      purchaseLines: receipt.purchaseLines.map((line, index) =>
+        index === 0 ? { ...line, barcodes: lineCodes } : line
+      ),
+    }),
+  ];
+
+  const ingested = planMcpInboxIngestion(
+    dataset,
+    2,
+    operations,
+    "2026-12-10T12:00:00.000Z",
+  );
+  for (const { value } of ingested.recordsToPut) {
+    switch (value.type) {
+      case "expense":
+        if ("source" in value) dataset.expenses.push(value);
+        break;
+      case "receipt":
+        if ("printedTotal" in value) dataset.receipts.push(value);
+        break;
+      case "receipt-purchase-line":
+        if ("lineTotal" in value) dataset.receiptPurchaseLines.push(value);
+        break;
+      case "receipt-adjustment":
+        if ("receiptId" in value && "amount" in value && !("source" in value)) {
+          dataset.receiptAdjustments.push(value);
+        }
+        break;
+    }
+  }
+
+  const snapshot = buildMcpSnapshot(dataset, 2, "2026-12-10T12:00:00.000Z");
+  expect(
+    snapshot.expenses.find((item) => item.id === expense.expense.id)?.barcodes,
+  )
+    .toEqual(BarcodesSchema.parse(expenseCodes));
+  expect(snapshot.receipts[0]?.barcodes).toEqual(
+    BarcodesSchema.parse(receiptCodes),
+  );
+  expect(snapshot.receiptPurchaseLines[0]?.barcodes).toEqual(["0012345"]);
+  expect(snapshot.receiptPurchaseLines[1]?.barcodes).toBeUndefined();
+  expect(overlayInboxOnSnapshot(snapshot, operations).pendingOps).toEqual([]);
 });

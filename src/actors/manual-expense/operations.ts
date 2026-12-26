@@ -269,6 +269,7 @@ export async function commitExpense(
       currency: draft.currency,
       ...(draft.merchant === undefined ? {} : { merchant: draft.merchant }),
       description: draft.description,
+      ...(draft.barcodes?.length ? { barcodes: draft.barcodes } : {}),
       source: "manual",
     });
     const before = input.originalExpenseId === undefined && tx.recordsVersion

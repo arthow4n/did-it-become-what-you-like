@@ -10,11 +10,15 @@ import {
   moneySum,
 } from "../src/domain/money/index.ts";
 import {
+  type ExpenseListItem,
   type ExpensePeriod,
   queryExpenses,
+  summarizeTotals,
 } from "../src/domain/queries/index.ts";
 import { ensureOutflowSign } from "../src/domain/receipt/arithmetic.ts";
 import {
+  BarcodeSchema,
+  BarcodesSchema,
   CalendarDateSchema,
   CanonicalDecimalSchema,
   CurrencyCodeSchema,
@@ -41,6 +45,15 @@ export type McpToolDefinition = {
     readonly openWorldHint: boolean;
   };
 };
+
+function barcodesInputDescription(description: string) {
+  return {
+    type: "array",
+    description,
+    maxItems: 1000,
+    items: { type: "string", minLength: 1, maxLength: 128 },
+  };
+}
 
 export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
@@ -116,6 +129,11 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           description:
             "Case-insensitive substring match on merchant/description.",
+        },
+        barcode: {
+          type: "string",
+          description:
+            "Exact product barcode match, including equivalent GTIN formats. A receipt-level match returns the receipt’s rows, not a product-level price.",
         },
         minAmount: {
           type: "string",
@@ -232,6 +250,9 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           description: "Optional expense description.",
         },
+        barcodes: barcodesInputDescription(
+          "Optional product barcodes for this expense. Send strings to preserve leading zeroes; equivalent codes are deduplicated.",
+        ),
         idempotencyKey: {
           type: "string",
           description:
@@ -275,6 +296,9 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           description:
             "Optional printed receipt total as a decimal string. Defaults to the sum of all lines.",
         },
+        barcodes: barcodesInputDescription(
+          "Optional product barcodes for the receipt as a whole; use purchaseLines[].barcodes for products matched to an exact line.",
+        ),
         purchaseLines: {
           type: "array",
           minItems: 1,
@@ -285,6 +309,9 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
               categoryId: { type: "string" },
               quantity: { type: "string" },
               unitPrice: { type: "string" },
+              barcodes: barcodesInputDescription(
+                "Optional product barcodes known to belong to this purchase line.",
+              ),
               lineTotal: {
                 type: "string",
                 description:
@@ -413,6 +440,7 @@ const QueryExpensesInputSchema = z.object({
   categoryId: StableIdSchema.optional(),
   currency: CurrencyCodeSchema.optional(),
   search: z.string().max(200).optional(),
+  barcode: BarcodeSchema.optional(),
   minAmount: CanonicalDecimalSchema.optional(),
   maxAmount: CanonicalDecimalSchema.optional(),
   sort: z.enum(["newest", "oldest"]).optional(),
@@ -437,6 +465,7 @@ const AddExpenseInputSchema = z.object({
   currency: CurrencyCodeSchema.optional(),
   merchant: NonEmptyTextSchema.optional(),
   description: z.string().trim().max(500).optional(),
+  barcodes: BarcodesSchema.optional(),
   idempotencyKey: z.string().trim().min(1).max(200).optional(),
 }).strict();
 
@@ -447,6 +476,7 @@ const AddReceiptInputSchema = z.object({
   merchant: NonEmptyTextSchema.optional(),
   currency: CurrencyCodeSchema.optional(),
   printedTotal: CanonicalDecimalSchema.optional(),
+  barcodes: BarcodesSchema.optional(),
   purchaseLines: z.array(
     z.object({
       description: NonEmptyTextSchema,
@@ -454,6 +484,7 @@ const AddReceiptInputSchema = z.object({
       quantity: CanonicalDecimalSchema.optional(),
       unitPrice: CanonicalDecimalSchema.optional(),
       lineTotal: CanonicalDecimalSchema,
+      barcodes: BarcodesSchema.optional(),
     }).strict(),
   ).min(1).max(200),
   adjustments: z.array(
@@ -500,6 +531,7 @@ function summarizePendingOp(op: McpInboxOperation) {
       time: op.expense.time,
       merchant: op.expense.merchant,
       description: op.expense.description,
+      barcodes: op.expense.barcodes,
       amount: op.expense.amount,
       currency: op.expense.currency,
     };
@@ -520,6 +552,22 @@ function summarizePendingOp(op: McpInboxOperation) {
     merchant: op.receipt.merchant,
     currency: op.receipt.currency,
     printedTotal: op.receipt.printedTotal,
+    barcodes: op.receipt.barcodes,
+    ...(
+      op.purchaseLines.some((line) => line.barcodes?.length)
+        ? {
+          lineBarcodes: op.purchaseLines.flatMap((line) =>
+            line.barcodes?.length
+              ? [{
+                lineId: line.id,
+                description: line.description,
+                barcodes: line.barcodes,
+              }]
+              : []
+          ),
+        }
+        : {}
+    ),
     linesTotal: total,
     purchaseLineCount: op.purchaseLines.length,
     adjustmentCount: op.adjustments.length,
@@ -571,6 +619,14 @@ function normalizeReceiptPrintedTotal(
 
 const DUPLICATE_WINDOW_MS = 5 * 60 * 1000;
 
+function getItemBarcodes(item: ExpenseListItem): readonly string[] | undefined {
+  if (item.receiptLine && "lineTotal" in item.receiptLine) {
+    return item.receiptLine.barcodes;
+  }
+  if (item.source === "adjustment") return undefined;
+  return "barcodes" in item.record ? item.record.barcodes : undefined;
+}
+
 function expenseDuplicateMatch(
   existing: McpInboxOperation,
   candidate: {
@@ -582,6 +638,7 @@ function expenseDuplicateMatch(
     readonly currency: string;
     readonly merchant?: string;
     readonly description: string;
+    readonly barcodes?: readonly string[];
   },
 ): boolean {
   if (existing.opType !== "add_expense") return false;
@@ -593,7 +650,11 @@ function expenseDuplicateMatch(
     e.amount === candidate.amount &&
     e.currency === candidate.currency &&
     e.merchant === candidate.merchant &&
-    e.description === candidate.description;
+    e.description === candidate.description &&
+    (e.barcodes?.length ?? 0) === (candidate.barcodes?.length ?? 0) &&
+    (e.barcodes ?? []).every((barcode) =>
+      candidate.barcodes?.includes(barcode)
+    );
 }
 
 export async function executeMcpTool(
@@ -730,7 +791,14 @@ export async function executeMcpTool(
 
     const limit = input.limit ?? 50;
     const offset = input.offset ?? 0;
-    const page = result.expenses.slice(offset, offset + limit).map((item) => ({
+    const barcode = input.barcode;
+    const matched = barcode === undefined
+      ? result.expenses
+      : result.expenses.filter((item) =>
+        getItemBarcodes(item)?.includes(barcode) ||
+        item.receipt?.barcodes?.includes(barcode)
+      );
+    const page = matched.slice(offset, offset + limit).map((item) => ({
       id: item.id,
       projectId: item.projectId,
       categoryId: item.categoryId,
@@ -743,6 +811,8 @@ export async function executeMcpTool(
       description: item.description,
       source: item.source,
       receiptId: item.receiptId,
+      barcodes: getItemBarcodes(item),
+      receiptBarcodes: item.receipt?.barcodes,
       pending: item.receiptId !== undefined
         ? overlaid.pendingReceiptIds.has(item.receiptId)
         : overlaid.pendingExpenseIds.has(item.id),
@@ -750,12 +820,12 @@ export async function executeMcpTool(
 
     return toolText({
       project: { id: project.id, name: project.name },
-      totalMatched: result.expenses.length,
+      totalMatched: matched.length,
       offset,
       limit,
-      hasMore: offset + limit < result.expenses.length,
+      hasMore: offset + limit < matched.length,
       pendingOverlayCount: overlaid.pendingOps.length,
-      totals: result.totals,
+      totals: barcode === undefined ? result.totals : summarizeTotals(matched),
       items: page,
     });
   }
@@ -874,6 +944,7 @@ export async function executeMcpTool(
             currency,
             merchant: input.merchant,
             description,
+            barcodes: input.barcodes,
           })
         ) {
           return toolText({
@@ -902,6 +973,7 @@ export async function executeMcpTool(
       currency,
       ...(input.merchant === undefined ? {} : { merchant: input.merchant }),
       description,
+      ...(input.barcodes?.length ? { barcodes: input.barcodes } : {}),
       source: "manual",
     });
     const op = McpInboxOperationSchema.parse({
@@ -998,6 +1070,7 @@ export async function executeMcpTool(
         ...(line.quantity === undefined ? {} : { quantity: line.quantity }),
         ...(line.unitPrice === undefined ? {} : { unitPrice: line.unitPrice }),
         lineTotal: ensureOutflowSign(line.lineTotal),
+        ...(line.barcodes?.length ? { barcodes: line.barcodes } : {}),
       });
     }
 
@@ -1066,6 +1139,7 @@ export async function executeMcpTool(
         ...(input.merchant === undefined ? {} : { merchant: input.merchant }),
         currency,
         printedTotal,
+        ...(input.barcodes?.length ? { barcodes: input.barcodes } : {}),
       },
       purchaseLines,
       adjustments,

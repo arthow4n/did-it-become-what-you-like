@@ -17,6 +17,7 @@ export type ReceiptMetadataViewModel = {
   time?: string;
   currency: string;
   printedTotal: string;
+  barcodes?: readonly string[];
 };
 
 export type ReceiptMetadataProps = {
@@ -63,6 +64,14 @@ export function ReceiptMetadata(
           )
           : null}
       </Inline>
+      {metadata.barcodes?.length
+        ? (
+          <Text tone="secondary">
+            {metadata.barcodes.length}{" "}
+            {metadata.barcodes.length === 1 ? "barcode" : "barcodes"}
+          </Text>
+        )
+        : null}
       {!hideTotal
         ? (
           <Inline justify="space-between">

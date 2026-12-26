@@ -1,3 +1,4 @@
+import { BarcodeField } from "../barcode/barcode-field.tsx";
 import { useActorRef, useSelector } from "@xstate/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LocalPort } from "../../adapters/ports/local.ts";
@@ -371,7 +372,7 @@ export function ReceiptReviewScreen({
             )}
         />
         <ReceiptMetadata
-          metadata={review.parent}
+          metadata={{ ...review.parent, barcodes: undefined }}
           totalLabel={isManual
             ? "Total paid"
             : isMenu
@@ -380,6 +381,22 @@ export function ReceiptReviewScreen({
           hideTotal={isMenu &&
             moneyCompare(review.parent.printedTotal, "0") === 0}
           onEdit={openMetadata}
+        />
+        <BarcodeField
+          barcodes={review.parent.barcodes}
+          disabled={snapshot.hasTag("saving")}
+          onChange={(barcodes) => {
+            const current = actor.getSnapshot().context.review;
+            if (current) {
+              send({
+                type: "receipt.review.change-parent",
+                parent: {
+                  ...current.parent,
+                  barcodes: barcodes.length ? barcodes : undefined,
+                },
+              });
+            }
+          }}
         />
         {!isMenu
           ? (

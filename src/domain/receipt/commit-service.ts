@@ -108,6 +108,7 @@ export function createReceiptCommitService(
                 ? {}
                 : { unitPrice: line.unitPrice }),
               lineTotal: ensureOutflowSign(line.lineTotal),
+              ...(line.barcodes?.length ? { barcodes: line.barcodes } : {}),
             }));
           } else {
             if (

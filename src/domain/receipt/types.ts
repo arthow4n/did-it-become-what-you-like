@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  BarcodesSchema,
   type CalendarDate,
   CalendarDateSchema,
   type CanonicalDecimal,
@@ -25,6 +26,7 @@ export type ReceiptDraftLine =
     readonly quantity?: CanonicalDecimal;
     readonly unitPrice?: CanonicalDecimal;
     readonly lineTotal: CanonicalDecimal;
+    readonly barcodes?: string[];
     readonly selected: boolean;
     readonly uncertain: boolean;
     readonly selectionReason?: string;
@@ -118,6 +120,7 @@ export type ReceiptMetadataChanges = {
   readonly date?: CalendarDate;
   readonly time?: string | null;
   readonly printedTotal?: string;
+  readonly barcodes?: string[];
 };
 
 export type ReceiptPurchaseLineChanges = {
@@ -180,6 +183,7 @@ const DraftParentSchema = z.strictObject({
   merchant: OptionalTextSchema,
   currency: CurrencyCodeSchema,
   printedTotal: CanonicalDecimalSchema,
+  barcodes: BarcodesSchema.optional(),
 });
 
 const DraftPurchaseLineSchema = z.strictObject({
@@ -190,6 +194,7 @@ const DraftPurchaseLineSchema = z.strictObject({
   quantity: CanonicalDecimalSchema.optional(),
   unitPrice: CanonicalDecimalSchema.optional(),
   lineTotal: CanonicalDecimalSchema,
+  barcodes: BarcodesSchema.optional(),
   selected: z.boolean(),
   uncertain: z.boolean(),
   selectionReason: z.string().trim().min(1).max(1_000).optional(),

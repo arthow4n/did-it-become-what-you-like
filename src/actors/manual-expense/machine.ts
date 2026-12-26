@@ -226,6 +226,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
                 (context.draft.amount ||
                   context.draft.merchant ||
                   context.draft.description ||
+                  context.draft.barcodes?.length ||
                   context.draft.time !== undefined)
               ) {
                 return {

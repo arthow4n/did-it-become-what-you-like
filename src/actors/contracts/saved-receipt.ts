@@ -281,6 +281,7 @@ export const savedReceiptMachine = setup({
           date: receipt.date,
           time: receipt.time ?? null,
           printedTotal: receipt.printedTotal,
+          ...(receipt.barcodes?.length ? { barcodes: receipt.barcodes } : {}),
         };
       },
     }),

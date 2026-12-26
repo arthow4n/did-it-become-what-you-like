@@ -1,4 +1,5 @@
 import {
+  BarcodesSchema,
   CalendarDateSchema,
   canonicalDecimal,
   CurrencyCodeSchema,
@@ -99,6 +100,9 @@ export function basicValidation(
   if ((normalized.merchant?.length ?? 0) > 500) {
     errors.merchant = "Merchant is too long.";
   }
+  if (!BarcodesSchema.optional().safeParse(normalized.barcodes).success) {
+    errors.barcodes = "Correct the invalid barcodes.";
+  }
   if (normalized.description.length > 500) {
     errors.description = "Description is too long.";
   }
@@ -155,6 +159,7 @@ export function draftFromExpense(expense: Expense): ManualExpenseDraft {
     currency: expense.currency,
     ...(expense.merchant === undefined ? {} : { merchant: expense.merchant }),
     description: expense.description,
+    ...(expense.barcodes?.length ? { barcodes: expense.barcodes } : {}),
     direction: spent ? "spent" : "money-back",
   };
 }
@@ -168,7 +173,7 @@ export function isDraftModified(
     return Boolean(
       draft.amount.trim() ||
         draft.merchant?.trim() ||
-        draft.description?.trim(),
+        draft.description?.trim() || draft.barcodes?.length,
     );
   }
   const originalDraft = draftFromExpense(original);
@@ -176,6 +181,8 @@ export function isDraftModified(
     draft.amount !== originalDraft.amount ||
     draft.merchant !== originalDraft.merchant ||
     draft.description !== originalDraft.description ||
+    JSON.stringify(draft.barcodes ?? []) !==
+      JSON.stringify(originalDraft.barcodes ?? []) ||
     draft.categoryId !== originalDraft.categoryId ||
     draft.projectId !== originalDraft.projectId ||
     draft.date !== originalDraft.date ||
@@ -218,6 +225,7 @@ export function storageDraft(draft: ManualExpenseDraft): ManualExpenseDraft {
     currency: draft.currency,
     ...(draft.merchant === undefined ? {} : { merchant: draft.merchant }),
     description: draft.description,
+    ...(draft.barcodes?.length ? { barcodes: draft.barcodes } : {}),
     direction: draft.direction,
   };
 }

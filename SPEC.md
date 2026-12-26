@@ -81,6 +81,14 @@ and multi-device synchronization according to the agreed sync design.
   scan. It lets the owner enter merchant/date/time/currency/total once and add
   multiple categorized purchase lines; it commits the receipt parent and lines
   atomically using the same receipt model.
+- Expenses and receipt parents can have optional barcode lists. The expense
+  form and receipt review can scan multiple product codes in one camera session,
+  and users can add or remove typed codes. The same code is stored once per
+  record; repeating a scan does not change quantity. Barcode capture is local
+  and independent of receipt-photo AI. Receipt-level codes are not inferred
+  to describe a specific line. Supported product identifiers with a valid GTIN
+  check digit are stored as 14-digit GTIN strings; other IDs are stored as text.
+  The authenticated MCP inbox and expense query use the same normalized codes.
 - Merchant/shop and description are separate optional fields. Merchant/shop
   should preserve the exact merchant branch or location when known rather than
   reducing it to only a generic chain name.

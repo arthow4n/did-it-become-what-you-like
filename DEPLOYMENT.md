@@ -153,6 +153,19 @@ Connecting AI clients:
    **Settings → AI assistant (MCP)** immediately invalidates every OAuth token
    minted from it.
 
+### Barcodes
+
+- `add_expense.barcodes` and `add_receipt.barcodes` accept arrays of strings for
+  newly queued records. `add_receipt.purchaseLines[].barcodes` can optionally identify
+  a particular purchase line. Adjustments do not have barcodes.
+- `query_expenses.barcode` matches one normalized identifier exactly. It matches
+  a receipt-level code to the receipt's existing rows, while a line code
+  matches the individual row. The result fields `barcodes` and
+  `receiptBarcodes` keep those associations separate. Amounts and receipt
+  line quantities are not changed by duplicate scans.
+- The app includes saved codes in its normal MCP snapshot when syncing. Existing
+  records can be edited in the app, not through the MCP creation tools.
+
 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) ·
 [D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/) ·
 [Workers Previews](https://developers.cloudflare.com/workers/previews/configuration/)

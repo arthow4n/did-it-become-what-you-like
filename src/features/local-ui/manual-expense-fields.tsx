@@ -17,6 +17,7 @@ import {
   ProjectPicker,
   TextField,
 } from "../../design-system/index.ts";
+import { BarcodeField } from "../barcode/barcode-field.tsx";
 import type { ManualExpenseActor } from "./manual-expense-screen.tsx";
 import { CURRENCY_OPTIONS } from "./types.ts";
 
@@ -123,6 +124,15 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
             onChange={onChange}
             error={validation.description}
             isDisabled={isDisabled}
+          />
+        )}
+      </ExpenseDraftField>
+      <ExpenseDraftField actor={actor} field="barcodes">
+        {(value, onChange) => (
+          <BarcodeField
+            barcodes={value}
+            onChange={onChange}
+            disabled={isDisabled}
           />
         )}
       </ExpenseDraftField>

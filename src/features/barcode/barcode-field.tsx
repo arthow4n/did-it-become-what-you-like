@@ -1,9 +1,13 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { ScanBarcode, X } from "lucide-react";
 import {
+  AdaptiveDialog,
   Button,
+  IconButton,
   Inline,
   InlineNotice,
   Stack,
+  Text,
   TextField,
 } from "../../design-system/index.ts";
 import { BarcodeSchema, BarcodesSchema } from "../../domain/schema/index.ts";
@@ -14,7 +18,6 @@ type BarcodeFieldProps = {
   barcodes?: readonly string[];
   onChange: (barcodes: string[]) => void;
   disabled?: boolean;
-  label?: string;
 };
 
 const emptyCodes: readonly string[] = [];
@@ -23,12 +26,9 @@ export function BarcodeField({
   barcodes = emptyCodes,
   onChange,
   disabled = false,
-  label = "Barcodes",
 }: BarcodeFieldProps) {
-  const panelId = useId();
-  const opener = useRef<HTMLButtonElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [camera, setCamera] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"scan" | "edit">("scan");
   const [attempt, setAttempt] = useState(0);
   const [entry, setEntry] = useState("");
   const [message, setMessage] = useState("");
@@ -80,173 +80,193 @@ export function BarcodeField({
     [onChange],
   );
 
-  const close = () => {
+  const openChange = (next: boolean) => {
     suppressed.current.clear();
-    setExpanded(false);
-    setCamera(false);
+    setOpen(next);
+    setMode("scan");
     setEntry("");
     setMessage("");
-    opener.current?.focus();
   };
 
+  const switchMode = (next: "scan" | "edit") => {
+    setMode(next);
+    setMessage("");
+  };
+
+  const count = barcodes.length === 1
+    ? "1 barcode"
+    : `${barcodes.length} barcodes`;
+
   return (
-    <Stack gap={2}>
-      <Inline>
-        <Button
-          ref={opener}
-          type="button"
-          variant="quiet"
-          aria-expanded={expanded}
-          aria-controls={expanded ? panelId : undefined}
-          isDisabled={disabled}
-          onPress={() => {
-            if (expanded) close();
-            else setExpanded(true);
-          }}
-        >
-          {label}
-          {barcodes.length ? ` (${barcodes.length})` : ""}
-        </Button>
-      </Inline>
-      {expanded && !disabled
-        ? (
-          <section id={panelId} aria-label={label}>
-            <Stack gap={2}>
-              {camera
+    <Inline>
+      <AdaptiveDialog
+        isOpen={open && !disabled}
+        onOpenChange={openChange}
+        title="Scan barcodes"
+        closeLabel="Close barcode scanner"
+        className="barcode-field__dialog"
+        trigger={
+          <Button
+            type="button"
+            variant="secondary"
+            className="barcode-field__trigger"
+            aria-haspopup="dialog"
+            aria-expanded={open && !disabled}
+            isDisabled={disabled}
+          >
+            <span className="barcode-field__button-content">
+              <ScanBarcode size={17} aria-hidden="true" />
+              <span>
+                Scan barcodes{barcodes.length ? ` (${barcodes.length})` : ""}
+              </span>
+            </span>
+          </Button>
+        }
+      >
+        {open && !disabled
+          ? (
+            <Stack gap={3}>
+              {mode === "scan"
                 ? (
                   <BarcodeCameraPreview
                     key={attempt}
                     onCodes={applyCodes}
                     onRetry={() => setAttempt((value) => value + 1)}
-                    onStop={() => {
-                      suppressed.current.clear();
-                      setCamera(false);
-                    }}
                   />
                 )
                 : (
-                  <Inline>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onPress={() => setCamera(true)}
-                    >
-                      Start barcode scanner
-                    </Button>
-                  </Inline>
+                  <Stack gap={2}>
+                    <TextField
+                      label="Enter barcode"
+                      value={entry}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={setEntry}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter") return;
+                        event.preventDefault();
+                        if (entry.trim()) applyCodes([entry], true);
+                      }}
+                    />
+                    <Inline>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        isDisabled={!entry.trim()}
+                        onPress={() => applyCodes([entry], true)}
+                      >
+                        Add barcode
+                      </Button>
+                    </Inline>
+                    {barcodes.length > 0
+                      ? (
+                        <ul
+                          className="barcode-field__codes"
+                          aria-label="Added barcodes"
+                        >
+                          {barcodes.map((code) => (
+                            <li key={code}>
+                              <span>{code}</span>
+                              <IconButton
+                                type="button"
+                                variant="quiet"
+                                icon={<X size={16} aria-hidden="true" />}
+                                aria-label={`Remove barcode ${code}`}
+                                onPress={() => {
+                                  suppressed.current.add(code);
+                                  const next = latest.current.filter((value) =>
+                                    value !== code
+                                  );
+                                  latest.current = next;
+                                  onChange(next);
+                                  setMessage(`Removed ${code}.`);
+                                }}
+                              />
+                            </li>
+                          ))}
+                        </ul>
+                      )
+                      : null}
+                  </Stack>
                 )}
-              <Stack gap={1}>
-                <TextField
-                  label="Enter barcode"
-                  value={entry}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={setEntry}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    if (entry.trim()) applyCodes([entry], true);
-                  }}
-                />
-                <Inline>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    isDisabled={!entry.trim()}
-                    onPress={() => applyCodes([entry], true)}
-                  >
-                    Add barcode
-                  </Button>
-                </Inline>
-              </Stack>
-              <span role="status">{message}</span>
-              {barcodes.length > 0
-                ? (
-                  <ul
-                    className="barcode-field__codes"
-                    aria-label="Added barcodes"
-                  >
-                    {barcodes.map((code) => (
-                      <li key={code}>
-                        <Inline>
-                          <span>{code}</span>
-                          <Button
-                            type="button"
-                            variant="quiet"
-                            aria-label={`Remove barcode ${code}`}
-                            onPress={() => {
-                              suppressed.current.add(code);
-                              const next = latest.current.filter((value) =>
-                                value !== code
-                              );
-                              latest.current = next;
-                              onChange(next);
-                              setMessage(`Removed ${code}.`);
-                            }}
-                          >
-                            Remove
-                          </Button>
-                        </Inline>
-                      </li>
-                    ))}
-                  </ul>
-                )
-                : null}
-              <Inline>
-                <Button type="button" variant="quiet" onPress={close}>
-                  Done with barcodes
+              <div
+                className="barcode-field__status"
+                role="status"
+                aria-atomic="true"
+              >
+                <strong>{count} on this entry</strong>
+                {message ? <span>{message}</span> : null}
+              </div>
+              <Inline
+                justify="space-between"
+                className="barcode-field__actions"
+              >
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onPress={() => switchMode(mode === "scan" ? "edit" : "scan")}
+                >
+                  {mode === "scan" ? "Enter or edit codes" : "Back to camera"}
+                </Button>
+                <Button type="button" onPress={() => openChange(false)}>
+                  Done
                 </Button>
               </Inline>
             </Stack>
-          </section>
-        )
-        : null}
-    </Stack>
+          )
+          : null}
+      </AdaptiveDialog>
+    </Inline>
   );
 }
 
 function BarcodeCameraPreview({
   onCodes,
   onRetry,
-  onStop,
 }: {
   onCodes: (codes: readonly string[]) => void;
   onRetry: () => void;
-  onStop: () => void;
 }) {
   const { preview, state } = useBarcodeCamera(true, onCodes);
   return (
-    <Stack gap={1}>
+    <Stack gap={2}>
       {state.kind === "error"
-        ? <InlineNotice tone="danger">{state.message}</InlineNotice>
+        ? (
+          <InlineNotice
+            tone="warning"
+            action={
+              <Button type="button" variant="secondary" onPress={onRetry}>
+                Retry camera
+              </Button>
+            }
+          >
+            {state.message}
+          </InlineNotice>
+        )
         : (
           <>
-            <video
-              ref={preview}
-              muted
-              playsInline
-              aria-label="Live barcode camera preview"
-              className="barcode-field__preview"
-            />
-            <span>
+            <div className="barcode-field__viewfinder">
+              <video
+                ref={preview}
+                muted
+                playsInline
+                aria-label="Live barcode camera preview"
+                className="barcode-field__preview"
+              />
               {state.kind === "running"
-                ? "Point at product barcodes. Keep scanning to add more."
-                : "Starting camera…"}
-            </span>
+                ? <div className="barcode-field__guide" aria-hidden="true" />
+                : (
+                  <div className="barcode-field__starting">
+                    Starting camera…
+                  </div>
+                )}
+            </div>
+            <Text tone="secondary">
+              Show one product barcode at a time. When it’s added, move to the
+              next.
+            </Text>
           </>
         )}
-      <Inline>
-        {state.kind === "error"
-          ? (
-            <Button type="button" variant="secondary" onPress={onRetry}>
-              Retry camera
-            </Button>
-          )
-          : null}
-        <Button type="button" variant="quiet" onPress={onStop}>
-          {state.kind === "error" ? "Close scanner" : "Stop camera"}
-        </Button>
-      </Inline>
     </Stack>
   );
 }

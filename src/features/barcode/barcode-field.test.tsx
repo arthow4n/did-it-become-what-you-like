@@ -27,7 +27,9 @@ test("manual entry normalizes duplicates, never submits the parent, and supports
         <ControlledField onChange={onChange} />
       </form>,
     );
-    fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
+    expect(view.queryByRole("dialog")).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
+    fireEvent.click(view.getByRole("button", { name: "Enter or edit codes" }));
     const entry = view.getByRole("textbox", { name: "Enter barcode" });
     fireEvent.change(entry, { target: { value: " 036000291452 " } });
     expect(fireEvent.keyDown(entry, { key: "Enter" })).toBe(false);
@@ -36,14 +38,14 @@ test("manual entry normalizes duplicates, never submits the parent, and supports
     fireEvent.change(entry, { target: { value: "0036000291452" } });
     fireEvent.click(view.getByRole("button", { name: "Add barcode" }));
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(view.getByRole("status").textContent).toBe(
+    expect(view.getByRole("status").textContent).toContain(
       "That barcode is already added.",
     );
     fireEvent.click(
       view.getByRole("button", { name: "Remove barcode 00036000291452" }),
     );
     expect(onChange).toHaveBeenLastCalledWith([]);
-    fireEvent.click(view.getByRole("button", { name: "Done with barcodes" }));
+    fireEvent.click(view.getByRole("button", { name: "Done" }));
     expect(view.queryByRole("textbox", { name: "Enter barcode" })).toBeNull();
     view.unmount();
   });
@@ -89,10 +91,7 @@ test("camera continuously adds new codes, ignores duplicates and QR, and closes 
       });
       const onChange = vi.fn();
       const view = render(<ControlledField onChange={onChange} />);
-      fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
-      fireEvent.click(
-        view.getByRole("button", { name: "Start barcode scanner" }),
-      );
+      fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
       await waitFor(() =>
         expect(detect.mock.calls.length).toBeGreaterThanOrEqual(3)
       );
@@ -104,7 +103,7 @@ test("camera continuously adds new codes, ignores duplicates and QR, and closes 
         [["00036000291452"]],
         [["00036000291452", "TEST-B"]],
       ]);
-      fireEvent.click(view.getByRole("button", { name: "Done with barcodes" }));
+      fireEvent.click(view.getByRole("button", { name: "Done" }));
       expect(stop).toHaveBeenCalledOnce();
       expect(view.queryByLabelText("Live barcode camera preview")).toBeNull();
       view.unmount();
@@ -137,12 +136,11 @@ test("a camera stream returned after close is released without ever scanning", a
         value: { getUserMedia },
       });
       const view = render(<ControlledField onChange={vi.fn()} />);
-      fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
-      fireEvent.click(
-        view.getByRole("button", { name: "Start barcode scanner" }),
-      );
+      fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
       await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
-      fireEvent.click(view.getByRole("button", { name: "Stop camera" }));
+      fireEvent.click(
+        view.getByRole("button", { name: "Close barcode scanner" }),
+      );
       grant(stream);
       await waitFor(() => expect(stop).toHaveBeenCalledOnce());
       expect(detect).not.toHaveBeenCalled();
@@ -159,14 +157,12 @@ test("keeps manual entry available when the browser lacks a scanner", async () =
     try {
       const onChange = vi.fn();
       const view = render(<ControlledField onChange={onChange} />);
-      fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
-      fireEvent.click(
-        view.getByRole("button", { name: "Start barcode scanner" }),
-      );
+      fireEvent.click(view.getByRole("button", { name: "Scan barcodes" }));
       await waitFor(() =>
-        expect(view.getByRole("alert").textContent).toContain(
-          "This browser cannot scan barcodes",
-        )
+        expect(view.getByText(/This browser cannot scan barcodes/)).toBeTruthy()
+      );
+      fireEvent.click(
+        view.getByRole("button", { name: "Enter or edit codes" }),
       );
       const field = view.getByRole("textbox", { name: "Enter barcode" });
       fireEvent.change(field, { target: { value: "FALLBACK-TEST" } });

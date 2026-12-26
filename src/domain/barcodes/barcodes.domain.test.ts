@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   BARCODE_ENRICHMENT_CONVENTIONS,
   buildProductIdentifier,
+  calibrateIdentifierEnrichment,
+  calibrateProductMetadata,
   classifyAndNormalizeBarcode,
   computeObservationEvidenceHash,
   discoverEnrichmentCandidates,
   evaluateIdentifierEnrichment,
   evaluateObservationAssociation,
+  mergeDuplicateProducts,
   mergeExternalReferences,
   mergeIdentifierEnrichment,
   mergeProductMetadata,
@@ -820,5 +823,186 @@ describe("product URLs, Swedish article numbers, and forward-compatible extensib
     expect(
       (reimported.products[0] as Record<string, unknown>).future_product_key,
     ).toBe("preserved");
+  });
+});
+
+describe("calibration, enrichment reset, and duplicate product merging", () => {
+  it("calibrates product fields, attributes, URL-normalized references, conflicts, and manualOverride protection while keeping catchall fields", () => {
+    const product = {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      type: "product" as const,
+      id: "prod-cal",
+      name: "Manual Name",
+      brand: "Wrong Brand",
+      attributes: { wrong_attr: "bad", keep_attr: "good" },
+      externalReferences: [
+        {
+          kind: "product_url",
+          value: "https://www.ikea.com/se/sv/p/item/?utm_source=x",
+          scope: "host:ikea.com",
+        },
+        {
+          kind: "article_number",
+          value: "802.758.87",
+          scope: "retailer:ikea",
+        },
+      ],
+      fieldMeta: {
+        name: {
+          status: "verified" as const,
+          manualOverride: true,
+          sources: [],
+          updatedAt: NOW,
+          conflicts: [{ value: "Other", recordedAt: NOW }],
+        },
+        brand: { status: "inferred" as const, sources: [], updatedAt: NOW },
+        "attributes.wrong_attr": {
+          status: "inferred" as const,
+          sources: [],
+          updatedAt: NOW,
+        },
+      },
+      createdAt: NOW,
+      updatedAt: NOW,
+      future_extra: "preserve-me",
+    };
+
+    const first = calibrateProductMetadata(
+      product,
+      {
+        clearFields: ["name", "brand"],
+        removeAttributes: ["attributes.wrong_attr"],
+        removeExternalReferences: [
+          { kind: "product_url", value: "https://ikea.com/se/sv/p/item" },
+        ],
+        clearConflictsForFields: ["name"],
+      },
+      LATER,
+    );
+    expect(first.skippedManualOverrides).toEqual(["name"]);
+    expect(first.clearedFields).toEqual(["brand"]);
+    expect(first.removedAttributes).toEqual(["wrong_attr"]);
+    expect(first.removedExternalReferences).toHaveLength(1);
+    expect(first.clearedConflicts).toEqual(["name"]);
+    expect(first.product.name).toBe("Manual Name");
+    expect(first.product.brand).toBeUndefined();
+    expect(first.product.attributes).toEqual({ keep_attr: "good" });
+    expect(first.product.externalReferences?.map((r) => r.value)).toEqual([
+      "802.758.87",
+    ]);
+    expect(first.product.fieldMeta.name?.conflicts).toBeUndefined();
+    expect((first.product as Record<string, unknown>).future_extra).toBe(
+      "preserve-me",
+    );
+
+    const second = calibrateProductMetadata(
+      first.product,
+      {
+        clearFields: ["name"],
+        overrideManual: true,
+      },
+      MUCH_LATER,
+    );
+    expect(second.clearedFields).toEqual(["name"]);
+    expect(second.product.name).toBeUndefined();
+  });
+
+  it("resets or patches identifier enrichment tracking", () => {
+    const existing = mergeIdentifierEnrichment(
+      undefined,
+      {
+        status: "not_found",
+        retryAfter: "2099-01-01T00:00:00.000Z",
+        lastOutcomeNote: "Temporary miss",
+        researchedFields: ["name", "brand"],
+        notApplicableFields: ["attributes.ingredients"],
+        candidates: [{ label: "Candidate A" }],
+        evidenceFingerprint: "fp-1",
+      },
+      NOW,
+    );
+    const patched = calibrateIdentifierEnrichment(
+      existing,
+      {
+        status: "partial",
+        retryAfter: null,
+        clearCandidates: true,
+        clearEvidenceFingerprint: true,
+        removeResearchedFields: ["brand"],
+        removeNotApplicableFields: ["attributes.ingredients"],
+      },
+      LATER,
+    );
+    expect(patched?.status).toBe("partial");
+    expect(patched?.retryAfter).toBeUndefined();
+    expect(patched?.candidates).toBeUndefined();
+    expect(patched?.evidenceFingerprint).toBeUndefined();
+    expect(patched?.researchedFields).toEqual(["name"]);
+    expect(patched?.notApplicableFields).toBeUndefined();
+
+    expect(
+      calibrateIdentifierEnrichment(existing, { reset: true }, MUCH_LATER),
+    ).toBeUndefined();
+  });
+
+  it("merges duplicate products with target winning ties, stronger evidence winning, union-merged refs, and preserved catchalls", () => {
+    const target = {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      type: "product" as const,
+      id: "prod-target",
+      name: "Target Name",
+      brand: "Inferred Brand",
+      externalReferences: [
+        { kind: "article_number", value: "802.758.87", scope: "retailer:ikea" },
+      ],
+      fieldMeta: {
+        name: { status: "documented" as const, sources: [], updatedAt: NOW },
+        brand: { status: "inferred" as const, sources: [], updatedAt: NOW },
+      },
+      createdAt: NOW,
+      updatedAt: NOW,
+      target_extra: "keep",
+    };
+    const source = {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      type: "product" as const,
+      id: "prod-source",
+      name: "Source Tie Name",
+      brand: "Verified Brand",
+      manufacturer: "IKEA of Sweden",
+      externalReferences: [
+        {
+          kind: "article_number",
+          value: "44-3456",
+          scope: "retailer:clas-ohlson",
+        },
+      ],
+      fieldMeta: {
+        name: { status: "documented" as const, sources: [], updatedAt: LATER },
+        brand: { status: "verified" as const, sources: [], updatedAt: LATER },
+        manufacturer: {
+          status: "documented" as const,
+          sources: [],
+          updatedAt: LATER,
+        },
+      },
+      createdAt: LATER,
+      updatedAt: LATER,
+      source_extra: 99,
+    };
+
+    const merged = mergeDuplicateProducts(target, source, MUCH_LATER);
+    expect(merged.name).toBe("Target Name");
+    expect(merged.brand).toBe("Verified Brand");
+    expect(merged.manufacturer).toBe("IKEA of Sweden");
+    expect(merged.externalReferences?.map((r) => r.value)).toEqual([
+      "802.758.87",
+      "44-3456",
+    ]);
+    expect((merged as Record<string, unknown>).target_extra).toBe("keep");
+    expect((merged as Record<string, unknown>).source_extra).toBe(99);
+    expect(merged.fieldMeta.brand?.conflicts?.[0]?.value).toBe(
+      "Inferred Brand",
+    );
   });
 });

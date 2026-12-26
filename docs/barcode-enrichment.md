@@ -367,6 +367,64 @@ Dibwyl reuses the existing Cloudflare D1 `mcp_inbox` and Google Drive
    }
    ```
 
+## Calibration & Error Correction
+
+Two dedicated MCP tools allow models to fix mistakes without rewriting or
+altering financial records:
+
+- **`update_barcode_observations`**: Fixes typos in `rawValue`, `symbology`,
+  `kind`, `scope`, `productUrl`, `fieldName`, `articleNumber`,
+  `externalReferences`, `metadata`, or `note` (passing `null` clears nullable
+  fields), clears `associationReview` or `verifiedProductSnapshot`, and
+  removes wrong or duplicate observations (automatically cascading removal and
+  tombstoning of any associations referencing them). Recomputes
+  `ProductIdentifier` automatically when identifier-defining fields change.
+- **`calibrate_product_catalog`**: Executes in deterministic order:
+  1. `identifierUpdates` — unlink (`productId: null`) or relink identifiers,
+     update `fieldName`/`metadata`, reset enrichment (`resetEnrichment: true`)
+     so items return to `never_researched`, or patch `status`/`retryAfter`/
+     `candidates`/`researchedFields`/`notApplicableFields`.
+  2. `mergeProducts` — merge a duplicate `sourceProductId` into
+     `targetProductId` (target wins ties, stronger evidence wins,
+     `externalReferences` are union-merged, unknown catchall fields absent on
+     target are preserved), repoint all identifiers to `targetProductId`, and
+     tombstone `sourceProductId`.
+  3. `productCalibrations` — clear core fields (`clearFields`), remove custom
+     attributes (`removeAttributes`), remove specific `externalReferences`
+     (matching canonicalized URLs), clear conflicts (`clearAllConflicts` /
+     `clearConflictsForFields`), or clear manual override flags
+     (`clearManualOverridesForFields`). Fields with `manualOverride: true` are
+     protected and returned in `skippedManualOverrides` unless
+     `overrideManual: true` is explicitly passed.
+  4. `deleteProductIds` — delete orphaned products; rejected (or skipped with a
+     warning during concurrent sync ingestion) if any identifier still
+     references the product.
+
+```json
+{
+  "tool": "calibrate_product_catalog",
+  "arguments": {
+    "identifierUpdates": [
+      { "identifierId": "pid-gtin-07394376616501", "resetEnrichment": true }
+    ],
+    "mergeProducts": [
+      { "sourceProductId": "prod-dup", "targetProductId": "prod-canonical" }
+    ],
+    "productCalibrations": [
+      {
+        "productId": "prod-canonical",
+        "removeAttributes": ["wrong_attr"],
+        "removeExternalReferences": [
+          { "kind": "product_url", "value": "https://wrong.example/item" }
+        ],
+        "clearAllConflicts": true
+      }
+    ],
+    "idempotencyKey": "calibrate-oatly-1"
+  }
+}
+```
+
 ## Breaking Changes (Barcode-Specific)
 
 Because the prior barcode implementation was unused, the legacy inline

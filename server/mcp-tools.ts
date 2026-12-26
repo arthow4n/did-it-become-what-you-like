@@ -79,6 +79,8 @@ const PENDING_OP_TYPE_ENUM = [
   "mutate_barcode_associations",
   "upsert_product_metadata",
   "record_enrichment_attempt",
+  "mutate_barcode_observations",
+  "calibrate_product_catalog",
 ];
 
 function barcodesInputDescription(description: string) {
@@ -547,6 +549,8 @@ const ListPendingInputSchema = z.object({
       "mutate_barcode_associations",
       "upsert_product_metadata",
       "record_enrichment_attempt",
+      "mutate_barcode_observations",
+      "calibrate_product_catalog",
     ]),
   ).optional(),
   limit: z.number().int().min(1).max(200).optional(),
@@ -745,6 +749,28 @@ function summarizePendingOp(op: McpInboxOperation) {
       createdAt: op.createdAt,
       itemCount: op.items.length,
       productIds: op.items.map((item) => item.productId),
+    };
+  }
+  if (op.opType === "mutate_barcode_observations") {
+    return {
+      opId: op.opId,
+      opType: op.opType,
+      generation: op.generation,
+      createdAt: op.createdAt,
+      updateCount: op.updates?.length ?? 0,
+      removalCount: op.removals?.length ?? 0,
+    };
+  }
+  if (op.opType === "calibrate_product_catalog") {
+    return {
+      opId: op.opId,
+      opType: op.opType,
+      generation: op.generation,
+      createdAt: op.createdAt,
+      identifierUpdateCount: op.identifierUpdates?.length ?? 0,
+      mergeCount: op.mergeProducts?.length ?? 0,
+      productCalibrationCount: op.productCalibrations?.length ?? 0,
+      deleteProductCount: op.deleteProductIds?.length ?? 0,
     };
   }
   return {

@@ -70,6 +70,7 @@ const OPTIONAL_FIELDS = new Set([
   "verifiedProductSnapshot",
   "allocatedAmount",
   "allocatedCurrency",
+  "relationshipType",
   "notes",
 ]);
 

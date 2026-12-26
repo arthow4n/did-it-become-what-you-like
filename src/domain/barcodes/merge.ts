@@ -16,6 +16,7 @@ import {
   ProductSchema,
 } from "../schema/barcodes.ts";
 import { CURRENT_SCHEMA_VERSION } from "../schema/primitives.ts";
+import { normalizeRequestedFieldName } from "./enrichment.ts";
 import { normalizeProductUrl } from "./normalize.ts";
 
 export type CoreProductFieldPatch = {
@@ -593,4 +594,457 @@ export function mergeIdentifierEnrichment(
       : {}),
   };
   return IdentifierEnrichmentSchema.parse(next);
+}
+
+const URL_REFERENCE_KINDS = new Set([
+  "product_url",
+  "manufacturer_url",
+  "datasheet_url",
+]);
+
+function normalizedRefValue(kind: string, value: string): string {
+  return URL_REFERENCE_KINDS.has(kind)
+    ? normalizeProductUrl(value)?.normalizedUrl ?? value.trim()
+    : value.trim();
+}
+
+export type ExternalReferenceRemoval = {
+  readonly kind: string;
+  readonly value: string;
+  readonly scope?: string;
+};
+
+export type ProductCalibrationPatch = {
+  readonly clearFields?: readonly CoreKey[];
+  readonly removeAttributes?: readonly string[];
+  readonly removeExternalReferences?: readonly ExternalReferenceRemoval[];
+  readonly clearConflictsForFields?: readonly string[];
+  readonly clearAllConflicts?: boolean;
+  readonly clearManualOverridesForFields?: readonly string[];
+  readonly overrideManual?: boolean;
+};
+
+export type ProductCalibrationResult = {
+  readonly product: Product;
+  readonly clearedFields: readonly string[];
+  readonly skippedManualOverrides: readonly string[];
+  readonly removedAttributes: readonly string[];
+  readonly removedExternalReferences: readonly string[];
+  readonly clearedConflicts: readonly string[];
+};
+
+const KNOWN_PRODUCT_KEYS = new Set<string>([
+  "schemaVersion",
+  "type",
+  "id",
+  ...CORE_KEYS,
+  "attributes",
+  "fieldMeta",
+  "createdAt",
+  "updatedAt",
+]);
+
+/**
+ * Calibrate or clear fields, custom attributes, external references, conflicts,
+ * or manual overrides on an existing Product while preserving unknown future
+ * catchall properties and honoring manualOverride protection by default.
+ */
+export function calibrateProductMetadata(
+  existing: Product,
+  calibration: ProductCalibrationPatch,
+  nowIso: string,
+): ProductCalibrationResult {
+  const next: Record<string, unknown> = structuredClone(existing);
+  const nextAttributes: Record<string, BarcodeJsonValue> = existing.attributes
+    ? structuredClone(existing.attributes)
+    : {};
+  const nextFieldMeta: Record<string, ProductFieldMeta> = existing.fieldMeta
+    ? structuredClone(existing.fieldMeta)
+    : {};
+  const overrideManual = calibration.overrideManual ?? false;
+
+  const clearedFields: string[] = [];
+  const skippedManualOverrides: string[] = [];
+  const removedAttributes: string[] = [];
+  const removedExternalReferences: string[] = [];
+  const clearedConflicts: string[] = [];
+
+  for (const key of calibration.clearFields ?? []) {
+    const meta = nextFieldMeta[key];
+    if (meta?.manualOverride && !overrideManual) {
+      skippedManualOverrides.push(key);
+      continue;
+    }
+    if (next[key] !== undefined || meta !== undefined) {
+      delete next[key];
+      delete nextFieldMeta[key];
+      clearedFields.push(key);
+    }
+  }
+
+  for (const rawAttr of calibration.removeAttributes ?? []) {
+    const attrKey = rawAttr.startsWith("attributes.")
+      ? rawAttr.slice("attributes.".length)
+      : rawAttr;
+    const fieldKey = `attributes.${attrKey}`;
+    const meta = nextFieldMeta[fieldKey];
+    if (meta?.manualOverride && !overrideManual) {
+      skippedManualOverrides.push(fieldKey);
+      continue;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(nextAttributes, attrKey) ||
+      meta !== undefined
+    ) {
+      delete nextAttributes[attrKey];
+      delete nextFieldMeta[fieldKey];
+      removedAttributes.push(attrKey);
+    }
+  }
+
+  if (calibration.removeExternalReferences?.length) {
+    const meta = nextFieldMeta.externalReferences;
+    if (meta?.manualOverride && !overrideManual) {
+      skippedManualOverrides.push("externalReferences");
+    } else if (Array.isArray(next.externalReferences)) {
+      const currentRefs = next.externalReferences as ProductExternalReference[];
+      const kept: ProductExternalReference[] = [];
+      for (const ref of currentRefs) {
+        const refVal = normalizedRefValue(ref.kind, ref.value);
+        const match = calibration.removeExternalReferences.some((target) => {
+          if (target.kind !== ref.kind) return false;
+          if (target.scope !== undefined && ref.scope !== target.scope) {
+            return false;
+          }
+          return normalizedRefValue(target.kind, target.value) === refVal;
+        });
+        if (match) {
+          removedExternalReferences.push(
+            `${ref.kind}:${ref.scope ?? ""}:${ref.value}`,
+          );
+        } else {
+          kept.push(ref);
+        }
+      }
+      if (kept.length > 0) next.externalReferences = kept;
+      else delete next.externalReferences;
+    }
+  }
+
+  if (calibration.clearAllConflicts) {
+    for (const [fieldKey, meta] of Object.entries(nextFieldMeta)) {
+      if (meta.conflicts !== undefined) {
+        const updatedMeta = { ...meta };
+        delete updatedMeta.conflicts;
+        nextFieldMeta[fieldKey] = updatedMeta;
+        clearedConflicts.push(fieldKey);
+      }
+    }
+  } else if (calibration.clearConflictsForFields?.length) {
+    for (const rawField of calibration.clearConflictsForFields) {
+      const fieldKey = normalizeRequestedFieldName(rawField);
+      const meta = nextFieldMeta[fieldKey];
+      if (meta?.conflicts !== undefined) {
+        const updatedMeta = { ...meta };
+        delete updatedMeta.conflicts;
+        nextFieldMeta[fieldKey] = updatedMeta;
+        clearedConflicts.push(fieldKey);
+      }
+    }
+  }
+
+  for (const rawField of calibration.clearManualOverridesForFields ?? []) {
+    const fieldKey = normalizeRequestedFieldName(rawField);
+    const meta = nextFieldMeta[fieldKey];
+    if (!meta?.manualOverride) continue;
+    if (!overrideManual) {
+      skippedManualOverrides.push(fieldKey);
+      continue;
+    }
+    const updatedMeta = { ...meta };
+    delete updatedMeta.manualOverride;
+    nextFieldMeta[fieldKey] = updatedMeta;
+  }
+
+  if (Object.keys(nextAttributes).length > 0) {
+    next.attributes = nextAttributes;
+  } else {
+    delete next.attributes;
+  }
+  next.fieldMeta = nextFieldMeta;
+  next.updatedAt = nowIso;
+
+  return {
+    product: ProductSchema.parse(next),
+    clearedFields: [...new Set(clearedFields)],
+    skippedManualOverrides: [...new Set(skippedManualOverrides)],
+    removedAttributes: [...new Set(removedAttributes)],
+    removedExternalReferences,
+    clearedConflicts: [...new Set(clearedConflicts)],
+  };
+}
+
+export type IdentifierEnrichmentCalibrationPatch = {
+  readonly reset?: boolean;
+  readonly status?: Exclude<IdentifierEnrichmentStatus, "never_researched">;
+  readonly retryAfter?: string | null;
+  readonly lastOutcomeNote?: string | null;
+  readonly clearCandidates?: boolean;
+  readonly clearEvidenceFingerprint?: boolean;
+  readonly removeResearchedFields?: readonly string[];
+  readonly removeNotApplicableFields?: readonly string[];
+};
+
+/**
+ * Calibrate or reset a ProductIdentifier's enrichment tracking state so
+ * mistakenly completed/suppressed items can be rediscovered and re-researched.
+ */
+export function calibrateIdentifierEnrichment(
+  existing: IdentifierEnrichment | undefined,
+  patch: IdentifierEnrichmentCalibrationPatch,
+  nowIso: string,
+): IdentifierEnrichment | undefined {
+  if (patch.reset) return undefined;
+  if (!existing && patch.status === undefined) return undefined;
+
+  const next: Record<string, unknown> = existing ? structuredClone(existing) : {
+    status: patch.status!,
+    attemptCount: 0,
+    lastAttemptAt: nowIso,
+  };
+
+  if (patch.status !== undefined) next.status = patch.status;
+  if (patch.retryAfter === null) delete next.retryAfter;
+  else if (patch.retryAfter !== undefined) next.retryAfter = patch.retryAfter;
+  if (patch.lastOutcomeNote === null) delete next.lastOutcomeNote;
+  else if (patch.lastOutcomeNote !== undefined) {
+    next.lastOutcomeNote = patch.lastOutcomeNote;
+  }
+  if (patch.clearCandidates) delete next.candidates;
+  if (patch.clearEvidenceFingerprint) delete next.evidenceFingerprint;
+
+  if (
+    patch.removeResearchedFields?.length && Array.isArray(next.researchedFields)
+  ) {
+    const toRemove = new Set(
+      patch.removeResearchedFields.map(normalizeRequestedFieldName),
+    );
+    const remaining = (next.researchedFields as string[]).filter(
+      (field) => !toRemove.has(normalizeRequestedFieldName(field)),
+    );
+    if (remaining.length > 0) next.researchedFields = remaining;
+    else delete next.researchedFields;
+  }
+
+  if (
+    patch.removeNotApplicableFields?.length &&
+    Array.isArray(next.notApplicableFields)
+  ) {
+    const toRemove = new Set(
+      patch.removeNotApplicableFields.map(normalizeRequestedFieldName),
+    );
+    const remaining = (next.notApplicableFields as string[]).filter(
+      (field) => !toRemove.has(normalizeRequestedFieldName(field)),
+    );
+    if (remaining.length > 0) next.notApplicableFields = remaining;
+    else delete next.notApplicableFields;
+  }
+
+  next.lastAttemptAt = nowIso;
+  return IdentifierEnrichmentSchema.parse(next);
+}
+
+/**
+ * Merge a duplicate `source` Product into `target`. Target wins ties; stronger
+ * evidence on `source` wins (recording the displaced target value as a
+ * conflict); `externalReferences` are union-merged; unknown catchall fields
+ * absent on `target` are preserved from `source`.
+ */
+export function mergeDuplicateProducts(
+  target: Product,
+  source: Product,
+  nowIso: string,
+): Product {
+  const next: Record<string, unknown> = structuredClone(target);
+  const nextAttributes: Record<string, BarcodeJsonValue> = target.attributes
+    ? structuredClone(target.attributes)
+    : {};
+  const nextFieldMeta: Record<string, ProductFieldMeta> = target.fieldMeta
+    ? structuredClone(target.fieldMeta)
+    : {};
+
+  // Preserve unknown future catchall fields from source when target lacks them.
+  for (const [key, value] of Object.entries(source)) {
+    if (KNOWN_PRODUCT_KEYS.has(key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(next, key)) {
+      next[key] = structuredClone(value);
+    }
+  }
+
+  const mergeEntry = (
+    fieldKey: string,
+    targetVal: BarcodeJsonValue | undefined,
+    sourceVal: BarcodeJsonValue | undefined,
+    targetMeta: ProductFieldMeta | undefined,
+    sourceMeta: ProductFieldMeta | undefined,
+  ): {
+    readonly value: BarcodeJsonValue | undefined;
+    readonly meta: ProductFieldMeta | undefined;
+  } => {
+    if (sourceVal === undefined && sourceMeta === undefined) {
+      return { value: targetVal, meta: targetMeta };
+    }
+    if (targetVal === undefined && sourceVal !== undefined) {
+      return {
+        value: structuredClone(sourceVal),
+        meta: sourceMeta ? structuredClone(sourceMeta) : undefined,
+      };
+    }
+    if (targetVal === undefined) {
+      return {
+        value: undefined,
+        meta: targetMeta
+          ? structuredClone(targetMeta)
+          : sourceMeta
+          ? structuredClone(sourceMeta)
+          : undefined,
+      };
+    }
+    const tRank = evidenceRank(targetMeta);
+    const sRank = evidenceRank(sourceMeta);
+    const mergedSources = mergeSources(
+      targetMeta?.sources ?? [],
+      sourceMeta?.sources ?? [],
+    );
+    const valueDiffers = sourceVal !== undefined &&
+      stableJson(targetVal) !== stableJson(sourceVal);
+
+    if (sourceVal !== undefined && sRank > tRank) {
+      const conflicts = valueDiffers
+        ? appendConflict(sourceMeta?.conflicts, {
+          value: structuredClone(targetVal),
+          ...(targetMeta?.sources[0] === undefined
+            ? {}
+            : { source: targetMeta.sources[0] }),
+          recordedAt: nowIso,
+          note: "Preserved displaced target value during product merge.",
+        })
+        : sourceMeta?.conflicts;
+      return {
+        value: structuredClone(sourceVal),
+        meta: {
+          ...(sourceMeta ?? { status: "documented", updatedAt: nowIso }),
+          sources: mergedSources,
+          ...(conflicts === undefined ? {} : { conflicts }),
+        },
+      };
+    }
+    if (targetMeta) {
+      const conflicts = valueDiffers
+        ? appendConflict(targetMeta.conflicts, {
+          value: structuredClone(sourceVal),
+          ...(sourceMeta?.sources[0] === undefined
+            ? {}
+            : { source: sourceMeta.sources[0] }),
+          recordedAt: nowIso,
+          note: "Retained target value over merged duplicate product.",
+        })
+        : targetMeta.conflicts;
+      return {
+        value: targetVal,
+        meta: {
+          ...targetMeta,
+          sources: mergedSources,
+          ...(conflicts === undefined ? {} : { conflicts }),
+        },
+      };
+    }
+    // Keep targetVal on ties when target has no fieldMeta; still keep source sources.
+    return {
+      value: targetVal,
+      meta: sourceMeta
+        ? {
+          status: "documented",
+          sources: mergedSources,
+          updatedAt: nowIso,
+          ...(valueDiffers
+            ? {
+              conflicts: appendConflict(undefined, {
+                value: structuredClone(sourceVal),
+                ...(sourceMeta.sources[0] === undefined
+                  ? {}
+                  : { source: sourceMeta.sources[0] }),
+                recordedAt: nowIso,
+                note: `Merged duplicate field ${fieldKey}.`,
+              }),
+            }
+            : {}),
+        }
+        : undefined,
+    };
+  };
+
+  for (const key of CORE_KEYS) {
+    if (key === "externalReferences") {
+      const mergedRefs = mergeExternalReferences(
+        target.externalReferences,
+        source.externalReferences,
+      );
+      if (mergedRefs.length > 0) next.externalReferences = mergedRefs;
+      const tMeta = nextFieldMeta.externalReferences;
+      const sMeta = source.fieldMeta?.externalReferences;
+      if (tMeta || sMeta) {
+        const winningMeta = evidenceRank(sMeta) > evidenceRank(tMeta)
+          ? sMeta!
+          : (tMeta ?? sMeta!);
+        nextFieldMeta.externalReferences = {
+          ...structuredClone(winningMeta),
+          sources: mergeSources(tMeta?.sources ?? [], sMeta?.sources ?? []),
+        };
+      }
+      continue;
+    }
+    const merged = mergeEntry(
+      key,
+      target[key] as BarcodeJsonValue | undefined,
+      source[key] as BarcodeJsonValue | undefined,
+      nextFieldMeta[key],
+      source.fieldMeta?.[key],
+    );
+    if (merged.value !== undefined) next[key] = merged.value;
+    if (merged.meta !== undefined) nextFieldMeta[key] = merged.meta;
+  }
+
+  const allAttrKeys = new Set([
+    ...Object.keys(nextAttributes),
+    ...Object.keys(source.attributes ?? {}),
+  ]);
+  for (const attrKey of allAttrKeys) {
+    const fieldKey = `attributes.${attrKey}`;
+    const merged = mergeEntry(
+      fieldKey,
+      nextAttributes[attrKey],
+      source.attributes?.[attrKey],
+      nextFieldMeta[fieldKey],
+      source.fieldMeta?.[fieldKey],
+    );
+    if (merged.value !== undefined) nextAttributes[attrKey] = merged.value;
+    if (merged.meta !== undefined) nextFieldMeta[fieldKey] = merged.meta;
+  }
+
+  for (const [fieldKey, sMeta] of Object.entries(source.fieldMeta ?? {})) {
+    if (!Object.prototype.hasOwnProperty.call(nextFieldMeta, fieldKey)) {
+      nextFieldMeta[fieldKey] = structuredClone(sMeta);
+    }
+  }
+
+  if (Object.keys(nextAttributes).length > 0) {
+    next.attributes = nextAttributes;
+  } else {
+    delete next.attributes;
+  }
+  next.fieldMeta = nextFieldMeta;
+  next.updatedAt = nowIso;
+
+  return ProductSchema.parse(next);
 }

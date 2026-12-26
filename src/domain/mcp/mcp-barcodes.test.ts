@@ -376,3 +376,225 @@ test("ingestion gracefully skips barcode ops targeting deleted receipts and re-i
   const dupPlan = planMcpInboxIngestion(dataset, 1, [duplicateOp], T2);
   expect(dupPlan.acknowledgeOpIds).toEqual(["op-existing-obs"]);
 });
+
+test("overlay and ingestion apply mutate_barcode_observations and calibrate_product_catalog while maintaining dataset integrity", async () => {
+  const { parseCurrentDataset } = await import("../schema/index.ts");
+  const base = makeBaseDataset();
+  const identA = base.productIdentifiers[0]!;
+  const identB = buildProductIdentifier({
+    rawValue: "7310865004703",
+    symbology: "ean_13",
+  });
+  const dataset: PortableDataset = {
+    ...base,
+    barcodeObservations: [
+      ...base.barcodeObservations,
+      {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "barcode-observation",
+        id: "bobs-wrong",
+        projectId: "proj-main",
+        ownerType: "receipt",
+        ownerId: "rec-1",
+        rawValue: "7310865004703",
+        symbology: "ean_13",
+        identifierId: identB.id,
+        captureOrigin: "mcp",
+        capturedAt: T0,
+      },
+    ],
+    barcodeAssociations: [
+      {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "barcode-association",
+        id: "bass-wrong",
+        projectId: "proj-main",
+        receiptId: "rec-1",
+        observationId: "bobs-wrong",
+        targetType: "receipt-purchase-line",
+        targetId: "line-1",
+        origin: "mcp",
+        verificationStatus: "inferred",
+        createdAt: T0,
+        updatedAt: T0,
+      },
+    ],
+    productIdentifiers: [
+      {
+        ...identA,
+        productId: "prod-keep",
+        enrichment: {
+          status: "completed",
+          attemptCount: 1,
+          lastAttemptAt: T0,
+          researchedFields: ["name", "brand"],
+        },
+      },
+      { ...identB, productId: "prod-dup" },
+    ],
+    products: [
+      {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "product",
+        id: "prod-keep",
+        name: "Wrong Name",
+        brand: "ICA",
+        fieldMeta: {
+          name: { status: "inferred", sources: [], updatedAt: T0 },
+        },
+        createdAt: T0,
+        updatedAt: T0,
+      },
+      {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "product",
+        id: "prod-dup",
+        name: "Right Name",
+        externalReferences: [
+          {
+            kind: "article_number",
+            value: "802.758.87",
+            scope: "retailer:ikea",
+          },
+        ],
+        fieldMeta: {
+          name: { status: "verified", sources: [], updatedAt: T1 },
+        },
+        createdAt: T1,
+        updatedAt: T1,
+      },
+      {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        type: "product",
+        id: "prod-orphan",
+        name: "Orphan",
+        fieldMeta: {},
+        createdAt: T0,
+        updatedAt: T0,
+      },
+    ],
+  };
+
+  const fixedIdent = buildProductIdentifier({
+    rawValue: "0036000291452",
+    symbology: "ean_13",
+    scope: "retailer:ica",
+  });
+  const ops: McpInboxOperation[] = [
+    {
+      opId: "op-fix-obs",
+      generation: 1,
+      opType: "mutate_barcode_observations",
+      createdAt: T2,
+      identifiers: [fixedIdent],
+      updates: [
+        {
+          observationId: "bobs-existing",
+          identifierId: fixedIdent.id,
+          productUrl: "https://handla.ica.se/p/1",
+          fieldName: "artikelnummer",
+        },
+      ],
+      removals: ["bobs-wrong"],
+    },
+    {
+      opId: "op-cal-cat",
+      generation: 1,
+      opType: "calibrate_product_catalog",
+      createdAt: T3,
+      identifierUpdates: [
+        { identifierId: identA.id, resetEnrichment: true },
+      ],
+      mergeProducts: [
+        { sourceProductId: "prod-dup", targetProductId: "prod-keep" },
+      ],
+      productCalibrations: [
+        { productId: "prod-keep", clearFields: ["brand"] },
+      ],
+      deleteProductIds: ["prod-orphan"],
+    },
+  ];
+
+  // Verify overlay
+  const snapshot = buildMcpSnapshot(dataset, 1, T1);
+  const overlaid = overlayInboxOnSnapshot(snapshot, ops);
+  expect(overlaid.barcodeObservations.map((o) => o.id)).toEqual([
+    "bobs-existing",
+  ]);
+  expect(overlaid.barcodeObservations[0]?.identifierId).toBe(fixedIdent.id);
+  expect(overlaid.barcodeAssociations).toEqual([]);
+  expect(overlaid.products.map((p) => p.id)).toEqual(["prod-keep"]);
+  expect(overlaid.products[0]?.name).toBe("Right Name");
+  expect(overlaid.products[0]?.brand).toBeUndefined();
+  expect(
+    overlaid.productIdentifiers.find((i) => i.id === identA.id)?.enrichment,
+  ).toBeUndefined();
+  expect(
+    overlaid.productIdentifiers.find((i) => i.id === identB.id)?.productId,
+  ).toBe("prod-keep");
+
+  // Verify ingestion + resulting dataset referential integrity via parseCurrentDataset
+  const plan = planMcpInboxIngestion(dataset, 1, ops, T3);
+  expect(plan.skippedWarnings).toEqual([]);
+  expect(plan.recordsToDelete).toEqual(
+    expect.arrayContaining([
+      { key: "bobs-wrong", targetType: "barcode-observation" },
+      { key: "bass-wrong", targetType: "barcode-association" },
+      { key: "prod-dup", targetType: "product" },
+      { key: "prod-orphan", targetType: "product" },
+    ]),
+  );
+
+  // Materialize plan into dataset and validate with parseCurrentDataset.
+  const deletedKeys = new Set(plan.recordsToDelete.map((d) => d.key));
+  const putsById = new Map(plan.recordsToPut.map((p) => [p.key, p.value]));
+  const applyCollection = <T extends { id: string; type: string }>(
+    items: readonly T[],
+  ) => {
+    const map = new Map<string, T>();
+    for (const item of items) {
+      if (!deletedKeys.has(item.id)) map.set(item.id, item);
+    }
+    for (const [id, rec] of putsById.entries()) {
+      if (items[0] && rec.type === items[0].type) {
+        map.set(id, rec as unknown as T);
+      }
+    }
+    return [...map.values()];
+  };
+  const nextDataset: PortableDataset = {
+    ...dataset,
+    barcodeObservations: applyCollection(dataset.barcodeObservations),
+    barcodeAssociations: dataset.barcodeAssociations.filter((a) =>
+      !deletedKeys.has(a.id)
+    ),
+    productIdentifiers: applyCollection(dataset.productIdentifiers),
+    products: applyCollection(dataset.products),
+    tombstones: [
+      ...dataset.tombstones,
+      ...plan.recordsToPut
+        .filter((p) => p.value.type === "tombstone")
+        .map((p) => p.value as PortableDataset["tombstones"][number]),
+    ],
+  };
+  const validated = parseCurrentDataset(nextDataset);
+  expect(validated.products.map((p) => p.id)).toEqual(["prod-keep"]);
+
+  // Concurrent reference prevents deleting a product in planMcpInboxIngestion.
+  const deleteStillLinkedPlan = planMcpInboxIngestion(
+    dataset,
+    1,
+    [
+      {
+        opId: "op-del-linked",
+        generation: 1,
+        opType: "calibrate_product_catalog",
+        createdAt: T3,
+        deleteProductIds: ["prod-keep"],
+      },
+    ],
+    T3,
+  );
+  expect(deleteStillLinkedPlan.recordsToDelete).toEqual([]);
+  expect(deleteStillLinkedPlan.skippedWarnings.length).toBe(1);
+});

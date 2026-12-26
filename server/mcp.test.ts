@@ -635,6 +635,8 @@ test("multi-user isolation, read-after-write overlay, receipt normalization, ide
     "upsert_product_metadata",
     "record_enrichment_attempt",
     "get_barcode_coverage_summary",
+    "update_barcode_observations",
+    "calibrate_product_catalog",
   ]);
 
   // Add expense for Alice + idempotent retry

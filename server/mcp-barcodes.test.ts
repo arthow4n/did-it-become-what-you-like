@@ -803,3 +803,225 @@ test("supports product URLs, Swedish article numbers, standardizedName, maker al
     },
   ]);
 });
+
+test("calibrates and corrects observations, identifiers, enrichment state, and duplicate products via MCP", async () => {
+  const { call } = await setupClient(makeMultiProjectSnapshot());
+
+  // Capture a receipt with a typo barcode, a duplicate observation, and an association.
+  const addRec = await call("add_receipt", {
+    projectId: "proj-sweden",
+    date: "2026-12-24",
+    merchant: "ICA Maxi",
+    currency: "SEK",
+    purchaseLines: [{ description: "Havredryck", lineTotal: "-32" }],
+    barcodeObservations: [
+      {
+        rawValue: "7394376616509",
+        symbology: "ean_13",
+        purchaseLineIndexes: [0],
+      },
+      {
+        rawValue: "9999999999999",
+        symbology: "ean_13",
+        purchaseLineIndexes: [0],
+      },
+    ],
+    idempotencyKey: "cal-rec-1",
+  });
+  expect(addRec.isError).not.toBe(true);
+  const receiptId = (addRec.structuredContent!.entry as { recordId: string })
+    .recordId;
+  const obsList = await call("query_barcode_observations", { receiptId });
+  const obsItems = obsList.structuredContent!.items as Array<{
+    observation: { id: string; rawValue: string; identifierId: string };
+  }>;
+  const typoObs =
+    obsItems.find((i) => i.observation.rawValue === "7394376616509")!
+      .observation;
+  const dupObs =
+    obsItems.find((i) => i.observation.rawValue === "9999999999999")!
+      .observation;
+
+  // Fix typo barcode + attach fieldName & productUrl, and remove duplicate observation (cascading its association).
+  const fixObs = await call("update_barcode_observations", {
+    updates: [
+      {
+        observationId: typoObs.id,
+        rawValue: "7394376616501",
+        symbology: "ean_13",
+        productUrl: "https://www.oatly.com/sv-se/products/havredryck",
+        fieldName: "ean",
+        articleNumber: "OAT-100",
+        clearAssociationReview: true,
+      },
+    ],
+    removals: [dupObs.id],
+    idempotencyKey: "cal-fix-obs-1",
+  });
+  expect(fixObs.isError).not.toBe(true);
+  expect(fixObs.structuredContent?.cascadedAssociationCount).toBe(1);
+
+  const afterFixCtx = await call("get_receipt_association_context", {
+    receiptId,
+  });
+  const remainingObs = afterFixCtx.structuredContent!.observations as Array<{
+    observation: {
+      id: string;
+      rawValue: string;
+      identifierId: string;
+      productUrl?: string;
+      fieldName?: string;
+    };
+    identifier: {
+      id: string;
+      kind: string;
+      scope: string;
+    };
+  }>;
+  expect(remainingObs).toHaveLength(1);
+  expect(remainingObs[0]!.observation).toMatchObject({
+    id: typoObs.id,
+    rawValue: "7394376616501",
+    productUrl: "https://www.oatly.com/sv-se/products/havredryck",
+    fieldName: "ean",
+  });
+  // Corrected EAN-13 checksum reclassifies from opaque to global GTIN automatically.
+  expect(remainingObs[0]!.identifier).toMatchObject({
+    kind: "gtin",
+    scope: "global",
+  });
+  const fixedIdentId = remainingObs[0]!.observation.identifierId;
+
+  // Seed two duplicate products (one with a manualOverride field and a separate retailer identifier).
+  const prodRes1 = await call("upsert_product_metadata", {
+    items: [
+      {
+        identifierIds: [fixedIdentId],
+        name: "Oatly Barista Manual",
+        brand: "Wrong Brand",
+        attributes: { wrong_attr: "oops", keep_attr: "ok" },
+        fieldStatus: {
+          name: { status: "verified", manualOverride: true },
+          brand: { status: "inferred" },
+        },
+        productUrl: "https://www.wrong.example/item",
+      },
+    ],
+    idempotencyKey: "cal-prod-1",
+  });
+  const prod1Id = (prodRes1.structuredContent!.items as Array<{
+    productId: string;
+  }>)[0]!.productId;
+
+  const prodRes2 = await call("upsert_product_metadata", {
+    items: [
+      {
+        identifiers: [{ articleNumber: "OAT-BAR-1L", scope: "retailer:coop" }],
+        productId: "prod-duplicate-manual",
+        manufacturer: "Oatly AB",
+        defaultStatus: "verified",
+      },
+    ],
+    idempotencyKey: "cal-prod-2",
+  });
+  expect(prodRes2.isError).not.toBe(true);
+  const coopIdentId = (prodRes2.structuredContent!.items as Array<{
+    linkedIdentifierIds: string[];
+  }>)[0]!.linkedIdentifierIds[0]!;
+
+  // Mark fixedIdent as not_found with a far-future retryAfter so it's hidden from discovery.
+  await call("record_enrichment_attempt", {
+    items: [
+      {
+        identifierId: fixedIdentId,
+        status: "not_found",
+        retryAfter: "2099-01-01T00:00:00.000Z",
+      },
+    ],
+    idempotencyKey: "cal-attempt-1",
+  });
+
+  // Calibrate without overrideManual: manualOverride 'name' is skipped while 'brand', 'wrong_attr', and wrong URL are cleared.
+  const cal1 = await call("calibrate_product_catalog", {
+    identifierUpdates: [
+      { identifierId: fixedIdentId, resetEnrichment: true },
+    ],
+    mergeProducts: [
+      { sourceProductId: "prod-duplicate-manual", targetProductId: prod1Id },
+    ],
+    productCalibrations: [
+      {
+        productId: prod1Id,
+        clearFields: ["name", "brand"],
+        removeAttributes: ["wrong_attr"],
+        removeExternalReferences: [
+          { kind: "product_url", value: "https://wrong.example/item" },
+        ],
+      },
+    ],
+    idempotencyKey: "cal-cat-1",
+  });
+  expect(cal1.isError).not.toBe(true);
+  expect(cal1.structuredContent?.productCalibrations).toMatchObject([
+    {
+      productId: prod1Id,
+      clearedFields: ["brand"],
+      skippedManualOverrides: ["name"],
+      removedAttributes: ["wrong_attr"],
+    },
+  ]);
+
+  // Verify fixedIdent is rediscovered after resetEnrichment=true.
+  const rediscovered = await call("discover_enrichment_candidates", {
+    requestedFields: ["brand"],
+  });
+  const rediscoveredIds = (rediscovered.structuredContent!.items as Array<{
+    identifier: { id: string };
+  }>).map((i) => i.identifier.id);
+  expect(rediscoveredIds).toContain(fixedIdentId);
+
+  // Verify merged product retained manufacturer from duplicate & manualOverride name, cleared brand/wrong_attr/URL.
+  const prodAfter = await call("get_product_metadata", { productId: prod1Id });
+  expect(prodAfter.structuredContent?.product).toMatchObject({
+    id: prod1Id,
+    name: "Oatly Barista Manual",
+    manufacturer: "Oatly AB",
+    attributes: { keep_attr: "ok" },
+  });
+  expect(
+    (prodAfter.structuredContent!.product as Record<string, unknown>).brand,
+  ).toBeUndefined();
+
+  // Deleting while repointed coopIdentId is still linked is rejected.
+  const calBlocked = await call("calibrate_product_catalog", {
+    identifierUpdates: [{ identifierId: fixedIdentId, productId: null }],
+    deleteProductIds: [prod1Id],
+    idempotencyKey: "cal-cat-blocked",
+  });
+  expect(calBlocked.isError).toBe(true);
+
+  // Explicit overrideManual: true clears the manualOverride field; unlinking both identifiers & deleting orphan product works.
+  const cal2 = await call("calibrate_product_catalog", {
+    identifierUpdates: [
+      { identifierId: fixedIdentId, productId: null },
+      { identifierId: coopIdentId, productId: null },
+    ],
+    productCalibrations: [
+      { productId: prod1Id, clearFields: ["name"], overrideManual: true },
+    ],
+    deleteProductIds: [prod1Id],
+    idempotencyKey: "cal-cat-2",
+  });
+  expect(cal2.isError).not.toBe(true);
+  expect(cal2.structuredContent?.deletedProductIds).toEqual([prod1Id]);
+
+  const prodGone = await call("get_product_metadata", { productId: prod1Id });
+  expect(prodGone.structuredContent?.found).toBe(false);
+
+  // Verify list_pending_entries accepts the new opTypes filter.
+  const pendingCal = await call("list_pending_entries", {
+    opTypes: ["mutate_barcode_observations", "calibrate_product_catalog"],
+  });
+  expect(pendingCal.isError).not.toBe(true);
+  expect(pendingCal.structuredContent?.count).toBe(3);
+});

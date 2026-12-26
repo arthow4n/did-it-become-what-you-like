@@ -3,6 +3,7 @@ import {
   BARCODE_ENRICHMENT_CONVENTIONS,
   buildProductIdentifier,
   buildReceiptAssociationContext,
+  calibrateProductMetadata,
   classifyAndNormalizeBarcode,
   computeObservationEvidenceHash,
   computePurchaseContextFingerprint,
@@ -18,8 +19,11 @@ import {
   summarizeBarcodeCoverage,
 } from "../src/domain/barcodes/index.ts";
 import {
+  McpIdentifierCalibrationSchema,
   type McpInboxOperation,
   McpInboxOperationSchema,
+  McpProductCalibrationSchema,
+  McpProductMergeSchema,
   type McpSnapshot,
   overlayInboxOnSnapshot,
 } from "../src/domain/mcp/index.ts";
@@ -409,6 +413,11 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
               },
               allocatedCurrency: { type: "string" },
               note: { type: "string", maxLength: 500 },
+              metadata: {
+                type: "object",
+                description:
+                  "Optional extensible lower_snake_case metadata on this association.",
+              },
             },
             required: ["observationId", "targetId"],
             additionalProperties: false,
@@ -864,6 +873,233 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
       openWorldHint: false,
     },
   },
+  {
+    name: "update_barcode_observations",
+    description:
+      "Calibrate, fix, or remove existing barcode/URL/article observations without modifying financial records. Use updates to fix typos in rawValue/symbology/kind/scope/productUrl/fieldName/articleNumber/externalReferences/metadata/note (setting nullable fields to null clears them) or to clear associationReview/verifiedProductSnapshot. Use removals to delete wrong or duplicate observations (automatically cascading removal of any associations referencing them).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        updates: {
+          type: "array",
+          maxItems: 100,
+          items: {
+            type: "object",
+            properties: {
+              observationId: { type: "string" },
+              rawValue: { type: "string", minLength: 1, maxLength: 2048 },
+              symbology: { type: "string", description: SYMBOLOGY_DESCRIPTION },
+              kind: {
+                type: "string",
+                description: IDENTIFIER_KIND_DESCRIPTION,
+              },
+              scope: { type: "string" },
+              articleNumber: { type: "string", minLength: 1, maxLength: 256 },
+              productUrl: {
+                type: ["string", "null"],
+                maxLength: 2048,
+                description: "Set a new product URL, or null to clear.",
+              },
+              fieldName: {
+                type: ["string", "null"],
+                maxLength: 128,
+                description: "Set source field label, or null to clear.",
+              },
+              externalReferences: {
+                type: ["array", "null"],
+                maxItems: MAX_OBSERVATION_EXTERNAL_REFERENCES,
+                items: EXTERNAL_REFERENCE_JSON_ITEM_SCHEMA,
+                description:
+                  "Replace externalReferences array, or null to clear.",
+              },
+              metadata: {
+                type: ["object", "null"],
+                description:
+                  "Replace observation metadata bag, or null to clear.",
+              },
+              note: {
+                type: ["string", "null"],
+                maxLength: 500,
+                description: "Replace observation note, or null to clear.",
+              },
+              clearVerifiedProductSnapshot: { type: "boolean" },
+              clearAssociationReview: { type: "boolean" },
+            },
+            required: ["observationId"],
+            additionalProperties: false,
+          },
+        },
+        removals: {
+          type: "array",
+          maxItems: 100,
+          items: { type: "string" },
+          description:
+            "Observation IDs to remove (associations referencing them are removed automatically).",
+        },
+        idempotencyKey: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "calibrate_product_catalog",
+    description:
+      "Repair or recalibrate shared product catalog data without touching financial records. Executed in order: (1) identifierUpdates (unlink/relink productId via string or null, fix fieldName/metadata, resetEnrichment=true or patch status/retryAfter/candidates/researchedFields/notApplicableFields), (2) mergeProducts (merge duplicate sourceProductId into targetProductId, repointing all identifiers and tombstoning source), (3) productCalibrations (clearFields, removeAttributes, removeExternalReferences, clearAllConflicts/clearConflictsForFields, clearManualOverridesForFields; respects manualOverride unless overrideManual=true), (4) deleteProductIds (only unreferenced products).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        identifierUpdates: {
+          type: "array",
+          maxItems: 100,
+          items: {
+            type: "object",
+            properties: {
+              identifierId: { type: "string" },
+              productId: {
+                type: ["string", "null"],
+                description:
+                  "Target Product ID to link, or null to unlink this identifier.",
+              },
+              fieldName: { type: ["string", "null"], maxLength: 128 },
+              metadata: { type: ["object", "null"] },
+              resetEnrichment: {
+                type: "boolean",
+                description:
+                  "When true, deletes enrichment history so the identifier returns to never_researched.",
+              },
+              enrichmentPatch: {
+                type: "object",
+                properties: {
+                  status: {
+                    type: "string",
+                    enum: [
+                      "partial",
+                      "not_found",
+                      "ambiguous",
+                      "temporary_failure",
+                      "not_researchable",
+                      "completed",
+                    ],
+                  },
+                  retryAfter: { type: ["string", "null"] },
+                  lastOutcomeNote: {
+                    type: ["string", "null"],
+                    maxLength: 1000,
+                  },
+                  clearCandidates: { type: "boolean" },
+                  clearEvidenceFingerprint: { type: "boolean" },
+                  removeResearchedFields: {
+                    type: "array",
+                    items: { type: "string" },
+                  },
+                  removeNotApplicableFields: {
+                    type: "array",
+                    items: { type: "string" },
+                  },
+                },
+                additionalProperties: false,
+              },
+            },
+            required: ["identifierId"],
+            additionalProperties: false,
+          },
+        },
+        mergeProducts: {
+          type: "array",
+          maxItems: 25,
+          items: {
+            type: "object",
+            properties: {
+              sourceProductId: { type: "string" },
+              targetProductId: { type: "string" },
+              reason: { type: "string", maxLength: 500 },
+            },
+            required: ["sourceProductId", "targetProductId"],
+            additionalProperties: false,
+          },
+        },
+        productCalibrations: {
+          type: "array",
+          maxItems: 50,
+          items: {
+            type: "object",
+            properties: {
+              productId: { type: "string" },
+              clearFields: {
+                type: "array",
+                items: {
+                  type: "string",
+                  enum: [
+                    "name",
+                    "standardizedName",
+                    "brand",
+                    "variant",
+                    "productType",
+                    "manufacturer",
+                    "modelNumber",
+                    "package",
+                    "externalReferences",
+                  ],
+                },
+              },
+              removeAttributes: { type: "array", items: { type: "string" } },
+              removeExternalReferences: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    kind: { type: "string" },
+                    value: { type: "string" },
+                    scope: { type: "string" },
+                  },
+                  required: ["kind", "value"],
+                  additionalProperties: false,
+                },
+              },
+              clearConflictsForFields: {
+                type: "array",
+                items: { type: "string" },
+              },
+              clearAllConflicts: { type: "boolean" },
+              clearManualOverridesForFields: {
+                type: "array",
+                items: { type: "string" },
+              },
+              overrideManual: {
+                type: "boolean",
+                description:
+                  "Set true only when explicitly overriding manualOverride fields.",
+              },
+              reason: { type: "string", maxLength: 500 },
+            },
+            required: ["productId"],
+            additionalProperties: false,
+          },
+        },
+        deleteProductIds: {
+          type: "array",
+          maxItems: 50,
+          items: { type: "string" },
+          description:
+            "Product IDs to delete (rejected if any identifier still points to the product after unlinks/merges).",
+        },
+        idempotencyKey: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
 ];
 
 const BARCODE_TOOL_NAMES = new Set(MCP_BARCODE_TOOLS.map((tool) => tool.name));
@@ -1120,6 +1356,7 @@ const UpdateAssociationsInputSchema = z.object({
       allocatedAmount: CanonicalDecimalSchema.optional(),
       allocatedCurrency: CurrencyCodeSchema.optional(),
       note: z.string().trim().min(1).max(500).optional(),
+      metadata: ProductAttributesSchema.optional(),
     }).strict(),
   ).max(200).optional(),
   removals: z.array(StableIdSchema).max(200).optional(),
@@ -1245,6 +1482,40 @@ const CoverageSummaryInputSchema = z.object({
   requestedFields: z.array(z.string().trim().min(1).max(128)).max(30)
     .optional(),
   includeConventions: z.boolean().optional(),
+}).strict();
+
+const UpdateObservationsInputSchema = z.object({
+  updates: z.array(
+    z.object({
+      observationId: StableIdSchema,
+      rawValue: BarcodeRawValueSchema.optional(),
+      symbology: BarcodeSymbologySchema.optional(),
+      kind: ProductIdentifierKindSchema.optional(),
+      scope: BarcodeScopeSchema.optional(),
+      articleNumber: z.string().trim().min(1).max(256).optional(),
+      productUrl: SafeUrlSchema.nullable().optional(),
+      fieldName: z.string().trim().min(1).max(128).nullable().optional(),
+      externalReferences: z.array(ProductExternalReferenceSchema)
+        .max(MAX_OBSERVATION_EXTERNAL_REFERENCES)
+        .nullable()
+        .optional(),
+      metadata: ProductAttributesSchema.nullable().optional(),
+      note: z.string().trim().min(1).max(500).nullable().optional(),
+      clearVerifiedProductSnapshot: z.boolean().optional(),
+      clearAssociationReview: z.boolean().optional(),
+    }).strict(),
+  ).max(100).optional(),
+  removals: z.array(StableIdSchema).max(100).optional(),
+  idempotencyKey: z.string().trim().min(1).max(200).optional(),
+}).strict();
+
+const CalibrateProductCatalogInputSchema = z.object({
+  identifierUpdates: z.array(McpIdentifierCalibrationSchema).max(100)
+    .optional(),
+  mergeProducts: z.array(McpProductMergeSchema).max(25).optional(),
+  productCalibrations: z.array(McpProductCalibrationSchema).max(50).optional(),
+  deleteProductIds: z.array(StableIdSchema).max(50).optional(),
+  idempotencyKey: z.string().trim().min(1).max(200).optional(),
 }).strict();
 
 async function checkIdempotency(
@@ -1555,6 +1826,7 @@ export async function executeMcpBarcodeTool(
           ? {}
           : { allocatedCurrency: entry.allocatedCurrency }),
         ...(entry.note === undefined ? {} : { note: entry.note }),
+        ...(entry.metadata === undefined ? {} : { metadata: entry.metadata }),
         createdAt: nowIso,
         updatedAt: nowIso,
       }));
@@ -2201,6 +2473,377 @@ export async function executeMcpBarcodeTool(
       ...(parsed.data.includeConventions
         ? { conventions: BARCODE_ENRICHMENT_CONVENTIONS }
         : {}),
+    });
+  }
+
+  if (name === "update_barcode_observations") {
+    const parsed = UpdateObservationsInputSchema.safeParse(args);
+    if (!parsed.success) {
+      return toolError(`Invalid arguments: ${formatZodError(parsed.error)}`);
+    }
+    const input = parsed.data;
+    const dedup = await checkIdempotency(ctx, input.idempotencyKey);
+    if (dedup) return dedup;
+
+    const updatesInput = input.updates ?? [];
+    const removalsInput = [...new Set(input.removals ?? [])];
+    if (updatesInput.length === 0 && removalsInput.length === 0) {
+      return toolError("Provide at least one update or removal.");
+    }
+
+    const obsById = new Map(overlaid.barcodeObservations.map((o) => [o.id, o]));
+    const identById = new Map(
+      overlaid.productIdentifiers.map((i) => [i.id, i]),
+    );
+    const receiptsById = new Map(
+      overlaid.source.receipts.map((r) => [r.id, r]),
+    );
+    const expensesById = new Map(
+      overlaid.source.expenses.map((e) => [e.id, e]),
+    );
+
+    const identifiersMap = new Map<string, ProductIdentifier>();
+    const opUpdates = [];
+    const updatedSummaries = [];
+
+    for (const [index, entry] of updatesInput.entries()) {
+      const obs = obsById.get(entry.observationId);
+      if (!obs) {
+        return toolError(
+          `updates[${index}].observationId "${entry.observationId}" was not found.`,
+        );
+      }
+      const existingIdent = identById.get(obs.identifierId);
+      const ownerMerchant = obs.ownerType === "receipt"
+        ? receiptsById.get(obs.ownerId)?.merchant
+        : expensesById.get(obs.ownerId)?.merchant;
+
+      const isPrimaryArticleUpdate = entry.articleNumber !== undefined &&
+        entry.rawValue === undefined &&
+        (entry.kind === "article_number" ||
+          existingIdent?.kind === "article_number");
+      const nextRawValue = entry.rawValue ??
+        (isPrimaryArticleUpdate ? entry.articleNumber : entry.productUrl &&
+            typeof entry.productUrl === "string" &&
+            (entry.kind === "product_url" ||
+              existingIdent?.kind === "product_url")
+          ? entry.productUrl
+          : undefined);
+
+      const shouldRebuildIdentifier = entry.rawValue !== undefined ||
+        entry.symbology !== undefined ||
+        entry.kind !== undefined ||
+        entry.scope !== undefined ||
+        isPrimaryArticleUpdate ||
+        (typeof entry.productUrl === "string" &&
+          (entry.kind === "product_url" ||
+            existingIdent?.kind === "product_url"));
+
+      let nextIdentifierId: string | undefined;
+      let nextSymbology = entry.symbology;
+      if (shouldRebuildIdentifier) {
+        const reclassifyFromOpaque = entry.rawValue !== undefined &&
+          existingIdent?.kind === "opaque";
+        const effectiveKind = entry.kind ??
+          (isPrimaryArticleUpdate
+            ? "article_number"
+            : reclassifyFromOpaque
+            ? undefined
+            : existingIdent?.kind);
+        const effectiveRaw = nextRawValue ?? obs.rawValue;
+        const effectiveSymbology = entry.symbology ?? obs.symbology;
+        const effectiveScope = entry.scope ??
+          (effectiveKind === "product_url" || reclassifyFromOpaque
+            ? undefined
+            : existingIdent?.scope);
+        const effectiveFieldName = entry.fieldName === null
+          ? undefined
+          : (entry.fieldName ?? obs.fieldName);
+        const effectiveMeta = entry.metadata === null
+          ? undefined
+          : (entry.metadata ?? obs.metadata);
+        const rebuilt = buildProductIdentifier({
+          rawValue: effectiveRaw,
+          symbology: effectiveSymbology,
+          kind: effectiveKind,
+          scope: effectiveScope,
+          merchant: effectiveKind === "product_url" ? undefined : ownerMerchant,
+          ...(effectiveFieldName === undefined
+            ? {}
+            : { fieldName: effectiveFieldName }),
+          ...(effectiveMeta === undefined ? {} : { metadata: effectiveMeta }),
+        });
+        identifiersMap.set(rebuilt.id, rebuilt);
+        nextIdentifierId = rebuilt.id;
+        if (nextSymbology === undefined && effectiveKind === "product_url") {
+          nextSymbology = obs.symbology === "unknown" ? "url" : obs.symbology;
+        }
+      }
+
+      // If articleNumber was supplied alongside a non-article primary code, fold it into externalReferences.
+      let nextExternalRefs = entry.externalReferences;
+      if (entry.articleNumber !== undefined && !isPrimaryArticleUpdate) {
+        const nextUrl = entry.productUrl === null
+          ? undefined
+          : (entry.productUrl ?? obs.productUrl);
+        const refScope = entry.scope ??
+          (ownerMerchant
+            ? normalizeScope(undefined, ownerMerchant)
+            : undefined);
+        const refFieldName = entry.fieldName === null
+          ? undefined
+          : (entry.fieldName ?? obs.fieldName);
+        const foldedRef = ProductExternalReferenceSchema.parse({
+          kind: "article_number",
+          value: entry.articleNumber,
+          ...(refScope === undefined ? {} : { scope: refScope }),
+          ...(refFieldName === undefined ? {} : { fieldName: refFieldName }),
+          ...(nextUrl === undefined ? {} : { url: nextUrl }),
+        });
+        const baseRefs = entry.externalReferences === null
+          ? []
+          : (entry.externalReferences ?? obs.externalReferences ?? []);
+        nextExternalRefs = mergeExternalReferences(baseRefs, [foldedRef]).slice(
+          0,
+          MAX_OBSERVATION_EXTERNAL_REFERENCES,
+        );
+      }
+
+      const updatePayload = {
+        observationId: obs.id,
+        ...(nextRawValue === undefined ? {} : { rawValue: nextRawValue }),
+        ...(nextSymbology === undefined ? {} : { symbology: nextSymbology }),
+        ...(nextIdentifierId === undefined
+          ? {}
+          : { identifierId: nextIdentifierId }),
+        ...(entry.productUrl === undefined
+          ? {}
+          : { productUrl: entry.productUrl }),
+        ...(entry.fieldName === undefined
+          ? {}
+          : { fieldName: entry.fieldName }),
+        ...(nextExternalRefs === undefined
+          ? {}
+          : { externalReferences: nextExternalRefs }),
+        ...(entry.metadata === undefined ? {} : { metadata: entry.metadata }),
+        ...(entry.note === undefined ? {} : { note: entry.note }),
+        ...(entry.clearVerifiedProductSnapshot === undefined ? {} : {
+          clearVerifiedProductSnapshot: entry.clearVerifiedProductSnapshot,
+        }),
+        ...(entry.clearAssociationReview === undefined
+          ? {}
+          : { clearAssociationReview: entry.clearAssociationReview }),
+      };
+      opUpdates.push(updatePayload);
+      updatedSummaries.push({
+        observationId: obs.id,
+        rawValue: nextRawValue ?? obs.rawValue,
+        symbology: nextSymbology ?? obs.symbology,
+        identifierId: nextIdentifierId ?? obs.identifierId,
+      });
+    }
+
+    for (const obsId of removalsInput) {
+      if (!obsById.has(obsId)) {
+        return toolError(`Observation "${obsId}" was not found.`);
+      }
+    }
+    const removalSet = new Set(removalsInput);
+    const cascadedAssociationCount = overlaid.barcodeAssociations.filter((a) =>
+      removalSet.has(a.observationId)
+    ).length;
+
+    const op = McpInboxOperationSchema.parse({
+      opId: ctx.randomId("mcp-op"),
+      generation: ctx.snapshot.generation,
+      opType: "mutate_barcode_observations",
+      createdAt: nowIso,
+      ...(input.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: input.idempotencyKey }),
+      ...(identifiersMap.size > 0
+        ? { identifiers: [...identifiersMap.values()] }
+        : {}),
+      ...(opUpdates.length > 0 ? { updates: opUpdates } : {}),
+      ...(removalsInput.length > 0 ? { removals: removalsInput } : {}),
+    });
+
+    await ctx.mcpStore.insertInboxOp({
+      opId: op.opId,
+      userEmail: ctx.userEmail,
+      generation: op.generation,
+      opType: op.opType,
+      payload: JSON.stringify(op),
+      idempotencyKey: input.idempotencyKey ?? null,
+      createdAt: nowIso,
+      createdAtMs: nowMs,
+    });
+
+    return toolText({
+      status: "queued",
+      opId: op.opId,
+      updateCount: opUpdates.length,
+      removalCount: removalsInput.length,
+      cascadedAssociationCount,
+      updatedObservations: updatedSummaries,
+    });
+  }
+
+  if (name === "calibrate_product_catalog") {
+    const parsed = CalibrateProductCatalogInputSchema.safeParse(args);
+    if (!parsed.success) {
+      return toolError(`Invalid arguments: ${formatZodError(parsed.error)}`);
+    }
+    const input = parsed.data;
+    const dedup = await checkIdempotency(ctx, input.idempotencyKey);
+    if (dedup) return dedup;
+
+    const identifierUpdates = input.identifierUpdates ?? [];
+    const mergeProducts = input.mergeProducts ?? [];
+    const productCalibrations = input.productCalibrations ?? [];
+    const deleteProductIds = [...new Set(input.deleteProductIds ?? [])];
+
+    if (
+      identifierUpdates.length === 0 &&
+      mergeProducts.length === 0 &&
+      productCalibrations.length === 0 &&
+      deleteProductIds.length === 0
+    ) {
+      return toolError(
+        "Provide at least one identifierUpdates, mergeProducts, productCalibrations, or deleteProductIds entry.",
+      );
+    }
+
+    const productIds = new Set(overlaid.products.map((p) => p.id));
+    const productById = new Map(overlaid.products.map((p) => [p.id, p]));
+    const identLinkById = new Map(
+      overlaid.productIdentifiers.map((i) => [i.id, i.productId]),
+    );
+
+    // 1. Validate identifierUpdates and simulate productId links.
+    for (const [index, update] of identifierUpdates.entries()) {
+      if (!identLinkById.has(update.identifierId)) {
+        return toolError(
+          `identifierUpdates[${index}].identifierId "${update.identifierId}" was not found.`,
+        );
+      }
+      if (
+        typeof update.productId === "string" &&
+        !productIds.has(update.productId)
+      ) {
+        return toolError(
+          `identifierUpdates[${index}].productId "${update.productId}" was not found.`,
+        );
+      }
+      if (update.productId === null) {
+        identLinkById.set(update.identifierId, undefined);
+      } else if (typeof update.productId === "string") {
+        identLinkById.set(update.identifierId, update.productId);
+      }
+    }
+
+    // 2. Validate mergeProducts and simulate repointing + source removal.
+    const mergedSummaries = [];
+    for (const [index, merge] of mergeProducts.entries()) {
+      if (merge.sourceProductId === merge.targetProductId) {
+        return toolError(
+          `mergeProducts[${index}] cannot merge product "${merge.sourceProductId}" into itself.`,
+        );
+      }
+      if (!productIds.has(merge.sourceProductId)) {
+        return toolError(
+          `mergeProducts[${index}].sourceProductId "${merge.sourceProductId}" was not found.`,
+        );
+      }
+      if (!productIds.has(merge.targetProductId)) {
+        return toolError(
+          `mergeProducts[${index}].targetProductId "${merge.targetProductId}" was not found.`,
+        );
+      }
+      let repointedCount = 0;
+      for (const [identId, linkedProductId] of identLinkById.entries()) {
+        if (linkedProductId === merge.sourceProductId) {
+          identLinkById.set(identId, merge.targetProductId);
+          repointedCount += 1;
+        }
+      }
+      productIds.delete(merge.sourceProductId);
+      mergedSummaries.push({
+        sourceProductId: merge.sourceProductId,
+        targetProductId: merge.targetProductId,
+        repointedIdentifierCount: repointedCount,
+      });
+    }
+
+    // 3. Validate productCalibrations and compute preview summaries.
+    const calibrationPreviews = [];
+    for (const [index, cal] of productCalibrations.entries()) {
+      if (!productIds.has(cal.productId)) {
+        return toolError(
+          `productCalibrations[${index}].productId "${cal.productId}" was not found.`,
+        );
+      }
+      const existingProduct = productById.get(cal.productId)!;
+      const preview = calibrateProductMetadata(existingProduct, cal, nowIso);
+      calibrationPreviews.push({
+        productId: cal.productId,
+        clearedFields: preview.clearedFields,
+        skippedManualOverrides: preview.skippedManualOverrides,
+        removedAttributes: preview.removedAttributes,
+        removedExternalReferences: preview.removedExternalReferences,
+        clearedConflicts: preview.clearedConflicts,
+      });
+    }
+
+    // 4. Validate deleteProductIds against simulated remaining links.
+    for (const productId of deleteProductIds) {
+      if (!productIds.has(productId)) {
+        return toolError(`Product "${productId}" was not found.`);
+      }
+      const stillReferencedBy = [...identLinkById.entries()]
+        .filter(([, linked]) => linked === productId)
+        .map(([identId]) => identId);
+      if (stillReferencedBy.length > 0) {
+        return toolError(
+          `Cannot delete product "${productId}" while still referenced by identifier(s): ${
+            stillReferencedBy.join(", ")
+          }. Unlink or merge them first.`,
+        );
+      }
+    }
+
+    const op = McpInboxOperationSchema.parse({
+      opId: ctx.randomId("mcp-op"),
+      generation: ctx.snapshot.generation,
+      opType: "calibrate_product_catalog",
+      createdAt: nowIso,
+      ...(input.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: input.idempotencyKey }),
+      ...(identifierUpdates.length > 0 ? { identifierUpdates } : {}),
+      ...(mergeProducts.length > 0 ? { mergeProducts } : {}),
+      ...(productCalibrations.length > 0 ? { productCalibrations } : {}),
+      ...(deleteProductIds.length > 0 ? { deleteProductIds } : {}),
+    });
+
+    await ctx.mcpStore.insertInboxOp({
+      opId: op.opId,
+      userEmail: ctx.userEmail,
+      generation: op.generation,
+      opType: op.opType,
+      payload: JSON.stringify(op),
+      idempotencyKey: input.idempotencyKey ?? null,
+      createdAt: nowIso,
+      createdAtMs: nowMs,
+    });
+
+    return toolText({
+      status: "queued",
+      opId: op.opId,
+      identifierUpdateCount: identifierUpdates.length,
+      mergedProducts: mergedSummaries,
+      productCalibrations: calibrationPreviews,
+      deletedProductIds: deleteProductIds,
     });
   }
 

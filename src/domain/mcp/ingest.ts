@@ -1,4 +1,7 @@
 import {
+  calibrateIdentifierEnrichment,
+  calibrateProductMetadata,
+  mergeDuplicateProducts,
   mergeIdentifierEnrichment,
   mergeProductMetadata,
 } from "../barcodes/merge.ts";
@@ -6,6 +9,7 @@ import { moneySum } from "../money/index.ts";
 import {
   type BarcodeAssociation,
   type BarcodeObservation,
+  BarcodeObservationSchema,
   type Category,
   CURRENT_SCHEMA_VERSION,
   type Expense,
@@ -643,6 +647,200 @@ export function planMcpInboxIngestion(
         };
         identifiersById.set(updatedIdent.id, updatedIdent);
         stagePut(updatedIdent);
+      }
+      acknowledgeOpIds.push(op.opId);
+      continue;
+    }
+
+    if (op.opType === "mutate_barcode_observations") {
+      for (const ident of op.identifiers ?? []) stageIdentifierIfMissing(ident);
+      for (const update of op.updates ?? []) {
+        if (tombstonedIds.has(update.observationId)) {
+          skippedWarnings.push(
+            `Skipped barcode observation update for "${update.observationId}" because it was deleted.`,
+          );
+          continue;
+        }
+        const obs = observationsById.get(update.observationId);
+        if (!obs) {
+          skippedWarnings.push(
+            `Skipped barcode observation update for "${update.observationId}" because it was not found.`,
+          );
+          continue;
+        }
+        if (
+          update.identifierId !== undefined &&
+          !identifiersById.has(update.identifierId)
+        ) {
+          skippedWarnings.push(
+            `Skipped barcode observation update for "${update.observationId}" because target identifier "${update.identifierId}" was not found.`,
+          );
+          continue;
+        }
+        const nextObs: Record<string, unknown> = structuredClone(obs);
+        if (update.rawValue !== undefined) nextObs.rawValue = update.rawValue;
+        if (update.symbology !== undefined) {
+          nextObs.symbology = update.symbology;
+        }
+        if (update.identifierId !== undefined) {
+          nextObs.identifierId = update.identifierId;
+        }
+        if (update.productUrl === null) delete nextObs.productUrl;
+        else if (update.productUrl !== undefined) {
+          nextObs.productUrl = update.productUrl;
+        }
+        if (update.fieldName === null) delete nextObs.fieldName;
+        else if (update.fieldName !== undefined) {
+          nextObs.fieldName = update.fieldName;
+        }
+        if (update.externalReferences === null) {
+          delete nextObs.externalReferences;
+        } else if (update.externalReferences !== undefined) {
+          nextObs.externalReferences = structuredClone(
+            update.externalReferences,
+          );
+        }
+        if (update.metadata === null) delete nextObs.metadata;
+        else if (update.metadata !== undefined) {
+          nextObs.metadata = structuredClone(update.metadata);
+        }
+        if (update.note === null) delete nextObs.note;
+        else if (update.note !== undefined) nextObs.note = update.note;
+        if (update.clearVerifiedProductSnapshot) {
+          delete nextObs.verifiedProductSnapshot;
+        }
+        if (update.clearAssociationReview) delete nextObs.associationReview;
+        const parsedObs = BarcodeObservationSchema.parse(nextObs);
+        observationsById.set(parsedObs.id, parsedObs);
+        stagePut(parsedObs);
+      }
+      for (const obsId of op.removals ?? []) {
+        if (tombstonedIds.has(obsId) || !observationsById.has(obsId)) continue;
+        observationsById.delete(obsId);
+        stageDelete(obsId, "barcode-observation");
+        for (const [assocId, assoc] of associationsById.entries()) {
+          if (assoc.observationId === obsId) {
+            associationsById.delete(assocId);
+            stageDelete(assocId, "barcode-association");
+          }
+        }
+      }
+      acknowledgeOpIds.push(op.opId);
+      continue;
+    }
+
+    if (op.opType === "calibrate_product_catalog") {
+      // 1. Identifier updates
+      for (const update of op.identifierUpdates ?? []) {
+        const existingIdent = identifiersById.get(update.identifierId);
+        if (!existingIdent || tombstonedIds.has(update.identifierId)) {
+          skippedWarnings.push(
+            `Skipped identifier calibration for "${update.identifierId}" because it was not found.`,
+          );
+          continue;
+        }
+        const nextIdent: Record<string, unknown> = structuredClone(
+          existingIdent,
+        );
+        if (update.productId === null) delete nextIdent.productId;
+        else if (update.productId !== undefined) {
+          if (
+            !productsById.has(update.productId) ||
+            tombstonedIds.has(update.productId)
+          ) {
+            skippedWarnings.push(
+              `Skipped linking identifier "${update.identifierId}" to "${update.productId}" because the target product was deleted.`,
+            );
+            continue;
+          }
+          nextIdent.productId = update.productId;
+        }
+        if (update.fieldName === null) delete nextIdent.fieldName;
+        else if (update.fieldName !== undefined) {
+          nextIdent.fieldName = update.fieldName;
+        }
+        if (update.metadata === null) delete nextIdent.metadata;
+        else if (update.metadata !== undefined) {
+          nextIdent.metadata = structuredClone(update.metadata);
+        }
+        if (update.resetEnrichment) {
+          delete nextIdent.enrichment;
+        } else if (update.enrichmentPatch) {
+          const calibrated = calibrateIdentifierEnrichment(
+            existingIdent.enrichment,
+            update.enrichmentPatch,
+            op.createdAt,
+          );
+          if (calibrated === undefined) delete nextIdent.enrichment;
+          else nextIdent.enrichment = calibrated;
+        }
+        const updatedIdent = nextIdent as ProductIdentifier;
+        identifiersById.set(updatedIdent.id, updatedIdent);
+        stagePut(updatedIdent);
+      }
+
+      // 2. Merge duplicate products
+      for (const merge of op.mergeProducts ?? []) {
+        if (merge.sourceProductId === merge.targetProductId) continue;
+        const source = productsById.get(merge.sourceProductId);
+        const target = productsById.get(merge.targetProductId);
+        if (!source || !target) {
+          skippedWarnings.push(
+            `Skipped merging product "${merge.sourceProductId}" into "${merge.targetProductId}" because one of the products was deleted.`,
+          );
+          continue;
+        }
+        const merged = mergeDuplicateProducts(target, source, op.createdAt);
+        productsById.set(target.id, merged);
+        stagePut(merged);
+        for (const [identId, ident] of identifiersById.entries()) {
+          if (ident.productId === source.id) {
+            const repointed: ProductIdentifier = {
+              ...ident,
+              productId: target.id,
+            };
+            identifiersById.set(identId, repointed);
+            stagePut(repointed);
+          }
+        }
+        productsById.delete(source.id);
+        stageDelete(source.id, "product");
+      }
+
+      // 3. Product calibrations
+      for (const cal of op.productCalibrations ?? []) {
+        const existingProduct = productsById.get(cal.productId);
+        if (!existingProduct || tombstonedIds.has(cal.productId)) {
+          skippedWarnings.push(
+            `Skipped product calibration for "${cal.productId}" because it was deleted.`,
+          );
+          continue;
+        }
+        const result = calibrateProductMetadata(
+          existingProduct,
+          cal,
+          op.createdAt,
+        );
+        productsById.set(cal.productId, result.product);
+        stagePut(result.product);
+      }
+
+      // 4. Delete unreferenced products
+      for (const productId of op.deleteProductIds ?? []) {
+        if (!productsById.has(productId) || tombstonedIds.has(productId)) {
+          continue;
+        }
+        const stillReferenced = [...identifiersById.values()].some((ident) =>
+          ident.productId === productId
+        );
+        if (stillReferenced) {
+          skippedWarnings.push(
+            `Skipped deleting product "${productId}" because an identifier still references it.`,
+          );
+          continue;
+        }
+        productsById.delete(productId);
+        stageDelete(productId, "product");
       }
       acknowledgeOpIds.push(op.opId);
     }

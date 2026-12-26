@@ -4,6 +4,8 @@ import {
   BarcodeAssociationSchema,
   BarcodeJsonValueSchema,
   BarcodeObservationSchema,
+  BarcodeRawValueSchema,
+  BarcodeSymbologySchema,
   CalendarDateSchema,
   CanonicalDecimalSchema,
   CategorySchema,
@@ -13,9 +15,11 @@ import {
   ExpenseSchema,
   IdentifierEnrichmentStatusSchema,
   InstantSchema,
+  MAX_OBSERVATION_EXTERNAL_REFERENCES,
   NonEmptyTextSchema,
   PortableSettingsSchema,
   PositiveIntegerSchema,
+  ProductAttributesSchema,
   ProductExternalReferenceSchema,
   ProductFieldStatusSchema,
   ProductIdentifierSchema,
@@ -25,6 +29,7 @@ import {
   ReceiptAdjustmentSchema,
   ReceiptParentSchema,
   ReceiptPurchaseLineSchema,
+  SafeUrlSchema,
   StableIdSchema,
   TimeOfDaySchema,
   VerifiedProductSnapshotSchema,
@@ -400,6 +405,122 @@ export type McpInboxRecordEnrichmentAttempt = z.infer<
   typeof McpInboxRecordEnrichmentAttemptSchema
 >;
 
+export const McpObservationUpdateSchema = z.object({
+  observationId: StableIdSchema,
+  rawValue: BarcodeRawValueSchema.optional(),
+  symbology: BarcodeSymbologySchema.optional(),
+  identifierId: StableIdSchema.optional(),
+  productUrl: SafeUrlSchema.nullable().optional(),
+  fieldName: z.string().trim().min(1).max(128).nullable().optional(),
+  externalReferences: z.array(ProductExternalReferenceSchema)
+    .max(MAX_OBSERVATION_EXTERNAL_REFERENCES)
+    .nullable()
+    .optional(),
+  metadata: ProductAttributesSchema.nullable().optional(),
+  note: z.string().trim().min(1).max(500).nullable().optional(),
+  clearVerifiedProductSnapshot: z.boolean().optional(),
+  clearAssociationReview: z.boolean().optional(),
+}).strict();
+export type McpObservationUpdate = z.infer<typeof McpObservationUpdateSchema>;
+
+export const McpInboxMutateBarcodeObservationsSchema = z.object({
+  opId: StableIdSchema,
+  generation: PositiveIntegerSchema,
+  opType: z.literal("mutate_barcode_observations"),
+  createdAt: InstantSchema,
+  idempotencyKey: IdempotencyKeySchema.optional(),
+  identifiers: z.array(ProductIdentifierSchema).max(100).optional(),
+  updates: z.array(McpObservationUpdateSchema).max(100).optional(),
+  removals: z.array(StableIdSchema).max(100).optional(),
+}).strict();
+export type McpInboxMutateBarcodeObservations = z.infer<
+  typeof McpInboxMutateBarcodeObservationsSchema
+>;
+
+export const McpProductCoreFieldKeySchema = z.enum([
+  "name",
+  "standardizedName",
+  "brand",
+  "variant",
+  "productType",
+  "manufacturer",
+  "modelNumber",
+  "package",
+  "externalReferences",
+]);
+
+export const McpExternalRefRemovalSchema = z.object({
+  kind: z.string().trim().min(1).max(64),
+  value: z.string().trim().min(1).max(2048),
+  scope: z.string().trim().min(1).max(160).optional(),
+}).strict();
+
+export const McpIdentifierEnrichmentCalibrationSchema = z.object({
+  status: IdentifierEnrichmentStatusSchema.exclude(["never_researched"])
+    .optional(),
+  retryAfter: InstantSchema.nullable().optional(),
+  lastOutcomeNote: z.string().trim().min(1).max(1000).nullable().optional(),
+  clearCandidates: z.boolean().optional(),
+  clearEvidenceFingerprint: z.boolean().optional(),
+  removeResearchedFields: z.array(z.string().trim().min(1).max(128)).max(100)
+    .optional(),
+  removeNotApplicableFields: z.array(z.string().trim().min(1).max(128)).max(100)
+    .optional(),
+}).strict();
+
+export const McpIdentifierCalibrationSchema = z.object({
+  identifierId: StableIdSchema,
+  productId: StableIdSchema.nullable().optional(),
+  fieldName: z.string().trim().min(1).max(128).nullable().optional(),
+  metadata: ProductAttributesSchema.nullable().optional(),
+  resetEnrichment: z.boolean().optional(),
+  enrichmentPatch: McpIdentifierEnrichmentCalibrationSchema.optional(),
+}).strict();
+export type McpIdentifierCalibration = z.infer<
+  typeof McpIdentifierCalibrationSchema
+>;
+
+export const McpProductMergeSchema = z.object({
+  sourceProductId: StableIdSchema,
+  targetProductId: StableIdSchema,
+  reason: z.string().trim().min(1).max(500).optional(),
+}).strict();
+export type McpProductMerge = z.infer<typeof McpProductMergeSchema>;
+
+export const McpProductCalibrationSchema = z.object({
+  productId: StableIdSchema,
+  clearFields: z.array(McpProductCoreFieldKeySchema).max(20).optional(),
+  removeAttributes: z.array(z.string().trim().min(1).max(128)).max(100)
+    .optional(),
+  removeExternalReferences: z.array(McpExternalRefRemovalSchema).max(64)
+    .optional(),
+  clearConflictsForFields: z.array(z.string().trim().min(1).max(128)).max(100)
+    .optional(),
+  clearAllConflicts: z.boolean().optional(),
+  clearManualOverridesForFields: z.array(z.string().trim().min(1).max(128))
+    .max(100)
+    .optional(),
+  overrideManual: z.boolean().optional(),
+  reason: z.string().trim().min(1).max(500).optional(),
+}).strict();
+export type McpProductCalibration = z.infer<typeof McpProductCalibrationSchema>;
+
+export const McpInboxCalibrateProductCatalogSchema = z.object({
+  opId: StableIdSchema,
+  generation: PositiveIntegerSchema,
+  opType: z.literal("calibrate_product_catalog"),
+  createdAt: InstantSchema,
+  idempotencyKey: IdempotencyKeySchema.optional(),
+  identifierUpdates: z.array(McpIdentifierCalibrationSchema).max(100)
+    .optional(),
+  mergeProducts: z.array(McpProductMergeSchema).max(25).optional(),
+  productCalibrations: z.array(McpProductCalibrationSchema).max(50).optional(),
+  deleteProductIds: z.array(StableIdSchema).max(50).optional(),
+}).strict();
+export type McpInboxCalibrateProductCatalog = z.infer<
+  typeof McpInboxCalibrateProductCatalogSchema
+>;
+
 export const McpInboxOperationSchema = z.discriminatedUnion("opType", [
   McpInboxAddExpenseSchema,
   McpInboxAddReceiptSchema,
@@ -407,6 +528,8 @@ export const McpInboxOperationSchema = z.discriminatedUnion("opType", [
   McpInboxMutateBarcodeAssociationsSchema,
   McpInboxUpsertProductMetadataSchema,
   McpInboxRecordEnrichmentAttemptSchema,
+  McpInboxMutateBarcodeObservationsSchema,
+  McpInboxCalibrateProductCatalogSchema,
 ]);
 export type McpInboxOperation = z.infer<typeof McpInboxOperationSchema>;
 

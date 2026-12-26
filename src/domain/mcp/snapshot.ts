@@ -1,19 +1,23 @@
 import {
+  calibrateIdentifierEnrichment,
+  calibrateProductMetadata,
+  mergeDuplicateProducts,
   mergeIdentifierEnrichment,
   mergeProductMetadata,
 } from "../barcodes/merge.ts";
 import type { ExpenseQuerySource } from "../queries/types.ts";
-import type {
-  BarcodeAssociation,
-  BarcodeObservation,
-  Expense,
-  PortableDataset,
-  Product,
-  ProductIdentifier,
-  Project,
-  ReceiptAdjustment,
-  ReceiptParent,
-  ReceiptPurchaseLine,
+import {
+  type BarcodeAssociation,
+  type BarcodeObservation,
+  BarcodeObservationSchema,
+  type Expense,
+  type PortableDataset,
+  type Product,
+  type ProductIdentifier,
+  type Project,
+  type ReceiptAdjustment,
+  type ReceiptParent,
+  type ReceiptPurchaseLine,
 } from "../schema/index.ts";
 import {
   MCP_SNAPSHOT_SCHEMA_VERSION,
@@ -391,6 +395,150 @@ export function overlayInboxOnSnapshot(
           ...existingIdent,
           enrichment: nextEnrichment,
         });
+      }
+      pendingOps.push(op);
+      continue;
+    }
+
+    if (op.opType === "mutate_barcode_observations") {
+      for (const ident of op.identifiers ?? []) {
+        upsertIdentifierIfMissing(ident);
+      }
+      for (const update of op.updates ?? []) {
+        const obs = observationsById.get(update.observationId);
+        if (!obs) continue;
+        if (
+          update.identifierId !== undefined &&
+          !identifiersById.has(update.identifierId)
+        ) {
+          continue;
+        }
+        const nextObs: Record<string, unknown> = structuredClone(obs);
+        if (update.rawValue !== undefined) nextObs.rawValue = update.rawValue;
+        if (update.symbology !== undefined) {
+          nextObs.symbology = update.symbology;
+        }
+        if (update.identifierId !== undefined) {
+          nextObs.identifierId = update.identifierId;
+        }
+        if (update.productUrl === null) delete nextObs.productUrl;
+        else if (update.productUrl !== undefined) {
+          nextObs.productUrl = update.productUrl;
+        }
+        if (update.fieldName === null) delete nextObs.fieldName;
+        else if (update.fieldName !== undefined) {
+          nextObs.fieldName = update.fieldName;
+        }
+        if (update.externalReferences === null) {
+          delete nextObs.externalReferences;
+        } else if (update.externalReferences !== undefined) {
+          nextObs.externalReferences = structuredClone(
+            update.externalReferences,
+          );
+        }
+        if (update.metadata === null) delete nextObs.metadata;
+        else if (update.metadata !== undefined) {
+          nextObs.metadata = structuredClone(update.metadata);
+        }
+        if (update.note === null) delete nextObs.note;
+        else if (update.note !== undefined) nextObs.note = update.note;
+        if (update.clearVerifiedProductSnapshot) {
+          delete nextObs.verifiedProductSnapshot;
+        }
+        if (update.clearAssociationReview) delete nextObs.associationReview;
+        observationsById.set(obs.id, BarcodeObservationSchema.parse(nextObs));
+        pendingObservationIds.add(obs.id);
+      }
+      for (const obsId of op.removals ?? []) {
+        if (!observationsById.has(obsId)) continue;
+        observationsById.delete(obsId);
+        pendingObservationIds.delete(obsId);
+        for (const [assocId, assoc] of associationsById.entries()) {
+          if (assoc.observationId === obsId) {
+            associationsById.delete(assocId);
+            pendingAssociationIds.delete(assocId);
+          }
+        }
+      }
+      pendingOps.push(op);
+      continue;
+    }
+
+    if (op.opType === "calibrate_product_catalog") {
+      // 1. Identifier updates (unlink/relink, fieldName, metadata, enrichment reset/patch)
+      for (const update of op.identifierUpdates ?? []) {
+        const existingIdent = identifiersById.get(update.identifierId);
+        if (!existingIdent) continue;
+        const nextIdent: Record<string, unknown> = structuredClone(
+          existingIdent,
+        );
+        if (update.productId === null) delete nextIdent.productId;
+        else if (update.productId !== undefined) {
+          if (!productsById.has(update.productId)) continue;
+          nextIdent.productId = update.productId;
+        }
+        if (update.fieldName === null) delete nextIdent.fieldName;
+        else if (update.fieldName !== undefined) {
+          nextIdent.fieldName = update.fieldName;
+        }
+        if (update.metadata === null) delete nextIdent.metadata;
+        else if (update.metadata !== undefined) {
+          nextIdent.metadata = structuredClone(update.metadata);
+        }
+        if (update.resetEnrichment) {
+          delete nextIdent.enrichment;
+        } else if (update.enrichmentPatch) {
+          const calibrated = calibrateIdentifierEnrichment(
+            existingIdent.enrichment,
+            update.enrichmentPatch,
+            op.createdAt,
+          );
+          if (calibrated === undefined) delete nextIdent.enrichment;
+          else nextIdent.enrichment = calibrated;
+        }
+        identifiersById.set(existingIdent.id, nextIdent as ProductIdentifier);
+      }
+
+      // 2. Merge duplicate products
+      for (const merge of op.mergeProducts ?? []) {
+        if (merge.sourceProductId === merge.targetProductId) continue;
+        const source = productsById.get(merge.sourceProductId);
+        const target = productsById.get(merge.targetProductId);
+        if (!source || !target) continue;
+        const merged = mergeDuplicateProducts(target, source, op.createdAt);
+        productsById.set(target.id, merged);
+        pendingProductIds.add(target.id);
+        for (const [identId, ident] of identifiersById.entries()) {
+          if (ident.productId === source.id) {
+            identifiersById.set(identId, { ...ident, productId: target.id });
+          }
+        }
+        productsById.delete(source.id);
+        pendingProductIds.delete(source.id);
+      }
+
+      // 3. Product calibrations
+      for (const cal of op.productCalibrations ?? []) {
+        const existingProduct = productsById.get(cal.productId);
+        if (!existingProduct) continue;
+        const result = calibrateProductMetadata(
+          existingProduct,
+          cal,
+          op.createdAt,
+        );
+        productsById.set(cal.productId, result.product);
+        pendingProductIds.add(cal.productId);
+      }
+
+      // 4. Delete unreferenced products
+      for (const productId of op.deleteProductIds ?? []) {
+        if (!productsById.has(productId)) continue;
+        const stillReferenced = [...identifiersById.values()].some((ident) =>
+          ident.productId === productId
+        );
+        if (stillReferenced) continue;
+        productsById.delete(productId);
+        pendingProductIds.delete(productId);
       }
       pendingOps.push(op);
     }

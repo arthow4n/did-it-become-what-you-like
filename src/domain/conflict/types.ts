@@ -12,7 +12,11 @@ export type ConflictRecordType =
   | "category"
   | "expense"
   | "receipt"
-  | "receipt-line";
+  | "receipt-line"
+  | "barcode-observation"
+  | "barcode-association"
+  | "product-identifier"
+  | "product";
 
 export type ConflictRevisionContext = {
   readonly id: string;

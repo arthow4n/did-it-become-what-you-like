@@ -4,9 +4,17 @@ import {
 } from "../organization.ts";
 export { asOrganizationJsonValue, type OrganizationJsonValue };
 import {
+  type BarcodeAssociation,
+  BarcodeAssociationSchema,
+  type BarcodeObservation,
+  BarcodeObservationSchema,
   CategorySchema,
   type Expense,
   ExpenseSchema,
+  type Product,
+  type ProductIdentifier,
+  ProductIdentifierSchema,
+  ProductSchema,
   type Project,
   ProjectSchema,
   type ReceiptAdjustment,
@@ -25,10 +33,13 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function defaultReceiptId(kind: "receipt" | "line"): StableId {
+export function defaultReceiptId(
+  kind: "receipt" | "line" | "barcode-observation",
+): StableId {
+  const prefix = kind === "barcode-observation" ? "bobs" : kind;
   const suffix = globalThis.crypto?.randomUUID?.() ??
     `${Date.now()}-${Math.random()}`;
-  return StableIdSchema.parse(`${kind}-${suffix}`);
+  return StableIdSchema.parse(`${prefix}-${suffix}`);
 }
 
 export function parsedRecords(
@@ -40,6 +51,10 @@ export function parsedRecords(
   readonly receipts: readonly ReceiptParent[];
   readonly purchaseLines: readonly ReceiptPurchaseLine[];
   readonly adjustments: readonly ReceiptAdjustment[];
+  readonly barcodeObservations: readonly BarcodeObservation[];
+  readonly barcodeAssociations: readonly BarcodeAssociation[];
+  readonly productIdentifiers: readonly ProductIdentifier[];
+  readonly products: readonly Product[];
   readonly tombstones: readonly ReturnType<typeof TombstoneSchema.parse>[];
   readonly ids: ReadonlySet<string>;
   readonly tombstonedIds: ReadonlySet<string>;
@@ -50,6 +65,10 @@ export function parsedRecords(
   const receipts: ReceiptParent[] = [];
   const purchaseLines: ReceiptPurchaseLine[] = [];
   const adjustments: ReceiptAdjustment[] = [];
+  const barcodeObservations: BarcodeObservation[] = [];
+  const barcodeAssociations: BarcodeAssociation[] = [];
+  const productIdentifiers: ProductIdentifier[] = [];
+  const products: Product[] = [];
   const tombstones: ReturnType<typeof TombstoneSchema.parse>[] = [];
   const ids = new Set<string>();
   const tombstonedIds = new Set<string>();
@@ -97,6 +116,30 @@ export function parsedRecords(
       } catch {
         throw new ReceiptDomainError("corrupt-data");
       }
+    } else if (entry.value.type === "barcode-observation") {
+      try {
+        barcodeObservations.push(BarcodeObservationSchema.parse(entry.value));
+      } catch {
+        throw new ReceiptDomainError("corrupt-data");
+      }
+    } else if (entry.value.type === "barcode-association") {
+      try {
+        barcodeAssociations.push(BarcodeAssociationSchema.parse(entry.value));
+      } catch {
+        throw new ReceiptDomainError("corrupt-data");
+      }
+    } else if (entry.value.type === "product-identifier") {
+      try {
+        productIdentifiers.push(ProductIdentifierSchema.parse(entry.value));
+      } catch {
+        throw new ReceiptDomainError("corrupt-data");
+      }
+    } else if (entry.value.type === "product") {
+      try {
+        products.push(ProductSchema.parse(entry.value));
+      } catch {
+        throw new ReceiptDomainError("corrupt-data");
+      }
     } else if (entry.value.type === "tombstone") {
       try {
         const tombstone = TombstoneSchema.parse(entry.value);
@@ -114,6 +157,10 @@ export function parsedRecords(
     receipts,
     purchaseLines,
     adjustments,
+    barcodeObservations,
+    barcodeAssociations,
+    productIdentifiers,
+    products,
     tombstones,
     ids,
     tombstonedIds,

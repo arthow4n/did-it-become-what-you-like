@@ -13,7 +13,7 @@ import {
 import { isMissingMcpTableError, type McpStore } from "./mcp-store.ts";
 import { executeMcpTool, MCP_TOOLS } from "./mcp-tools.ts";
 
-const MAX_RPC_BODY_BYTES = 64 * 1024;
+const MAX_RPC_BODY_BYTES = 256 * 1024;
 const SUPPORTED_PROTOCOL_VERSIONS = [
   "2025-11-25",
   "2025-06-18",
@@ -23,7 +23,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 const DEFAULT_PROTOCOL_VERSION = "2025-11-25";
 
 const SERVER_INSTRUCTIONS =
-  "Personal bookkeeping assistant. Monetary amounts are canonical decimal strings: negative for purchases/outflows (e.g. '-45.5'), positive for discounts/refunds/inflows (e.g. '25'). Always call list_projects and list_categories first to obtain real IDs. Writes queue new standalone expenses or multi-line receipts in an inbox and sync automatically when the owner opens the app.";
+  "Personal bookkeeping assistant. Monetary amounts are canonical decimal strings: negative for purchases/outflows (e.g. '-45.5'), positive for discounts/refunds/inflows (e.g. '25'). Always call list_projects and list_categories first to obtain real IDs. Writes queue operations in an inbox and sync automatically when the owner opens the app (and are immediately visible to reads via overlay). Barcode workflow: preserve raw scanned strings including leading zeros; repeated scans never imply quantity; use discover_enrichment_candidates and get_product_metadata(includeConventions=true) for incremental product research; save shared facts via upsert_product_metadata and unsuccessful/partial attempts via record_enrichment_attempt; use query_barcode_observations(needsAssociationWork=true), get_receipt_association_context, and update_barcode_associations to link observations to receipt lines independently of financial totals.";
 
 type JsonRpcRequest = {
   readonly jsonrpc?: unknown;

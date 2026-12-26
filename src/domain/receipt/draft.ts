@@ -261,7 +261,6 @@ function normalizedDraft(
         description,
         categoryId: line.categoryId,
         lineTotal: ensureOutflowSign(line.lineTotal),
-        ...(line.barcodes?.length ? { barcodes: line.barcodes } : {}),
         selected: line.selected,
         uncertain: line.uncertain,
         ...(line.quantity === undefined ? {} : { quantity: line.quantity }),
@@ -304,8 +303,19 @@ function normalizedDraft(
       lines,
     ),
     ...(review.parent.time === undefined ? {} : { time: review.parent.time }),
-    ...(review.parent.barcodes?.length
-      ? { barcodes: review.parent.barcodes }
+    ...(review.parent.barcodeObservations?.length
+      ? {
+        barcodeObservations: review.parent.barcodeObservations.map((obs) => ({
+          ...(obs.id === undefined ? {} : { id: obs.id }),
+          rawValue: obs.rawValue,
+          symbology: obs.symbology,
+          captureOrigin: obs.captureOrigin,
+          ...(obs.capturedAt === undefined
+            ? {}
+            : { capturedAt: obs.capturedAt }),
+          ...(obs.note === undefined ? {} : { note: obs.note }),
+        })),
+      }
       : {}),
     ...(review.parent.merchant === undefined ||
         review.parent.merchant.trim() === ""

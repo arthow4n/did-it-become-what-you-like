@@ -59,12 +59,25 @@ export function ReceiptDetailEditors(
         : "receipt.detail.cancel-edit",
     });
   };
+  const productSummaries = useSelector(
+    actor,
+    (snapshot) => snapshot.context.aggregate?.productSummaries,
+  );
+  const productLabels = productSummaries
+    ? Object.fromEntries(
+      Object.entries(productSummaries).flatMap(([obsId, summary]) => {
+        const label = [summary.brand, summary.name].filter(Boolean).join(" · ");
+        return label ? [[obsId, label]] : [];
+      }),
+    )
+    : undefined;
   return (
     <>
       <ReceiptMetadataEditorDialog
         isOpen={editingMetadata}
         isDismissable={!mutationFailure}
         metadataDraft={view.metadataDraft}
+        productLabels={productLabels}
         currency={currency}
         mutationFailure={mutationFailure}
         errorMessage={view.errorMessage}

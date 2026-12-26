@@ -8,9 +8,12 @@ import {
   serializeCanonicalExport,
 } from "./import-export/index.ts";
 import {
+  type BarcodeAssociation,
+  type BarcodeObservation,
   CURRENT_SCHEMA_VERSION,
   DATASET_FORMAT,
   type Expense,
+  groupRecordValuesIntoDataset,
   parseCurrentDataset,
   type PortableDataset,
   type Project,
@@ -111,49 +114,9 @@ function parseOrganizationSettings(
 function portableDatasetFromEntries(
   entries: readonly { readonly value: JsonValue }[],
 ): PortableDataset {
-  const groups: Record<string, JsonValue[]> = {
-    projects: [],
-    categories: [],
-    expenses: [],
-    receipts: [],
-    receiptPurchaseLines: [],
-    receiptAdjustments: [],
-    devices: [],
-    tombstones: [],
-    retirementMarkers: [],
-    revisions: [],
-  };
-  let settings: JsonValue | undefined;
-  for (const entry of entries) {
-    const object = asObject(entry.value);
-    const type = object?.type;
-    if (type === "portable-settings") {
-      settings = entry.value;
-      continue;
-    }
-    const group = type === "project"
-      ? "projects"
-      : type === "category"
-      ? "categories"
-      : type === "expense"
-      ? "expenses"
-      : type === "receipt"
-      ? "receipts"
-      : type === "receipt-purchase-line"
-      ? "receiptPurchaseLines"
-      : type === "receipt-adjustment"
-      ? "receiptAdjustments"
-      : type === "device"
-      ? "devices"
-      : type === "tombstone"
-      ? "tombstones"
-      : type === "retirement-marker"
-      ? "retirementMarkers"
-      : type === "revision"
-      ? "revisions"
-      : undefined;
-    if (group !== undefined) groups[group].push(entry.value);
-  }
+  const { groups, settings } = groupRecordValuesIntoDataset(
+    entries.map((entry) => entry.value),
+  );
   if (
     !groups.categories.some((value) =>
       asObject(value)?.id === UNCATEGORIZED_CATEGORY_ID
@@ -169,20 +132,18 @@ function portableDatasetFromEntries(
       system: true,
     });
   }
-  if (settings === undefined) {
-    settings = {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      type: "portable-settings",
-      id: "settings-portable",
-      expenseDayBoundary: "03:00",
-    };
-  }
+  const resolvedSettings = settings ?? {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    type: "portable-settings",
+    id: "settings-portable",
+    expenseDayBoundary: "03:00",
+  };
   try {
     return parseCurrentDataset({
       schemaVersion: CURRENT_SCHEMA_VERSION,
       format: DATASET_FORMAT,
       ...groups,
-      settings,
+      settings: resolvedSettings,
     });
   } catch {
     throw new ProjectDeletionError(
@@ -251,6 +212,8 @@ function projectRecords(dataset: PortableDataset, projectId: string): {
   readonly receipts: readonly ReceiptParent[];
   readonly purchaseLines: readonly ReceiptPurchaseLine[];
   readonly adjustments: readonly ReceiptAdjustment[];
+  readonly barcodeObservations: readonly BarcodeObservation[];
+  readonly barcodeAssociations: readonly BarcodeAssociation[];
 } {
   return {
     project: dataset.projects.find((project) => project.id === projectId),
@@ -265,6 +228,12 @@ function projectRecords(dataset: PortableDataset, projectId: string): {
     ),
     adjustments: dataset.receiptAdjustments.filter((adjustment) =>
       adjustment.projectId === projectId
+    ),
+    barcodeObservations: (dataset.barcodeObservations ?? []).filter((obs) =>
+      obs.projectId === projectId
+    ),
+    barcodeAssociations: (dataset.barcodeAssociations ?? []).filter((assoc) =>
+      assoc.projectId === projectId
     ),
   };
 }
@@ -427,6 +396,14 @@ export function createProjectDeletionService(
         })),
         ...records.adjustments.map((record) => ({
           type: "receipt-adjustment" as const,
+          id: record.id,
+        })),
+        ...records.barcodeObservations.map((record) => ({
+          type: "barcode-observation" as const,
+          id: record.id,
+        })),
+        ...records.barcodeAssociations.map((record) => ({
+          type: "barcode-association" as const,
           id: record.id,
         })),
       ];

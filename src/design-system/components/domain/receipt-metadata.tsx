@@ -17,7 +17,8 @@ export type ReceiptMetadataViewModel = {
   time?: string;
   currency: string;
   printedTotal: string;
-  barcodes?: readonly string[];
+  barcodeCount?: number;
+  barcodeLabels?: readonly string[];
 };
 
 export type ReceiptMetadataProps = {
@@ -36,6 +37,7 @@ export function ReceiptMetadata(
   }: ReceiptMetadataProps,
 ) {
   const merchantName = metadata.merchant?.trim();
+  const barcodeCount = metadata.barcodeCount ?? 0;
   return (
     <Card as="section">
       <Inline justify="space-between">
@@ -64,12 +66,23 @@ export function ReceiptMetadata(
           )
           : null}
       </Inline>
-      {metadata.barcodes?.length
+      {barcodeCount > 0
         ? (
-          <Text tone="secondary">
-            {metadata.barcodes.length}{" "}
-            {metadata.barcodes.length === 1 ? "barcode" : "barcodes"}
-          </Text>
+          <Stack gap={1}>
+            <Text tone="secondary">
+              {barcodeCount} {barcodeCount === 1 ? "barcode" : "barcodes"}
+            </Text>
+            {metadata.barcodeLabels?.length
+              ? (
+                <Text tone="secondary">
+                  {metadata.barcodeLabels.slice(0, 3).join(" · ")}
+                  {metadata.barcodeLabels.length > 3
+                    ? ` · +${metadata.barcodeLabels.length - 3} more`
+                    : ""}
+                </Text>
+              )
+              : null}
+          </Stack>
         )
         : null}
       {!hideTotal

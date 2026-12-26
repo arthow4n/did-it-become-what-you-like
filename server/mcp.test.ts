@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { buildProductIdentifier } from "../src/domain/barcodes/index.ts";
 import {
   buildMcpSnapshot,
   MCP_SNAPSHOT_FILE_NAME,
   type McpSnapshot,
 } from "../src/domain/mcp/index.ts";
 import {
-  BarcodesSchema,
   CURRENT_SCHEMA_VERSION,
   DATASET_FORMAT,
   UNCATEGORIZED_CATEGORY_ID,
@@ -113,6 +113,10 @@ function makeSnapshot(
       receipts: [],
       receiptPurchaseLines: [],
       receiptAdjustments: [],
+      barcodeObservations: [],
+      barcodeAssociations: [],
+      productIdentifiers: [],
+      products: [],
       devices: [],
       tombstones: [],
       retirementMarkers: [],
@@ -622,6 +626,15 @@ test("multi-user isolation, read-after-write overlay, receipt normalization, ide
     "add_expense",
     "add_receipt",
     "cancel_pending_entry",
+    "add_barcode_observations",
+    "query_barcode_observations",
+    "get_receipt_association_context",
+    "update_barcode_associations",
+    "discover_enrichment_candidates",
+    "get_product_metadata",
+    "upsert_product_metadata",
+    "record_enrichment_attempt",
+    "get_barcode_coverage_summary",
   ]);
 
   // Add expense for Alice + idempotent retry
@@ -853,7 +866,7 @@ test("MCP tools surface actionable errors for retired dataset, missing snapshot,
   );
 });
 
-test("MCP stores barcodes on expenses, receipts and purchase lines and queries their exact scopes", async () => {
+test("MCP stores barcode observations on expenses, receipts and purchase lines and queries their exact scopes", async () => {
   const cookie = await seedSession("alice@example.test", "rt-alice");
   const { apiKey } = await (await req("/api/mcp/key", {
     method: "POST",
@@ -863,13 +876,35 @@ test("MCP stores barcodes on expenses, receipts and purchase lines and queries t
   const snapshot = makeSnapshot("Alice", projectId, "SEK");
   const upc = "036000291452";
   const ean = "0036000291452";
-  const scanned = BarcodesSchema.parse([upc, ean, ` ${upc} `]);
-  expect(scanned).toHaveLength(1);
-  expect(scanned[0]).toMatch(/^0/);
+  const upcIdent = buildProductIdentifier({
+    rawValue: upc,
+    symbology: "upc_a",
+  });
+  const eanIdent = buildProductIdentifier({
+    rawValue: ean,
+    symbology: "ean_13",
+  });
+  expect(upcIdent.id).toBe(eanIdent.id);
   const receiptCode = "4006381333931";
-  const receiptCodes = BarcodesSchema.parse([receiptCode]);
   const persistedCode = "0012345";
-  snapshot.expenses[0]!.barcodes = [persistedCode];
+  const persistedIdent = buildProductIdentifier({
+    rawValue: persistedCode,
+    symbology: "unknown",
+  });
+  snapshot.productIdentifiers.push(persistedIdent);
+  snapshot.barcodeObservations.push({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    type: "barcode-observation",
+    id: "bobs-persisted-1",
+    projectId,
+    ownerType: "expense",
+    ownerId: "exp-alice-1",
+    rawValue: persistedCode,
+    symbology: "unknown",
+    identifierId: persistedIdent.id,
+    captureOrigin: "manual",
+    capturedAt: "2026-12-01T00:00:00.000Z",
+  });
   const fetcher = makeDriveFetcher({ "rt-alice": { snapshot } });
 
   async function call(name: string, args: Record<string, unknown>) {
@@ -901,7 +936,13 @@ test("MCP stores barcodes on expenses, receipts and purchase lines and queries t
   const added = await call("add_expense", expense);
   expect(added.structuredContent).toMatchObject({
     status: "queued",
-    entry: { barcodes: scanned },
+    entry: {
+      observationCount: 3,
+      observations: expect.arrayContaining([
+        expect.objectContaining({ rawValue: upc, identifierId: upcIdent.id }),
+        expect.objectContaining({ rawValue: ean, identifierId: upcIdent.id }),
+      ]),
+    },
   });
   const replayed = await call("add_expense", { ...expense, barcodes: [ean] });
   expect(replayed.structuredContent).toMatchObject({
@@ -940,66 +981,117 @@ test("MCP stores barcodes on expenses, receipts and purchase lines and queries t
   expect(addedReceipt.structuredContent).toMatchObject({
     status: "queued",
     entry: {
-      barcodes: receiptCodes,
-      lineBarcodes: [{ description: "Soup", barcodes: scanned }],
+      observationCount: 4,
+      associationCount: 2,
     },
   });
   expect((await call("list_pending_entries", {})).structuredContent)
     .toMatchObject({
       count: 3,
       entries: expect.arrayContaining([
-        expect.objectContaining({ barcodes: scanned }),
-        expect.objectContaining({ barcodes: receiptCodes }),
+        expect.objectContaining({ opType: "add_expense", observationCount: 3 }),
+        expect.objectContaining({
+          opType: "add_receipt",
+          observationCount: 4,
+          associationCount: 2,
+        }),
       ]),
     });
 
-  const direct = await query({ barcode: ` ${ean} `, limit: 1 });
+  const direct = await query({
+    barcode: ` ${ean} `,
+    includeBarcodes: true,
+    limit: 10,
+  });
   expect(direct).toMatchObject({
-    totalMatched: 2,
-    hasMore: true,
-    totals: [{ currency: "SEK", net: "-70" }],
+    totalMatched: 4,
+    hasMore: false,
+    totals: [{ currency: "SEK", net: "-95" }],
+    financialTotalsNote: expect.stringContaining("without duplicating"),
+    items: expect.arrayContaining([
+      expect.objectContaining({
+        description: "Soup",
+        pending: true,
+        barcodeObservations: expect.arrayContaining([
+          expect.objectContaining({ rawValue: upc, identifierId: upcIdent.id }),
+          expect.objectContaining({ rawValue: ean, identifierId: upcIdent.id }),
+        ]),
+        receiptBarcodeObservations: expect.arrayContaining([
+          expect.objectContaining({ rawValue: receiptCode }),
+        ]),
+      }),
+      expect.objectContaining({
+        description: "Milk",
+        pending: true,
+        barcodeObservations: expect.arrayContaining([
+          expect.objectContaining({ rawValue: upc, identifierId: upcIdent.id }),
+        ]),
+      }),
+      expect.objectContaining({
+        description: "Bread",
+        pending: true,
+        barcodeObservations: [],
+        receiptBarcodeObservations: expect.arrayContaining([
+          expect.objectContaining({ rawValue: receiptCode }),
+          expect.objectContaining({ rawValue: upc }),
+        ]),
+      }),
+    ]),
+  });
+  expect(
+    await query({ barcode: upc, includeBarcodes: true, limit: 1, offset: 3 }),
+  ).toMatchObject({
+    totalMatched: 4,
+    hasMore: false,
     items: [{
-      description: "Soup",
-      barcodes: scanned,
-      receiptBarcodes: receiptCodes,
-      pending: true,
+      description: "Milk",
+      barcodeObservations: expect.arrayContaining([
+        expect.objectContaining({ rawValue: upc }),
+      ]),
     }],
   });
-  expect(await query({ barcode: upc, limit: 1, offset: 1 })).toMatchObject({
-    totalMatched: 2,
-    hasMore: false,
-    items: [{ description: "Milk", barcodes: scanned }],
-  });
-  const receipt = await query({ barcode: receiptCode });
+  const receipt = await query({ barcode: receiptCode, includeBarcodes: true });
   expect(receipt).toMatchObject({
     totalMatched: 3,
     totals: [{ net: "-45" }],
     items: expect.arrayContaining([
       expect.objectContaining({
         description: "Bread",
-        receiptBarcodes: receiptCodes,
+        receiptBarcodeObservations: expect.arrayContaining([
+          expect.objectContaining({ rawValue: receiptCode }),
+        ]),
       }),
       expect.objectContaining({
         description: "Coupon",
-        receiptBarcodes: receiptCodes,
+        receiptBarcodeObservations: expect.arrayContaining([
+          expect.objectContaining({ rawValue: receiptCode }),
+        ]),
       }),
     ]),
   });
   const receiptItems = receipt?.items as Array<Record<string, unknown>>;
-  expect(receiptItems.filter((item) => item.barcodes !== undefined))
-    .toHaveLength(1);
+  expect(
+    receiptItems.filter((item) =>
+      Array.isArray(item.barcodeObservations) &&
+      item.barcodeObservations.length > 0
+    ),
+  ).toHaveLength(1);
   expect(await query({ barcode: "3600029145" })).toMatchObject({
     totalMatched: 0,
     totals: [],
     items: [],
   });
-  expect(await query({ barcode: persistedCode })).toMatchObject({
+  expect(
+    await query({ barcode: persistedCode, includeBarcodes: true }),
+  ).toMatchObject({
     totalMatched: 2,
     items: expect.arrayContaining([
       expect.objectContaining({
         id: "exp-alice-1",
         pending: false,
-        barcodes: [persistedCode],
+        barcodeObservations: [
+          expect.objectContaining({ rawValue: persistedCode }),
+        ],
       }),
     ]),
   });
@@ -1011,12 +1103,20 @@ test("MCP stores barcodes on expenses, receipts and purchase lines and queries t
   })).json<{ operations: unknown[] }>();
   expect(inbox.operations).toEqual(expect.arrayContaining([
     expect.objectContaining({
-      expense: expect.objectContaining({ barcodes: scanned }),
+      opType: "add_expense",
+      observations: expect.arrayContaining([
+        expect.objectContaining({ rawValue: upc }),
+        expect.objectContaining({ rawValue: ean }),
+      ]),
     }),
     expect.objectContaining({
-      receipt: expect.objectContaining({ barcodes: receiptCodes }),
-      purchaseLines: expect.arrayContaining([
-        expect.objectContaining({ description: "Soup", barcodes: scanned }),
+      opType: "add_receipt",
+      observations: expect.arrayContaining([
+        expect.objectContaining({ rawValue: receiptCode }),
+        expect.objectContaining({ rawValue: upc }),
+      ]),
+      associations: expect.arrayContaining([
+        expect.objectContaining({ targetType: "receipt-purchase-line" }),
       ]),
     }),
   ]));

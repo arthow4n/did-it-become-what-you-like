@@ -27,7 +27,11 @@ import {
   replacementGeneration,
   serializeCanonicalExport,
 } from "../../domain/import-export/index.ts";
-import type { PortableDataset, StableId } from "../../domain/index.ts";
+import {
+  datasetRecordValues,
+  type PortableDataset,
+  type StableId,
+} from "../../domain/index.ts";
 import {
   CAUSAL_STATE_KEY,
   CAUSAL_STATE_VERSION,
@@ -529,19 +533,7 @@ function recordKey(value: unknown): string | undefined {
 }
 
 function recordMap(dataset: PortableDataset): Map<string, JsonValue> {
-  const values = [
-    ...dataset.projects,
-    ...dataset.categories,
-    ...dataset.expenses,
-    ...dataset.receipts,
-    ...dataset.receiptPurchaseLines,
-    ...dataset.receiptAdjustments,
-    ...dataset.devices,
-    ...dataset.tombstones,
-    ...dataset.retirementMarkers,
-    ...dataset.revisions,
-    dataset.settings,
-  ] as JsonValue[];
+  const values = datasetRecordValues(dataset) as JsonValue[];
   const result = new Map<string, JsonValue>();
   for (const value of values) {
     const key = recordKey(value);

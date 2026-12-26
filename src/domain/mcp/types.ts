@@ -1,20 +1,33 @@
 import { z } from "zod";
 import {
+  AssociationReviewSchema,
+  BarcodeAssociationSchema,
+  BarcodeJsonValueSchema,
+  BarcodeObservationSchema,
   CalendarDateSchema,
   CanonicalDecimalSchema,
   CategorySchema,
   CurrencyCodeSchema,
+  EnrichmentCandidateSchema,
+  EvidenceSourceSchema,
   ExpenseSchema,
+  IdentifierEnrichmentStatusSchema,
   InstantSchema,
   NonEmptyTextSchema,
   PortableSettingsSchema,
   PositiveIntegerSchema,
+  ProductExternalReferenceSchema,
+  ProductFieldStatusSchema,
+  ProductIdentifierSchema,
+  ProductPackageSchema,
+  ProductSchema,
   ProjectSchema,
   ReceiptAdjustmentSchema,
   ReceiptParentSchema,
   ReceiptPurchaseLineSchema,
   StableIdSchema,
   TimeOfDaySchema,
+  VerifiedProductSnapshotSchema,
 } from "../schema/index.ts";
 
 export const MCP_SNAPSHOT_FILE_NAME =
@@ -34,6 +47,10 @@ export const McpSnapshotSchema = z.object({
   receipts: z.array(ReceiptParentSchema),
   receiptPurchaseLines: z.array(ReceiptPurchaseLineSchema),
   receiptAdjustments: z.array(ReceiptAdjustmentSchema),
+  barcodeObservations: z.array(BarcodeObservationSchema).default([]),
+  barcodeAssociations: z.array(BarcodeAssociationSchema).default([]),
+  productIdentifiers: z.array(ProductIdentifierSchema).default([]),
+  products: z.array(ProductSchema).default([]),
   settings: PortableSettingsSchema,
 }).strict();
 export type McpSnapshot = z.infer<typeof McpSnapshotSchema>;
@@ -47,6 +64,8 @@ export const McpInboxAddExpenseSchema = z.object({
   createdAt: InstantSchema,
   idempotencyKey: IdempotencyKeySchema.optional(),
   expense: ExpenseSchema,
+  identifiers: z.array(ProductIdentifierSchema).max(100).optional(),
+  observations: z.array(BarcodeObservationSchema).max(100).optional(),
 }).strict().superRefine((op, ctx) => {
   if (op.expense.source !== "manual") {
     ctx.addIssue({
@@ -62,6 +81,39 @@ export const McpInboxAddExpenseSchema = z.object({
       message: "MCP add_expense operations cannot reference a receipt",
     });
   }
+  const obsIds = new Set<string>();
+  const identifierIds = new Set((op.identifiers ?? []).map((id) => id.id));
+  (op.observations ?? []).forEach((obs, index) => {
+    if (obsIds.has(obs.id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["observations", index, "id"],
+        message: `duplicate observation ID: ${obs.id}`,
+      });
+    }
+    obsIds.add(obs.id);
+    if (obs.ownerType !== "expense" || obs.ownerId !== op.expense.id) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["observations", index, "ownerId"],
+        message: "observation must belong to the operation expense",
+      });
+    }
+    if (obs.projectId !== op.expense.projectId) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["observations", index, "projectId"],
+        message: "observation projectId must match the operation expense",
+      });
+    }
+    if (!identifierIds.has(obs.identifierId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["observations", index, "identifierId"],
+        message: "observation identifierId must be included in identifiers",
+      });
+    }
+  });
 });
 export type McpInboxAddExpense = z.infer<typeof McpInboxAddExpenseSchema>;
 
@@ -74,9 +126,13 @@ export const McpInboxAddReceiptSchema = z.object({
   receipt: ReceiptParentSchema,
   purchaseLines: z.array(ReceiptPurchaseLineSchema).min(1),
   adjustments: z.array(ReceiptAdjustmentSchema),
+  identifiers: z.array(ProductIdentifierSchema).max(200).optional(),
+  observations: z.array(BarcodeObservationSchema).max(200).optional(),
+  associations: z.array(BarcodeAssociationSchema).max(400).optional(),
 }).strict().superRefine((op, ctx) => {
   const seenIds = new Set<string>([op.receipt.id]);
   const purchaseLineIds = new Set<string>();
+  const lineIds = new Set<string>();
 
   op.purchaseLines.forEach((line, index) => {
     if (seenIds.has(line.id)) {
@@ -88,6 +144,7 @@ export const McpInboxAddReceiptSchema = z.object({
     } else {
       seenIds.add(line.id);
       purchaseLineIds.add(line.id);
+      lineIds.add(line.id);
     }
     if (line.receiptId !== op.receipt.id) {
       ctx.addIssue({
@@ -114,6 +171,7 @@ export const McpInboxAddReceiptSchema = z.object({
       });
     } else {
       seenIds.add(adjustment.id);
+      lineIds.add(adjustment.id);
     }
     if (adjustment.receiptId !== op.receipt.id) {
       ctx.addIssue({
@@ -141,12 +199,213 @@ export const McpInboxAddReceiptSchema = z.object({
       });
     }
   });
+
+  const obsIds = new Set<string>();
+  const identifierIds = new Set((op.identifiers ?? []).map((id) => id.id));
+  (op.observations ?? []).forEach((obs, index) => {
+    if (seenIds.has(obs.id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["observations", index, "id"],
+        message: `duplicate stable ID in receipt operation: ${obs.id}`,
+      });
+    }
+    seenIds.add(obs.id);
+    obsIds.add(obs.id);
+    if (obs.ownerType !== "receipt" || obs.ownerId !== op.receipt.id) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["observations", index, "ownerId"],
+        message: "observation must belong to the operation receipt",
+      });
+    }
+    if (obs.projectId !== op.receipt.projectId) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["observations", index, "projectId"],
+        message: "observation projectId must match the operation receipt",
+      });
+    }
+    if (!identifierIds.has(obs.identifierId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["observations", index, "identifierId"],
+        message: "observation identifierId must be included in identifiers",
+      });
+    }
+  });
+
+  (op.associations ?? []).forEach((assoc, index) => {
+    if (seenIds.has(assoc.id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["associations", index, "id"],
+        message: `duplicate stable ID in receipt operation: ${assoc.id}`,
+      });
+    }
+    seenIds.add(assoc.id);
+    if (assoc.receiptId !== op.receipt.id) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["associations", index, "receiptId"],
+        message: "association must reference the operation receipt",
+      });
+    }
+    if (!obsIds.has(assoc.observationId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["associations", index, "observationId"],
+        message: "association must reference an observation in this receipt",
+      });
+    }
+    if (!lineIds.has(assoc.targetId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["associations", index, "targetId"],
+        message: "association must reference a line in this receipt",
+      });
+    }
+  });
 });
 export type McpInboxAddReceipt = z.infer<typeof McpInboxAddReceiptSchema>;
+
+export const McpInboxAddBarcodeObservationsSchema = z.object({
+  opId: StableIdSchema,
+  generation: PositiveIntegerSchema,
+  opType: z.literal("add_barcode_observations"),
+  createdAt: InstantSchema,
+  idempotencyKey: IdempotencyKeySchema.optional(),
+  projectId: StableIdSchema,
+  ownerType: z.enum(["receipt", "expense"]),
+  ownerId: StableIdSchema,
+  identifiers: z.array(ProductIdentifierSchema).max(200),
+  observations: z.array(BarcodeObservationSchema).min(1).max(200),
+  associations: z.array(BarcodeAssociationSchema).max(400).optional(),
+}).strict();
+export type McpInboxAddBarcodeObservations = z.infer<
+  typeof McpInboxAddBarcodeObservationsSchema
+>;
+
+export const McpInboxAssociationReviewUpdateSchema = z.object({
+  observationId: StableIdSchema,
+  review: AssociationReviewSchema,
+}).strict();
+
+export const McpInboxMutateBarcodeAssociationsSchema = z.object({
+  opId: StableIdSchema,
+  generation: PositiveIntegerSchema,
+  opType: z.literal("mutate_barcode_associations"),
+  createdAt: InstantSchema,
+  idempotencyKey: IdempotencyKeySchema.optional(),
+  projectId: StableIdSchema,
+  receiptId: StableIdSchema,
+  upserts: z.array(BarcodeAssociationSchema).max(200).optional(),
+  removals: z.array(StableIdSchema).max(200).optional(),
+  reviews: z.array(McpInboxAssociationReviewUpdateSchema).max(200).optional(),
+}).strict();
+export type McpInboxMutateBarcodeAssociations = z.infer<
+  typeof McpInboxMutateBarcodeAssociationsSchema
+>;
+
+export const McpProductFieldMetaInputSchema = z.object({
+  status: ProductFieldStatusSchema,
+  manualOverride: z.boolean().optional(),
+  sources: z.array(EvidenceSourceSchema).max(16).optional(),
+  notes: z.string().trim().min(1).max(1000).optional(),
+}).strict();
+
+export const McpProductMetadataPatchSchema = z.object({
+  name: NonEmptyTextSchema.max(300).optional(),
+  brand: NonEmptyTextSchema.max(200).optional(),
+  variant: NonEmptyTextSchema.max(200).optional(),
+  productType: NonEmptyTextSchema.max(200).optional(),
+  manufacturer: NonEmptyTextSchema.max(200).optional(),
+  modelNumber: NonEmptyTextSchema.max(200).optional(),
+  package: ProductPackageSchema.optional(),
+  externalReferences: z.array(ProductExternalReferenceSchema).max(32)
+    .optional(),
+  attributes: z.record(
+    z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+    BarcodeJsonValueSchema,
+  ).optional(),
+  fieldStatus: z.record(
+    z.string().min(1).max(128),
+    McpProductFieldMetaInputSchema,
+  ).optional(),
+  defaultStatus: ProductFieldStatusSchema.optional(),
+  defaultManualOverride: z.boolean().optional(),
+  defaultSources: z.array(EvidenceSourceSchema).max(16).optional(),
+  defaultNotes: z.string().trim().min(1).max(1000).optional(),
+}).strict();
+export type McpProductMetadataPatch = z.infer<
+  typeof McpProductMetadataPatchSchema
+>;
+
+export const McpInboxObservationVerificationSchema = z.object({
+  observationId: StableIdSchema,
+  snapshot: VerifiedProductSnapshotSchema,
+}).strict();
+
+export const McpInboxUpsertProductMetadataItemSchema = z.object({
+  productId: StableIdSchema,
+  identifierIds: z.array(StableIdSchema).max(20).optional(),
+  identifiers: z.array(ProductIdentifierSchema).max(20).optional(),
+  patch: McpProductMetadataPatchSchema,
+  observationVerifications: z.array(McpInboxObservationVerificationSchema)
+    .max(50).optional(),
+}).strict();
+
+export const McpInboxUpsertProductMetadataSchema = z.object({
+  opId: StableIdSchema,
+  generation: PositiveIntegerSchema,
+  opType: z.literal("upsert_product_metadata"),
+  createdAt: InstantSchema,
+  idempotencyKey: IdempotencyKeySchema.optional(),
+  items: z.array(McpInboxUpsertProductMetadataItemSchema).min(1).max(50),
+}).strict();
+export type McpInboxUpsertProductMetadata = z.infer<
+  typeof McpInboxUpsertProductMetadataSchema
+>;
+
+export const McpEnrichmentAttemptSchema = z.object({
+  status: IdentifierEnrichmentStatusSchema.exclude(["never_researched"]),
+  retryAfter: InstantSchema.optional(),
+  lastOutcomeNote: z.string().trim().min(1).max(1000).optional(),
+  researchedFields: z.array(z.string().trim().min(1).max(128)).max(100)
+    .optional(),
+  notApplicableFields: z.array(z.string().trim().min(1).max(128)).max(100)
+    .optional(),
+  sources: z.array(EvidenceSourceSchema).max(32).optional(),
+  candidates: z.array(EnrichmentCandidateSchema).max(10).optional(),
+  evidenceFingerprint: z.string().trim().min(1).max(128).optional(),
+}).strict();
+export type McpEnrichmentAttempt = z.infer<typeof McpEnrichmentAttemptSchema>;
+
+export const McpInboxRecordEnrichmentAttemptItemSchema = z.object({
+  identifierId: StableIdSchema,
+  identifier: ProductIdentifierSchema.optional(),
+  attempt: McpEnrichmentAttemptSchema,
+}).strict();
+
+export const McpInboxRecordEnrichmentAttemptSchema = z.object({
+  opId: StableIdSchema,
+  generation: PositiveIntegerSchema,
+  opType: z.literal("record_enrichment_attempt"),
+  createdAt: InstantSchema,
+  idempotencyKey: IdempotencyKeySchema.optional(),
+  items: z.array(McpInboxRecordEnrichmentAttemptItemSchema).min(1).max(100),
+}).strict();
+export type McpInboxRecordEnrichmentAttempt = z.infer<
+  typeof McpInboxRecordEnrichmentAttemptSchema
+>;
 
 export const McpInboxOperationSchema = z.discriminatedUnion("opType", [
   McpInboxAddExpenseSchema,
   McpInboxAddReceiptSchema,
+  McpInboxAddBarcodeObservationsSchema,
+  McpInboxMutateBarcodeAssociationsSchema,
+  McpInboxUpsertProductMetadataSchema,
+  McpInboxRecordEnrichmentAttemptSchema,
 ]);
 export type McpInboxOperation = z.infer<typeof McpInboxOperationSchema>;
 

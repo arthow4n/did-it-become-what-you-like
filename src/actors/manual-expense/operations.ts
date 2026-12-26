@@ -4,12 +4,19 @@ import {
   type IdPort,
   type JsonValue,
   type LocalPort,
+  type LocalTransaction,
 } from "../../adapters/ports/index.ts";
 import {
+  type BarcodeObservation,
+  BarcodeObservationSchema,
+  buildProductIdentifier,
   CategorySchema,
+  CURRENT_SCHEMA_VERSION,
   type Expense,
   ExpenseSchema,
   PortableSettingsSchema,
+  ProductIdentifierSchema,
+  ProductSchema,
   ProjectSchema,
   type StableId,
   StableIdSchema,
@@ -57,7 +64,8 @@ export function defaultIds(): Pick<IdPort, "next"> {
     next: (kind) => {
       sequence += 1;
       const random = globalThis.crypto?.randomUUID?.() ?? String(sequence);
-      return StableIdSchema.parse(`${kind}-${random}`);
+      const prefix = kind === "barcode-observation" ? "bobs" : kind;
+      return StableIdSchema.parse(`${prefix}-${random}`);
     },
   };
 }
@@ -69,6 +77,65 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 export function expenseFromValue(value: unknown): Expense | null {
   const parsed = ExpenseSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+async function readExpenseObservationsAndLabels(
+  tx: LocalTransaction,
+  expenseId: string,
+): Promise<{
+  readonly observations: readonly BarcodeObservation[];
+  readonly productLabels: Readonly<Record<string, string>>;
+}> {
+  const entries = await tx.query<JsonValue>("records", {});
+  const observations: BarcodeObservation[] = [];
+  const identifiers = new Map<
+    string,
+    ReturnType<typeof ProductIdentifierSchema.parse>
+  >();
+  const products = new Map<string, ReturnType<typeof ProductSchema.parse>>();
+  for (const entry of entries) {
+    if (!isObject(entry.value) || typeof entry.value.type !== "string") {
+      continue;
+    }
+    if (
+      entry.value.type === "barcode-observation" &&
+      entry.value.ownerType === "expense" &&
+      entry.value.ownerId === expenseId
+    ) {
+      const parsed = BarcodeObservationSchema.safeParse(entry.value);
+      if (parsed.success) observations.push(parsed.data);
+    } else if (entry.value.type === "product-identifier") {
+      const parsed = ProductIdentifierSchema.safeParse(entry.value);
+      if (parsed.success) identifiers.set(parsed.data.id, parsed.data);
+    } else if (entry.value.type === "product") {
+      const parsed = ProductSchema.safeParse(entry.value);
+      if (parsed.success) products.set(parsed.data.id, parsed.data);
+    }
+  }
+  const productLabels: Record<string, string> = {};
+  for (const obs of observations) {
+    const identifier = identifiers.get(obs.identifierId);
+    const product = identifier?.productId
+      ? products.get(identifier.productId)
+      : undefined;
+    if (!product) continue;
+    const label = [product.brand, product.name].filter(Boolean).join(" · ");
+    if (label) productLabels[obs.id] = label;
+  }
+  return { observations, productLabels };
+}
+
+export async function loadExpenseObservations(
+  local: LocalPort,
+  expenseId: string,
+): Promise<{
+  readonly observations: readonly BarcodeObservation[];
+  readonly productLabels: Readonly<Record<string, string>>;
+}> {
+  return local.transaction(
+    "readonly",
+    (tx) => readExpenseObservationsAndLabels(tx, expenseId),
+  );
 }
 
 export async function expenseDayBoundary(local: LocalPort): Promise<string> {
@@ -105,18 +172,29 @@ export async function openExpense(
 ): Promise<{
   readonly draft: ManualExpenseDraft;
   readonly originalExpense: Expense | null;
+  readonly originalObservations: readonly BarcodeObservation[];
+  readonly barcodeProductLabels: Readonly<Record<string, string>>;
 }> {
   if (request.initialDraft !== undefined) {
     return {
       draft: request.initialDraft,
       originalExpense: null,
+      originalObservations: [],
+      barcodeProductLabels: {},
     };
   }
   if (request.expense !== undefined) {
     const expense = ExpenseSchema.parse(request.expense);
+    const { observations, productLabels } = await dependencies.local
+      .transaction(
+        "readonly",
+        (tx) => readExpenseObservationsAndLabels(tx, expense.id),
+      );
     return {
-      draft: draftFromExpense(expense),
+      draft: draftFromExpense(expense, observations),
       originalExpense: expense,
+      originalObservations: observations,
+      barcodeProductLabels: productLabels,
     };
   }
   const state = await dependencies.organization.getState();
@@ -142,6 +220,8 @@ export async function openExpense(
       direction: "spent",
     },
     originalExpense: null,
+    originalObservations: [],
+    barcodeProductLabels: {},
   };
 }
 
@@ -186,12 +266,20 @@ export async function hydrateExpense(
       if (originalExpenseId !== undefined && originalExpense === null) {
         throw adapterError("corrupt-data", "manual-expense.hydrate");
       }
+      const obsData = originalExpense === null
+        ? {
+          observations: [] as readonly BarcodeObservation[],
+          productLabels: {},
+        }
+        : await readExpenseObservationsAndLabels(tx, originalExpense.id);
       return {
         revision: snapshot.revision,
         // Keep text fields exactly as entered while the form is editable. The
         // other draft values retain their existing normalization behavior.
         draft: draftForEditing(candidate),
         originalExpense,
+        originalObservations: obsData.observations,
+        barcodeProductLabels: obsData.productLabels,
       } satisfies HydratedManualExpense;
     },
   );
@@ -220,7 +308,7 @@ export async function persistDraft(
 export async function commitExpense(
   dependencies: Pick<
     ManualExpenseDependencies,
-    "local" | "ids" | "draftStorage"
+    "local" | "ids" | "draftStorage" | "clock"
   >,
   input: CommitManualExpenseInput,
   newExpenseId?: StableId,
@@ -231,6 +319,7 @@ export async function commitExpense(
   }
   const draft = validation.draft;
   const ids = dependencies.ids ?? defaultIds();
+  const clock = dependencies.clock ?? defaultClock();
   let committed: Expense | null = null;
   let recordsChange: ExpenseCommitOutput["recordsChange"];
   await dependencies.local.transaction("readwrite", async (tx) => {
@@ -258,7 +347,7 @@ export async function commitExpense(
     }
     const id = existing?.id ?? newExpenseId ?? ids.next("expense");
     const expense = ExpenseSchema.parse({
-      schemaVersion: 1,
+      schemaVersion: CURRENT_SCHEMA_VERSION,
       type: "expense",
       id,
       projectId: draft.projectId,
@@ -269,7 +358,6 @@ export async function commitExpense(
       currency: draft.currency,
       ...(draft.merchant === undefined ? {} : { merchant: draft.merchant }),
       description: draft.description,
-      ...(draft.barcodes?.length ? { barcodes: draft.barcodes } : {}),
       source: "manual",
     });
     const before = input.originalExpenseId === undefined && tx.recordsVersion
@@ -290,6 +378,103 @@ export async function commitExpense(
     }
     const insertOnly = before !== undefined && previous === undefined;
     await tx.put("records", expense.id, asJsonValue(expense));
+
+    // Reconcile expense-owned barcode observations when editing an existing
+    // expense or when the new expense has captured observations.
+    const shouldReconcileObs =
+      (existing !== null && draft.barcodeObservations !== undefined) ||
+      (draft.barcodeObservations?.length ?? 0) > 0;
+    if (shouldReconcileObs) {
+      const existingEntries = await tx.query<JsonValue>("records", {});
+      const existingObsById = new Map<string, BarcodeObservation>();
+      const knownIdentifierIds = new Set<string>();
+      for (const entry of existingEntries) {
+        if (!isObject(entry.value) || typeof entry.value.type !== "string") {
+          continue;
+        }
+        if (
+          entry.value.type === "barcode-observation" &&
+          entry.value.ownerType === "expense" &&
+          entry.value.ownerId === expense.id
+        ) {
+          const parsed = BarcodeObservationSchema.safeParse(entry.value);
+          if (parsed.success) existingObsById.set(parsed.data.id, parsed.data);
+        } else if (entry.value.type === "product-identifier") {
+          const parsed = ProductIdentifierSchema.safeParse(entry.value);
+          if (parsed.success) knownIdentifierIds.add(parsed.data.id);
+        }
+      }
+      const timestamp = clock.now();
+      const keptIds = new Set<string>();
+      for (const draftObs of draft.barcodeObservations ?? []) {
+        const prior = draftObs.id
+          ? existingObsById.get(draftObs.id)
+          : undefined;
+        if (prior) {
+          keptIds.add(prior.id);
+          const rawChanged = prior.rawValue !== draftObs.rawValue ||
+            prior.symbology !== draftObs.symbology;
+          const identifier = rawChanged
+            ? buildProductIdentifier({
+              rawValue: draftObs.rawValue,
+              symbology: draftObs.symbology,
+              merchant: expense.merchant,
+            })
+            : undefined;
+          if (identifier && !knownIdentifierIds.has(identifier.id)) {
+            knownIdentifierIds.add(identifier.id);
+            await tx.put("records", identifier.id, asJsonValue(identifier));
+          }
+          const noteChanged = (prior.note ?? undefined) !==
+            (draftObs.note ?? undefined);
+          const projectChanged = prior.projectId !== expense.projectId;
+          if (rawChanged || noteChanged || projectChanged) {
+            const updated = BarcodeObservationSchema.parse({
+              ...prior,
+              projectId: expense.projectId,
+              rawValue: draftObs.rawValue,
+              symbology: draftObs.symbology,
+              identifierId: identifier?.id ?? prior.identifierId,
+              ...(draftObs.note === undefined ? {} : { note: draftObs.note }),
+            });
+            await tx.put("records", updated.id, asJsonValue(updated));
+          }
+          continue;
+        }
+        const obsId = draftObs.id ?? ids.next("barcode-observation");
+        keptIds.add(obsId);
+        const identifier = buildProductIdentifier({
+          rawValue: draftObs.rawValue,
+          symbology: draftObs.symbology,
+          merchant: expense.merchant,
+        });
+        if (!knownIdentifierIds.has(identifier.id)) {
+          knownIdentifierIds.add(identifier.id);
+          await tx.put("records", identifier.id, asJsonValue(identifier));
+        }
+        const observation = BarcodeObservationSchema.parse({
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "barcode-observation",
+          id: obsId,
+          projectId: expense.projectId,
+          ownerType: "expense",
+          ownerId: expense.id,
+          rawValue: draftObs.rawValue,
+          symbology: draftObs.symbology,
+          identifierId: identifier.id,
+          captureOrigin: draftObs.captureOrigin,
+          capturedAt: draftObs.capturedAt ?? timestamp,
+          ...(draftObs.note === undefined ? {} : { note: draftObs.note }),
+        });
+        await tx.put("records", observation.id, asJsonValue(observation));
+      }
+      for (const prior of existingObsById.values()) {
+        if (!keptIds.has(prior.id)) {
+          await tx.delete("records", prior.id);
+        }
+      }
+    }
+
     if (insertOnly && before !== undefined) {
       const after = await tx.recordsVersion?.();
       if (after !== undefined) recordsChange = { before, after };
@@ -322,14 +507,22 @@ export async function clearDraft(
 export async function deleteExpense(
   local: LocalPort,
   input: DeleteManualExpenseInput,
-): Promise<void> {
-  await local.transaction("readwrite", async (tx) => {
+): Promise<readonly BarcodeObservation[]> {
+  return await local.transaction("readwrite", async (tx) => {
     const existing = await tx.get<JsonValue>("records", input.expense.id);
     if (expenseFromValue(existing) === null) {
       throw adapterError("not-found", "manual-expense.delete");
     }
+    const { observations } = await readExpenseObservationsAndLabels(
+      tx,
+      input.expense.id,
+    );
     await tx.delete("records", input.expense.id);
+    for (const obs of observations) {
+      await tx.delete("records", obs.id);
+    }
     await tx.delete("workflow-snapshots", input.key);
+    return observations;
   });
 }
 
@@ -339,6 +532,9 @@ export async function restoreExpense(
 ): Promise<void> {
   await local.transaction("readwrite", async (tx) => {
     await tx.put("records", input.expense.id, asJsonValue(input.expense));
+    for (const obs of input.observations ?? []) {
+      await tx.put("records", obs.id, asJsonValue(obs));
+    }
     await tx.delete("workflow-snapshots", input.key);
   });
 }

@@ -276,12 +276,26 @@ export const savedReceiptMachine = setup({
     setMetadataDraft: assign({
       metadataDraft: ({ context }) => {
         const receipt = context.aggregate?.receipt;
+        const observations = context.aggregate?.barcodeObservations ?? [];
         return receipt === undefined ? null : {
           merchant: receipt.merchant ?? null,
           date: receipt.date,
           time: receipt.time ?? null,
           printedTotal: receipt.printedTotal,
-          ...(receipt.barcodes?.length ? { barcodes: receipt.barcodes } : {}),
+          ...(observations.length > 0
+            ? {
+              barcodeObservations: observations.map((obs) => ({
+                id: obs.id,
+                rawValue: obs.rawValue,
+                symbology: obs.symbology,
+                captureOrigin: obs.captureOrigin,
+                ...(obs.capturedAt === undefined
+                  ? {}
+                  : { capturedAt: obs.capturedAt }),
+                ...(obs.note === undefined ? {} : { note: obs.note }),
+              })),
+            }
+            : {}),
         };
       },
     }),
@@ -303,7 +317,6 @@ export const savedReceiptMachine = setup({
               quantity: line.quantity ?? null,
               unitPrice: line.unitPrice ?? null,
               lineTotal: line.lineTotal,
-              barcodes: line.barcodes,
             },
           }
           : {

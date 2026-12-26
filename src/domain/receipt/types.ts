@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
-  BarcodesSchema,
+  type BarcodeAssociation,
+  type BarcodeObservation,
+  type BarcodeObservationDraft,
+  BarcodeObservationDraftsSchema,
   type CalendarDate,
   CalendarDateSchema,
   type CanonicalDecimal,
@@ -17,6 +20,14 @@ import {
   TimeOfDaySchema,
 } from "../schema/index.ts";
 
+export type ReceiptProductSummary = {
+  readonly productId: StableId;
+  readonly name?: string;
+  readonly brand?: string;
+  readonly variant?: string;
+  readonly packageText?: string;
+};
+
 export type ReceiptDraftLine =
   | {
     readonly type: "purchase";
@@ -26,7 +37,6 @@ export type ReceiptDraftLine =
     readonly quantity?: CanonicalDecimal;
     readonly unitPrice?: CanonicalDecimal;
     readonly lineTotal: CanonicalDecimal;
-    readonly barcodes?: string[];
     readonly selected: boolean;
     readonly uncertain: boolean;
     readonly selectionReason?: string;
@@ -50,7 +60,9 @@ export type ReceiptDraftLineCandidate =
   | Omit<Extract<ReceiptDraftLine, { readonly type: "adjustment" }>, "id">;
 
 export type ReceiptReviewDraft = {
-  readonly parent: Omit<ReceiptParent, "id" | "schemaVersion" | "type">;
+  readonly parent:
+    & Omit<ReceiptParent, "id" | "schemaVersion" | "type">
+    & { readonly barcodeObservations?: readonly BarcodeObservationDraft[] };
   readonly lines: readonly ReceiptDraftLine[];
   readonly uncertainty: readonly string[];
   readonly printedTotalMismatch: boolean;
@@ -86,6 +98,7 @@ export type ReceiptCommitResult = {
   readonly receipt: ReceiptParent;
   readonly purchaseLines: readonly ReceiptPurchaseLine[];
   readonly adjustments: readonly ReceiptAdjustment[];
+  readonly barcodeObservations?: readonly BarcodeObservation[];
 };
 
 export type ReceiptCommitRequest = {
@@ -93,7 +106,9 @@ export type ReceiptCommitRequest = {
   readonly confirmMismatch: boolean;
 };
 
-export type ReceiptIdGenerator = (kind: "receipt" | "line") => StableId;
+export type ReceiptIdGenerator = (
+  kind: "receipt" | "line" | "barcode-observation",
+) => StableId;
 
 export type ReceiptServiceOptions = {
   readonly nextId?: ReceiptIdGenerator;
@@ -113,6 +128,9 @@ export type ReceiptAggregate = {
   readonly purchaseLines: readonly ReceiptPurchaseLine[];
   readonly adjustments: readonly ReceiptAdjustment[];
   readonly derivedExpenses: readonly Expense[];
+  readonly barcodeObservations: readonly BarcodeObservation[];
+  readonly barcodeAssociations: readonly BarcodeAssociation[];
+  readonly productSummaries: Readonly<Record<string, ReceiptProductSummary>>;
 };
 
 export type ReceiptMetadataChanges = {
@@ -120,7 +138,7 @@ export type ReceiptMetadataChanges = {
   readonly date?: CalendarDate;
   readonly time?: string | null;
   readonly printedTotal?: string;
-  readonly barcodes?: string[];
+  readonly barcodeObservations?: readonly BarcodeObservationDraft[];
 };
 
 export type ReceiptPurchaseLineChanges = {
@@ -130,7 +148,6 @@ export type ReceiptPurchaseLineChanges = {
   readonly quantity?: string | null;
   readonly unitPrice?: string | null;
   readonly lineTotal: string;
-  readonly barcodes?: string[];
 };
 
 export type ReceiptAdjustmentChanges = {
@@ -184,7 +201,7 @@ const DraftParentSchema = z.strictObject({
   merchant: OptionalTextSchema,
   currency: CurrencyCodeSchema,
   printedTotal: CanonicalDecimalSchema,
-  barcodes: BarcodesSchema.optional(),
+  barcodeObservations: BarcodeObservationDraftsSchema.optional(),
 });
 
 const DraftPurchaseLineSchema = z.strictObject({
@@ -195,7 +212,6 @@ const DraftPurchaseLineSchema = z.strictObject({
   quantity: CanonicalDecimalSchema.optional(),
   unitPrice: CanonicalDecimalSchema.optional(),
   lineTotal: CanonicalDecimalSchema,
-  barcodes: BarcodesSchema.optional(),
   selected: z.boolean(),
   uncertain: z.boolean(),
   selectionReason: z.string().trim().min(1).max(1_000).optional(),

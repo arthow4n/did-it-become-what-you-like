@@ -47,7 +47,6 @@ export function editorValue(
       amount: changes.lineTotal,
       quantity: changes.quantity ?? undefined,
       unitPrice: changes.unitPrice ?? undefined,
-      barcodes: changes.barcodes,
     }
     : {
       type: "adjustment",
@@ -69,7 +68,6 @@ export function editorValueFromChanges(
       amount: changes.lineTotal,
       quantity: changes.quantity ?? undefined,
       unitPrice: changes.unitPrice ?? undefined,
-      barcodes: changes.barcodes,
     }
     : {
       type: "adjustment",
@@ -91,7 +89,6 @@ export function changesFromEditor(
       quantity: value.quantity?.trim() ? value.quantity : null,
       unitPrice: value.unitPrice?.trim() ? value.unitPrice : null,
       lineTotal: value.amount,
-      barcodes: value.barcodes,
     };
   }
   return {

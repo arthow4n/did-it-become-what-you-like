@@ -3,7 +3,11 @@ import type {
   IdPort,
   LocalPort,
 } from "../../adapters/ports/index.ts";
-import type { Expense } from "../../domain/index.ts";
+import type {
+  BarcodeObservation,
+  BarcodeObservationDraft,
+  Expense,
+} from "../../domain/index.ts";
 import type {
   OrganizationCommitOutput,
   ProjectCategoryService,
@@ -26,7 +30,7 @@ export type ManualExpenseDraft = {
   readonly currency: string;
   readonly merchant?: string;
   readonly description: string;
-  readonly barcodes?: string[];
+  readonly barcodeObservations?: readonly BarcodeObservationDraft[];
   readonly direction: ExpenseDirection;
 };
 
@@ -39,7 +43,7 @@ export type ManualExpenseField =
   | "time"
   | "merchant"
   | "description"
-  | "barcodes";
+  | "barcodeObservations";
 
 export type ManualExpenseValidationErrors = Partial<
   Record<ManualExpenseField, string>
@@ -62,6 +66,12 @@ export type ManualExpenseEvent =
   | {
     readonly type: "expense.open";
     readonly request?: ManualExpenseOpenRequest;
+  }
+  | {
+    readonly type: "expense.observations-loaded";
+    readonly expenseId: string;
+    readonly observations: readonly BarcodeObservation[];
+    readonly productLabels: Readonly<Record<string, string>>;
   }
   | { readonly type: "expense.change"; readonly draft: ManualExpenseDraft }
   | { readonly type: "expense.submit" }
@@ -96,11 +106,14 @@ export type ManualExpenseContext = {
   readonly persistenceKey: string;
   readonly draft: ManualExpenseDraft | null;
   readonly originalExpense: Expense | null;
+  readonly originalObservations: readonly BarcodeObservation[];
+  readonly barcodeProductLabels: Readonly<Record<string, string>>;
   readonly openRequest: ManualExpenseOpenRequest | null;
   readonly validation: ManualExpenseValidationErrors;
   readonly persistenceRevision: number;
   readonly result: ExpenseCommitOutput | null;
   readonly deletedExpense: Expense | null;
+  readonly deletedObservations: readonly BarcodeObservation[];
   readonly error: ContractFailure | null;
 };
 
@@ -133,6 +146,8 @@ export type HydratedManualExpense = {
   readonly revision: number;
   readonly draft: ManualExpenseDraft;
   readonly originalExpense: Expense | null;
+  readonly originalObservations?: readonly BarcodeObservation[];
+  readonly barcodeProductLabels?: Readonly<Record<string, string>>;
 };
 
 export type PersistDraftInput = {
@@ -156,6 +171,7 @@ export type DeleteManualExpenseInput = {
 export type RestoreManualExpenseInput = {
   readonly key: string;
   readonly expense: Expense;
+  readonly observations?: readonly BarcodeObservation[];
 };
 
 export const DEFAULT_EXPENSE_DAY_BOUNDARY = "03:00";

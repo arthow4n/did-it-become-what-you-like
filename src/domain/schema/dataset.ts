@@ -1,5 +1,11 @@
 import { z } from "zod";
 import {
+  BarcodeAssociationSchema,
+  BarcodeObservationSchema,
+  ProductIdentifierSchema,
+  ProductSchema,
+} from "./barcodes.ts";
+import {
   CategorySchema,
   DeviceSchema,
   ExpenseSchema,
@@ -30,6 +36,10 @@ export const PortableDatasetSchema = z.object({
   receipts: z.array(ReceiptParentSchema),
   receiptPurchaseLines: z.array(ReceiptPurchaseLineSchema),
   receiptAdjustments: z.array(ReceiptAdjustmentSchema),
+  barcodeObservations: z.array(BarcodeObservationSchema).default([]),
+  barcodeAssociations: z.array(BarcodeAssociationSchema).default([]),
+  productIdentifiers: z.array(ProductIdentifierSchema).default([]),
+  products: z.array(ProductSchema).default([]),
   devices: z.array(DeviceSchema),
   tombstones: z.array(TombstoneSchema),
   retirementMarkers: z.array(RetirementMarkerSchema),
@@ -38,6 +48,94 @@ export const PortableDatasetSchema = z.object({
 }).strict().superRefine(validateDatasetInvariants);
 
 export type PortableDataset = z.infer<typeof PortableDatasetSchema>;
+
+export const DATASET_RECORD_TYPE_TO_GROUP = {
+  project: "projects",
+  category: "categories",
+  expense: "expenses",
+  receipt: "receipts",
+  "receipt-purchase-line": "receiptPurchaseLines",
+  "receipt-adjustment": "receiptAdjustments",
+  "barcode-observation": "barcodeObservations",
+  "barcode-association": "barcodeAssociations",
+  "product-identifier": "productIdentifiers",
+  product: "products",
+  device: "devices",
+  tombstone: "tombstones",
+  "retirement-marker": "retirementMarkers",
+  revision: "revisions",
+} as const;
+
+export type DatasetRecordGroupKey = typeof DATASET_RECORD_TYPE_TO_GROUP[
+  keyof typeof DATASET_RECORD_TYPE_TO_GROUP
+];
+
+/**
+ * Single source of truth for flattening a PortableDataset into its individual
+ * persisted record objects. Used by local storage, causal sync, and backups
+ * to avoid record-type drift.
+ */
+export function datasetRecordValues(dataset: PortableDataset): unknown[] {
+  return [
+    ...dataset.projects,
+    ...dataset.categories,
+    ...dataset.expenses,
+    ...dataset.receipts,
+    ...dataset.receiptPurchaseLines,
+    ...dataset.receiptAdjustments,
+    ...(dataset.barcodeObservations ?? []),
+    ...(dataset.barcodeAssociations ?? []),
+    ...(dataset.productIdentifiers ?? []),
+    ...(dataset.products ?? []),
+    ...dataset.devices,
+    ...dataset.tombstones,
+    ...dataset.retirementMarkers,
+    ...dataset.revisions,
+    dataset.settings,
+  ];
+}
+
+/**
+ * Single source of truth for grouping flat persisted records back into
+ * PortableDataset arrays (excluding schemaVersion, format, and defaults).
+ */
+export function groupRecordValuesIntoDataset<T>(values: readonly T[]): {
+  readonly groups: Record<DatasetRecordGroupKey, T[]>;
+  readonly settings: T | undefined;
+} {
+  const groups: Record<DatasetRecordGroupKey, T[]> = {
+    projects: [],
+    categories: [],
+    expenses: [],
+    receipts: [],
+    receiptPurchaseLines: [],
+    receiptAdjustments: [],
+    barcodeObservations: [],
+    barcodeAssociations: [],
+    productIdentifiers: [],
+    products: [],
+    devices: [],
+    tombstones: [],
+    retirementMarkers: [],
+    revisions: [],
+  };
+  let settings: T | undefined;
+  for (const value of values) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const type = (value as { readonly type?: unknown }).type;
+    if (type === "portable-settings") {
+      settings = value;
+      continue;
+    }
+    if (typeof type === "string" && type in DATASET_RECORD_TYPE_TO_GROUP) {
+      const group = DATASET_RECORD_TYPE_TO_GROUP[
+        type as keyof typeof DATASET_RECORD_TYPE_TO_GROUP
+      ];
+      groups[group].push(value);
+    }
+  }
+  return { groups, settings };
+}
 
 type DatasetLike = Omit<PortableDataset, "schemaVersion" | "format">;
 
@@ -53,6 +151,11 @@ function validateDatasetInvariants(
   dataset: DatasetLike & { schemaVersion?: number; format?: string },
   ctx: z.RefinementCtx,
 ): void {
+  const observations = dataset.barcodeObservations ?? [];
+  const associations = dataset.barcodeAssociations ?? [];
+  const identifiers = dataset.productIdentifiers ?? [];
+  const products = dataset.products ?? [];
+
   const records = [
     ...dataset.projects,
     ...dataset.categories,
@@ -60,6 +163,10 @@ function validateDatasetInvariants(
     ...dataset.receipts,
     ...dataset.receiptPurchaseLines,
     ...dataset.receiptAdjustments,
+    ...observations,
+    ...associations,
+    ...identifiers,
+    ...products,
     ...dataset.devices,
     ...dataset.tombstones,
     ...dataset.retirementMarkers,
@@ -83,6 +190,9 @@ function validateDatasetInvariants(
   const receipts = new Map(
     dataset.receipts.map((receipt) => [receipt.id, receipt]),
   );
+  const expenses = new Map(
+    dataset.expenses.map((expense) => [expense.id, expense]),
+  );
   const purchaseLines = new Map(
     dataset.receiptPurchaseLines.map((line) => [line.id, line] as const),
   );
@@ -93,6 +203,15 @@ function validateDatasetInvariants(
   for (const line of dataset.receiptAdjustments) {
     receiptLines.set(line.id, line);
   }
+  const productsById = new Map(
+    products.map((product) => [product.id, product]),
+  );
+  const identifiersById = new Map(
+    identifiers.map((identifier) => [identifier.id, identifier]),
+  );
+  const observationsById = new Map(
+    observations.map((observation) => [observation.id, observation]),
+  );
 
   const uncategorized = dataset.categories.filter((category) =>
     category.id === UNCATEGORIZED_CATEGORY_ID
@@ -237,6 +356,169 @@ function validateDatasetInvariants(
     }
   });
 
+  const identifierKeys = new Set<string>();
+  identifiers.forEach((identifier, index) => {
+    const key =
+      `${identifier.kind}\u0000${identifier.scope}\u0000${identifier.normalizedValue}`;
+    if (identifierKeys.has(key)) {
+      addIssue(
+        ctx,
+        ["productIdentifiers", index, "normalizedValue"],
+        "duplicates an existing product identifier with the same kind, scope, and value",
+      );
+    } else {
+      identifierKeys.add(key);
+    }
+    if (
+      identifier.productId !== undefined &&
+      !productsById.has(identifier.productId)
+    ) {
+      addIssue(
+        ctx,
+        ["productIdentifiers", index, "productId"],
+        "references an unknown product",
+      );
+    }
+  });
+
+  observations.forEach((observation, index) => {
+    if (!projects.has(observation.projectId)) {
+      addIssue(
+        ctx,
+        ["barcodeObservations", index, "projectId"],
+        "references an unknown project",
+      );
+    }
+    if (!identifiersById.has(observation.identifierId)) {
+      addIssue(
+        ctx,
+        ["barcodeObservations", index, "identifierId"],
+        "references an unknown product identifier",
+      );
+    }
+    if (observation.ownerType === "receipt") {
+      const receipt = receipts.get(observation.ownerId);
+      if (!receipt) {
+        addIssue(
+          ctx,
+          ["barcodeObservations", index, "ownerId"],
+          "references an unknown receipt",
+        );
+      } else if (receipt.projectId !== observation.projectId) {
+        addIssue(
+          ctx,
+          ["barcodeObservations", index, "projectId"],
+          "must match the owning receipt project",
+        );
+      }
+    } else {
+      const expense = expenses.get(observation.ownerId);
+      if (!expense) {
+        addIssue(
+          ctx,
+          ["barcodeObservations", index, "ownerId"],
+          "references an unknown expense",
+        );
+      } else {
+        if (expense.source !== "manual") {
+          addIssue(
+            ctx,
+            ["barcodeObservations", index, "ownerId"],
+            "expense barcode observations must belong to a standalone manual expense",
+          );
+        }
+        if (expense.projectId !== observation.projectId) {
+          addIssue(
+            ctx,
+            ["barcodeObservations", index, "projectId"],
+            "must match the owning expense project",
+          );
+        }
+      }
+    }
+  });
+
+  const associationPairs = new Set<string>();
+  associations.forEach((association, index) => {
+    const pairKey = `${association.observationId}\u0000${association.targetId}`;
+    if (associationPairs.has(pairKey)) {
+      addIssue(
+        ctx,
+        ["barcodeAssociations", index, "observationId"],
+        "duplicates an existing observation-to-line association",
+      );
+    } else {
+      associationPairs.add(pairKey);
+    }
+    const receipt = receipts.get(association.receiptId);
+    if (!receipt) {
+      addIssue(
+        ctx,
+        ["barcodeAssociations", index, "receiptId"],
+        "references an unknown receipt",
+      );
+    } else if (receipt.projectId !== association.projectId) {
+      addIssue(
+        ctx,
+        ["barcodeAssociations", index, "projectId"],
+        "must match the receipt project",
+      );
+    }
+    const observation = observationsById.get(association.observationId);
+    if (!observation) {
+      addIssue(
+        ctx,
+        ["barcodeAssociations", index, "observationId"],
+        "references an unknown barcode observation",
+      );
+    } else if (
+      observation.ownerType !== "receipt" ||
+      observation.ownerId !== association.receiptId
+    ) {
+      addIssue(
+        ctx,
+        ["barcodeAssociations", index, "observationId"],
+        "must reference an observation owned by the same receipt",
+      );
+    } else if (observation.projectId !== association.projectId) {
+      addIssue(
+        ctx,
+        ["barcodeAssociations", index, "projectId"],
+        "must match the observation project",
+      );
+    }
+    const targetLine = receiptLines.get(association.targetId);
+    if (!targetLine) {
+      addIssue(
+        ctx,
+        ["barcodeAssociations", index, "targetId"],
+        "references an unknown receipt line",
+      );
+    } else {
+      if (targetLine.type !== association.targetType) {
+        addIssue(
+          ctx,
+          ["barcodeAssociations", index, "targetType"],
+          "must match the referenced receipt line type",
+        );
+      }
+      if (targetLine.receiptId !== association.receiptId) {
+        addIssue(
+          ctx,
+          ["barcodeAssociations", index, "targetId"],
+          "must reference a line on the same receipt",
+        );
+      }
+      if (targetLine.projectId !== association.projectId) {
+        addIssue(
+          ctx,
+          ["barcodeAssociations", index, "projectId"],
+          "must match the referenced receipt line project",
+        );
+      }
+    }
+  });
+
   dataset.tombstones.forEach((tombstone, index) => {
     if (
       tombstone.targetType === "category" && tombstone.replacementCategoryId &&
@@ -289,6 +571,10 @@ export function canonicalizeDataset(dataset: PortableDataset): PortableDataset {
     receipts: sortRecords(dataset.receipts),
     receiptPurchaseLines: sortRecords(dataset.receiptPurchaseLines),
     receiptAdjustments: sortRecords(dataset.receiptAdjustments),
+    barcodeObservations: sortRecords(dataset.barcodeObservations ?? []),
+    barcodeAssociations: sortRecords(dataset.barcodeAssociations ?? []),
+    productIdentifiers: sortRecords(dataset.productIdentifiers ?? []),
+    products: sortRecords(dataset.products ?? []),
     devices: sortRecords(dataset.devices),
     tombstones: sortRecords(dataset.tombstones),
     retirementMarkers: sortRecords(dataset.retirementMarkers),

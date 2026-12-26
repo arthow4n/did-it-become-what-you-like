@@ -1,5 +1,8 @@
 import {
+  type BarcodeObservation,
+  BarcodeObservationSchema,
   CURRENT_SCHEMA_VERSION,
+  type ProductIdentifier,
   type ReceiptAdjustment,
   ReceiptAdjustmentSchema,
   ReceiptParentSchema,
@@ -7,6 +10,7 @@ import {
   ReceiptPurchaseLineSchema,
   UNCATEGORIZED_CATEGORY_ID,
 } from "../schema/index.ts";
+import { buildProductIdentifier } from "../barcodes/normalize.ts";
 import type { OrganizationStore } from "../organization.ts";
 import {
   type ReceiptCommitRequest,
@@ -27,15 +31,15 @@ export type ReceiptCommitService = {
 };
 
 /**
- * Commit the parent and all selected lines in one repository transaction. The
- * repository transaction is deliberately allowed to abort; no compensating
- * writes can leave a partial receipt behind.
+ * Commit the parent, selected lines, and any receipt-owned barcode observations
+ * (plus deterministic product identifiers) in one repository transaction.
  */
 export function createReceiptCommitService(
   store: OrganizationStore,
   options: ReceiptServiceOptions = {},
 ): ReceiptCommitService {
   const nextId = options.nextId ?? defaultReceiptId;
+  const now = options.now ?? (() => new Date().toISOString());
   return {
     async commit(request): Promise<ReceiptCommitResult> {
       const review = validateReceiptReviewDraft(request.review);
@@ -72,11 +76,13 @@ export function createReceiptCommitService(
         if (parsed.ids.has(receiptId) || parsed.tombstonedIds.has(receiptId)) {
           throw new ReceiptDomainError("conflict");
         }
+        const { barcodeObservations: draftObservations, ...parentFields } =
+          review.parent;
         const receipt = ReceiptParentSchema.parse({
           schemaVersion: CURRENT_SCHEMA_VERSION,
           type: "receipt",
           id: receiptId,
-          ...review.parent,
+          ...parentFields,
         });
         const used = new Set([...parsed.ids, receiptId]);
         const purchaseLines: ReceiptPurchaseLine[] = [];
@@ -108,7 +114,6 @@ export function createReceiptCommitService(
                 ? {}
                 : { unitPrice: line.unitPrice }),
               lineTotal: ensureOutflowSign(line.lineTotal),
-              ...(line.barcodes?.length ? { barcodes: line.barcodes } : {}),
             }));
           } else {
             if (
@@ -135,6 +140,44 @@ export function createReceiptCommitService(
             }));
           }
         }
+
+        const committedAt = now();
+        const barcodeObservations: BarcodeObservation[] = [];
+        const identifiersToPut: ProductIdentifier[] = [];
+        const knownIdentifierIds = new Set(
+          parsed.productIdentifiers.map((identifier) => identifier.id),
+        );
+        for (const draftObs of draftObservations ?? []) {
+          const obsId = draftObs.id ?? nextId("barcode-observation");
+          if (used.has(obsId) || parsed.tombstonedIds.has(obsId)) {
+            throw new ReceiptDomainError("conflict");
+          }
+          used.add(obsId);
+          const identifier = buildProductIdentifier({
+            rawValue: draftObs.rawValue,
+            symbology: draftObs.symbology,
+            merchant: receipt.merchant,
+          });
+          if (!knownIdentifierIds.has(identifier.id)) {
+            knownIdentifierIds.add(identifier.id);
+            identifiersToPut.push(identifier);
+          }
+          barcodeObservations.push(BarcodeObservationSchema.parse({
+            schemaVersion: CURRENT_SCHEMA_VERSION,
+            type: "barcode-observation",
+            id: obsId,
+            projectId: project.id,
+            ownerType: "receipt",
+            ownerId: receipt.id,
+            rawValue: draftObs.rawValue,
+            symbology: draftObs.symbology,
+            identifierId: identifier.id,
+            captureOrigin: draftObs.captureOrigin,
+            capturedAt: draftObs.capturedAt ?? committedAt,
+            ...(draftObs.note === undefined ? {} : { note: draftObs.note }),
+          }));
+        }
+
         await transaction.put(
           "records",
           receipt.id,
@@ -154,7 +197,26 @@ export function createReceiptCommitService(
             asOrganizationJsonValue(line),
           );
         }
-        return { receipt, purchaseLines, adjustments };
+        for (const identifier of identifiersToPut) {
+          await transaction.put(
+            "records",
+            identifier.id,
+            asOrganizationJsonValue(identifier),
+          );
+        }
+        for (const obs of barcodeObservations) {
+          await transaction.put(
+            "records",
+            obs.id,
+            asOrganizationJsonValue(obs),
+          );
+        }
+        return {
+          receipt,
+          purchaseLines,
+          adjustments,
+          ...(barcodeObservations.length > 0 ? { barcodeObservations } : {}),
+        };
       });
     },
   };

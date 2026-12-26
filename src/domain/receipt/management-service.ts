@@ -1,10 +1,13 @@
 import {
+  type BarcodeObservation,
+  BarcodeObservationSchema,
   CalendarDateSchema,
   type CanonicalDecimal,
   canonicalDecimal,
   CURRENT_SCHEMA_VERSION,
   type Expense,
   ExpenseSchema,
+  type ProductIdentifier,
   type ReceiptAdjustment,
   ReceiptAdjustmentSchema,
   type ReceiptLine,
@@ -18,6 +21,7 @@ import {
   TombstoneSchema,
   UNCATEGORIZED_CATEGORY_ID,
 } from "../schema/index.ts";
+import { buildProductIdentifier } from "../barcodes/normalize.ts";
 
 import type {
   OrganizationStore,
@@ -30,6 +34,7 @@ import {
   type ReceiptLineChanges,
   type ReceiptMetadataChanges,
   type ReceiptMutationResult,
+  type ReceiptProductSummary,
   type ReceiptServiceOptions,
 } from "./types.ts";
 import {
@@ -119,7 +124,50 @@ function aggregateFromRecords(
       throw new ReceiptDomainError("corrupt-data");
     }
   }
-  return { receipt, purchaseLines, adjustments, derivedExpenses };
+  const barcodeObservations = records.barcodeObservations.filter((obs) =>
+    obs.ownerType === "receipt" && obs.ownerId === receiptId
+  );
+  const barcodeAssociations = records.barcodeAssociations.filter((assoc) =>
+    assoc.receiptId === receiptId
+  );
+  const identifiersById = new Map(
+    records.productIdentifiers.map((identifier) => [identifier.id, identifier]),
+  );
+  const productsById = new Map(
+    records.products.map((product) => [product.id, product]),
+  );
+  const productSummaries: Record<string, ReceiptProductSummary> = {};
+  for (const obs of barcodeObservations) {
+    const identifier = identifiersById.get(obs.identifierId);
+    const product = identifier?.productId
+      ? productsById.get(identifier.productId)
+      : undefined;
+    if (!product) continue;
+    productSummaries[obs.id] = {
+      productId: product.id,
+      ...(product.name === undefined ? {} : { name: product.name }),
+      ...(product.brand === undefined ? {} : { brand: product.brand }),
+      ...(product.variant === undefined ? {} : { variant: product.variant }),
+      ...(product.package?.rawText !== undefined
+        ? { packageText: product.package.rawText }
+        : product.package?.netContent !== undefined
+        ? {
+          packageText: `${product.package.netContent}${
+            product.package.unit ? ` ${product.package.unit}` : ""
+          }`,
+        }
+        : {}),
+    };
+  }
+  return {
+    receipt,
+    purchaseLines,
+    adjustments,
+    derivedExpenses,
+    barcodeObservations,
+    barcodeAssociations,
+    productSummaries,
+  };
 }
 
 function draftLinesForAggregate(
@@ -189,7 +237,7 @@ function parentWithChanges(
     "date",
     "time",
     "printedTotal",
-    "barcodes",
+    "barcodeObservations",
   ]);
   if (Object.keys(changes).some((key) => !allowed.has(key))) {
     throw new ReceiptDomainError(
@@ -226,10 +274,6 @@ function parentWithChanges(
         throw new ReceiptDomainError("invalid", "Enter a valid receipt time.");
       }
     }
-  }
-  if (changes.barcodes !== undefined) {
-    if (changes.barcodes.length === 0) delete next.barcodes;
-    else next.barcodes = changes.barcodes;
   }
   if (changes.printedTotal !== undefined) {
     const printedTotal = canonicalValue(
@@ -399,6 +443,14 @@ function recordsForDeletion(
       type: "expense" as const,
       id: expense.id,
     })),
+    ...aggregate.barcodeObservations.map((obs) => ({
+      type: "barcode-observation" as const,
+      id: obs.id,
+    })),
+    ...aggregate.barcodeAssociations.map((assoc) => ({
+      type: "barcode-association" as const,
+      id: assoc.id,
+    })),
   ];
 }
 
@@ -449,6 +501,131 @@ export function createReceiptManagementService(
           receipt.id,
           asOrganizationJsonValue(receipt),
         );
+        if (changes.barcodeObservations !== undefined) {
+          const existingById = new Map(
+            aggregate.barcodeObservations.map((obs) => [obs.id, obs]),
+          );
+          const keptIds = new Set<string>();
+          const knownIdentifierIds = new Set(
+            records.productIdentifiers.map((identifier) => identifier.id),
+          );
+          const identifiersToPut: ProductIdentifier[] = [];
+          const observationsToPut: BarcodeObservation[] = [];
+          const timestamp = now();
+          for (const draftObs of changes.barcodeObservations) {
+            const existing = draftObs.id
+              ? existingById.get(draftObs.id)
+              : undefined;
+            if (existing) {
+              keptIds.add(existing.id);
+              const rawChanged = existing.rawValue !== draftObs.rawValue ||
+                existing.symbology !== draftObs.symbology;
+              const identifier = rawChanged
+                ? buildProductIdentifier({
+                  rawValue: draftObs.rawValue,
+                  symbology: draftObs.symbology,
+                  merchant: receipt.merchant,
+                })
+                : undefined;
+              if (identifier && !knownIdentifierIds.has(identifier.id)) {
+                knownIdentifierIds.add(identifier.id);
+                identifiersToPut.push(identifier);
+              }
+              const noteChanged = (existing.note ?? undefined) !==
+                (draftObs.note ?? undefined);
+              if (rawChanged || noteChanged) {
+                observationsToPut.push(BarcodeObservationSchema.parse({
+                  ...existing,
+                  rawValue: draftObs.rawValue,
+                  symbology: draftObs.symbology,
+                  identifierId: identifier?.id ?? existing.identifierId,
+                  ...(draftObs.note === undefined
+                    ? {}
+                    : { note: draftObs.note }),
+                }));
+              }
+              continue;
+            }
+            const obsId = draftObs.id ?? nextId("barcode-observation");
+            if (
+              records.ids.has(obsId) ||
+              records.tombstonedIds.has(obsId) ||
+              keptIds.has(obsId)
+            ) {
+              throw new ReceiptDomainError("conflict");
+            }
+            keptIds.add(obsId);
+            const identifier = buildProductIdentifier({
+              rawValue: draftObs.rawValue,
+              symbology: draftObs.symbology,
+              merchant: receipt.merchant,
+            });
+            if (!knownIdentifierIds.has(identifier.id)) {
+              knownIdentifierIds.add(identifier.id);
+              identifiersToPut.push(identifier);
+            }
+            observationsToPut.push(BarcodeObservationSchema.parse({
+              schemaVersion: CURRENT_SCHEMA_VERSION,
+              type: "barcode-observation",
+              id: obsId,
+              projectId: receipt.projectId,
+              ownerType: "receipt",
+              ownerId: receipt.id,
+              rawValue: draftObs.rawValue,
+              symbology: draftObs.symbology,
+              identifierId: identifier.id,
+              captureOrigin: draftObs.captureOrigin,
+              capturedAt: draftObs.capturedAt ?? timestamp,
+              ...(draftObs.note === undefined ? {} : { note: draftObs.note }),
+            }));
+          }
+
+          const removedObservations = aggregate.barcodeObservations.filter(
+            (obs) => !keptIds.has(obs.id),
+          );
+          const removedObsIds = new Set(
+            removedObservations.map((obs) => obs.id),
+          );
+          const removedAssociations = aggregate.barcodeAssociations.filter(
+            (assoc) => removedObsIds.has(assoc.observationId),
+          );
+          const toDelete = [
+            ...removedObservations.map((obs) => ({
+              type: "barcode-observation" as const,
+              id: obs.id,
+            })),
+            ...removedAssociations.map((assoc) => ({
+              type: "barcode-association" as const,
+              id: assoc.id,
+            })),
+          ];
+          if (toDelete.length > 0) {
+            ensureTombstoneIdsAvailable(records, toDelete);
+            for (const target of toDelete) {
+              await deleteReceiptRecord(
+                transaction,
+                target.type,
+                target.id,
+                timestamp,
+                deviceId,
+              );
+            }
+          }
+          for (const identifier of identifiersToPut) {
+            await transaction.put(
+              "records",
+              identifier.id,
+              asOrganizationJsonValue(identifier),
+            );
+          }
+          for (const obs of observationsToPut) {
+            await transaction.put(
+              "records",
+              obs.id,
+              asOrganizationJsonValue(obs),
+            );
+          }
+        }
         const lines = new Map<StableId, ReceiptLine>([
           ...aggregate.purchaseLines.map((line) => [line.id, line] as const),
           ...aggregate.adjustments.map((line) => [line.id, line] as const),
@@ -528,10 +705,6 @@ export function createReceiptManagementService(
                 changes.unitPrice,
                 "Enter a valid unit price.",
               );
-            }
-            if (changes.barcodes !== undefined) {
-              if (changes.barcodes.length === 0) delete nextLine.barcodes;
-              else nextLine.barcodes = changes.barcodes;
             }
             updated = ReceiptPurchaseLineSchema.parse(nextLine);
           } else {
@@ -651,9 +824,6 @@ export function createReceiptManagementService(
               description: changes.description,
               ...(quantity === undefined ? {} : { quantity }),
               ...(unitPrice === undefined ? {} : { unitPrice }),
-              ...(changes.barcodes?.length
-                ? { barcodes: changes.barcodes }
-                : {}),
               lineTotal: ensureOutflowSign(
                 canonicalValue(changes.lineTotal, "Enter a valid line total."),
               ),
@@ -758,6 +928,9 @@ export function createReceiptManagementService(
         const targetType = purchase
           ? "receipt-purchase-line" as const
           : "receipt-adjustment" as const;
+        const obsoleteAssociations = aggregate.barcodeAssociations.filter(
+          (assoc) => assoc.targetId === lineId,
+        );
         const recordsToDelete = [
           { type: targetType, id: lineId },
           ...aggregate.derivedExpenses
@@ -765,6 +938,10 @@ export function createReceiptManagementService(
               lineForExpense(expense, aggregate)?.id === lineId
             )
             .map((expense) => ({ type: "expense" as const, id: expense.id })),
+          ...obsoleteAssociations.map((assoc) => ({
+            type: "barcode-association" as const,
+            id: assoc.id,
+          })),
         ];
         ensureTombstoneIdsAvailable(records, recordsToDelete);
         await deleteReceiptRecord(
@@ -784,6 +961,15 @@ export function createReceiptManagementService(
               deviceId,
             );
           }
+        }
+        for (const assoc of obsoleteAssociations) {
+          await deleteReceiptRecord(
+            transaction,
+            "barcode-association",
+            assoc.id,
+            deletedAt,
+            deviceId,
+          );
         }
         if (purchase) {
           for (

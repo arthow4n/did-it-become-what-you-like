@@ -62,6 +62,9 @@ const aggregate: ReceiptAggregate = {
     lineId: purchaseId,
   }],
   derivedExpenses: [],
+  barcodeObservations: [],
+  barcodeAssociations: [],
+  productSummaries: {},
 };
 
 function createService(

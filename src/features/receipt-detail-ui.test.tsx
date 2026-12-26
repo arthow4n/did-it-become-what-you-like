@@ -72,6 +72,9 @@ const aggregate: ReceiptAggregate = {
     lineId: "line-coffee",
   }],
   derivedExpenses: [],
+  barcodeObservations: [],
+  barcodeAssociations: [],
+  productSummaries: {},
 };
 
 function createService(options?: {

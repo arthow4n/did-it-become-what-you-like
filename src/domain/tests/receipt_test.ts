@@ -485,7 +485,6 @@ test(
       quantity: "2.00",
       unitPrice: "3.50",
       lineTotal: "7",
-      barcodes: ["036000291452", "0036000291452"],
     });
     assertEquals(edited.purchaseLines[0]?.id, savedPurchase.id);
     assertEquals(edited.purchaseLines[0]?.description, "Tea");
@@ -494,30 +493,40 @@ test(
     assertEquals(edited.derivedExpenses[0]?.description, "Tea");
     assertEquals(edited.derivedExpenses[0]?.amount, "-7");
     assertEquals(edited.derivedExpenses[0]?.categoryId, "category-food");
-    assertEquals(edited.purchaseLines[0]?.barcodes, ["00036000291452"]);
-    assertEquals(edited.receipt.barcodes, undefined);
 
-    const otherEdit = {
-      type: "purchase" as const,
-      description: "Black tea",
-      categoryId: "category-food",
-      lineTotal: "7",
-    };
-    const kept = await service.updateLine(
-      savedReceipt.id,
-      savedPurchase.id,
-      otherEdit,
+    const withBarcodes = await service.updateMetadata(savedReceipt.id, {
+      date: "2026-08-30",
+      merchant: "New shop",
+      printedTotal: "-9.00",
+      barcodeObservations: [
+        {
+          rawValue: "036000291452",
+          symbology: "upc_a",
+          captureOrigin: "camera",
+        },
+        {
+          rawValue: "0036000291452",
+          symbology: "ean_13",
+          captureOrigin: "camera",
+        },
+      ],
+    });
+    assertEquals(
+      withBarcodes.barcodeObservations.map((o) => o.rawValue),
+      ["036000291452", "0036000291452"],
     );
-    assertEquals(kept.purchaseLines[0]?.barcodes, ["00036000291452"]);
-    const removed = await service.updateLine(
-      savedReceipt.id,
-      savedPurchase.id,
-      {
-        ...otherEdit,
-        barcodes: [],
-      },
+    assertEquals(
+      new Set(withBarcodes.barcodeObservations.map((o) => o.identifierId)).size,
+      1,
     );
-    assertEquals(removed.purchaseLines[0]?.barcodes, undefined);
+
+    const removedBarcodes = await service.updateMetadata(savedReceipt.id, {
+      date: "2026-08-30",
+      merchant: "New shop",
+      printedTotal: "-9.00",
+      barcodeObservations: [],
+    });
+    assertEquals(removedBarcodes.barcodeObservations, []);
 
     const adjustment = await service.updateLine(
       savedReceipt.id,

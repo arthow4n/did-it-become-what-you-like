@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { BarcodesSchema } from "./barcodes.ts";
 import {
   CalendarDateSchema,
   CanonicalDecimalSchema,
@@ -88,7 +87,6 @@ export const ExpenseSchema = z.object({
   merchant: OptionalTextSchema,
   description: z.string().trim().max(500),
   source: ExpenseSourceSchema,
-  barcodes: BarcodesSchema.optional(),
   receiptId: StableIdSchema.optional(),
   receiptLineId: StableIdSchema.optional(),
 }).strict().superRefine((expense, ctx) => {
@@ -117,7 +115,6 @@ export const ReceiptParentSchema = z.object({
   merchant: OptionalTextSchema,
   currency: CurrencyCodeSchema,
   printedTotal: CanonicalDecimalSchema,
-  barcodes: BarcodesSchema.optional(),
 }).strict();
 export type ReceiptParent = z.infer<typeof ReceiptParentSchema>;
 
@@ -130,7 +127,6 @@ export const ReceiptPurchaseLineSchema = z.object({
   quantity: CanonicalDecimalSchema.optional(),
   unitPrice: CanonicalDecimalSchema.optional(),
   lineTotal: CanonicalDecimalSchema,
-  barcodes: BarcodesSchema.optional(),
 }).strict();
 export type ReceiptPurchaseLine = z.infer<typeof ReceiptPurchaseLineSchema>;
 
@@ -166,6 +162,10 @@ export const RecordTypeSchema = z.enum([
   "receipt",
   "receipt-purchase-line",
   "receipt-adjustment",
+  "barcode-observation",
+  "barcode-association",
+  "product-identifier",
+  "product",
   "device",
   "portable-settings",
 ]);

@@ -12,6 +12,7 @@ import {
   type ManualExpenseOpenRequest,
   type ManualExpenseValidationErrors,
 } from "../../actors/manual-expense.ts";
+import { loadExpenseObservations } from "../../actors/manual-expense/operations.ts";
 import type { LocalPort } from "../../adapters/ports/local.ts";
 import { type Expense, UNCATEGORIZED_CATEGORY_ID } from "../../domain/index.ts";
 import {
@@ -256,6 +257,29 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
     }
   }, [machineKey, effectiveRequest, send, snapshot]);
   useEffect(() => {
+    const expenseId = effectiveRequest?.expense?.id;
+    if (!expenseId) return;
+    let cancelled = false;
+    void loadExpenseObservations(repository, expenseId).then(
+      ({ observations, productLabels }) => {
+        if (!cancelled) {
+          send({
+            type: "expense.observations-loaded",
+            expenseId,
+            observations,
+            productLabels,
+          });
+        }
+      },
+      () => {
+        // Leave editing usable even if background barcode lookup fails.
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [repository, effectiveRequest?.expense?.id, send]);
+  useEffect(() => {
     const savedExpense = snapshot.context.result?.expense;
     const completedSave = savedExpense !== undefined &&
       snapshot.matches("saved");
@@ -290,7 +314,11 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   }, [send, snapshot, notifyLocalMutation]);
   const dirty = useSelector(actor, (value) =>
     value.hasTag("dirty") &&
-    isDraftModified(value.context.draft, value.context.originalExpense));
+    isDraftModified(
+      value.context.draft,
+      value.context.originalExpense,
+      value.context.originalObservations,
+    ));
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
   useEffect(() => {

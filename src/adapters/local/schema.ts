@@ -19,6 +19,8 @@ import {
   type LocalPort,
 } from "../ports/local.ts";
 import {
+  datasetRecordValues,
+  groupRecordValuesIntoDataset,
   parseCurrentDataset,
   type PortableDataset,
 } from "../../domain/index.ts";
@@ -606,49 +608,9 @@ export function documentFromEntries(
 export function localDatasetFromEntries(
   entries: readonly StoredEntry[],
 ): PortableDataset {
-  const groups: Record<string, unknown[]> = {
-    projects: [],
-    categories: [],
-    expenses: [],
-    receipts: [],
-    receiptPurchaseLines: [],
-    receiptAdjustments: [],
-    devices: [],
-    tombstones: [],
-    retirementMarkers: [],
-    revisions: [],
-  };
-  let settings: unknown;
-  for (const entry of entries) {
-    const object = toJsonObject(entry.value);
-    const type = object?.type;
-    if (type === "portable-settings") {
-      settings = entry.value;
-      continue;
-    }
-    const group = type === "project"
-      ? "projects"
-      : type === "category"
-      ? "categories"
-      : type === "expense"
-      ? "expenses"
-      : type === "receipt"
-      ? "receipts"
-      : type === "receipt-purchase-line"
-      ? "receiptPurchaseLines"
-      : type === "receipt-adjustment"
-      ? "receiptAdjustments"
-      : type === "device"
-      ? "devices"
-      : type === "tombstone"
-      ? "tombstones"
-      : type === "retirement-marker"
-      ? "retirementMarkers"
-      : type === "revision"
-      ? "revisions"
-      : undefined;
-    if (group && group in groups) groups[group].push(entry.value);
-  }
+  const { groups, settings } = groupRecordValuesIntoDataset(
+    entries.map((entry) => entry.value),
+  );
   if (settings === undefined) {
     throw adapterError("corrupt-data", "local.dataset.export");
   }
@@ -665,19 +627,7 @@ export function localDatasetFromEntries(
 }
 
 export function datasetRecords(dataset: PortableDataset): StoredEntry[] {
-  const values: JsonValue[] = [
-    ...dataset.projects,
-    ...dataset.categories,
-    ...dataset.expenses,
-    ...dataset.receipts,
-    ...dataset.receiptPurchaseLines,
-    ...dataset.receiptAdjustments,
-    ...dataset.devices,
-    ...dataset.tombstones,
-    ...dataset.retirementMarkers,
-    ...dataset.revisions,
-    dataset.settings,
-  ] as JsonValue[];
+  const values = datasetRecordValues(dataset) as JsonValue[];
   return values.map((value) => {
     const object = toJsonObject(value);
     const key = typeof object?.id === "string" ? object.id : undefined;

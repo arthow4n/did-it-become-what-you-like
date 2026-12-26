@@ -1,30 +1,43 @@
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
+import type { BarcodeObservationDraft } from "../../domain/index.ts";
 import { withComponentHarness } from "../../test-support/component-harness.tsx";
 import { BarcodeField } from "./barcode-field.tsx";
 
 function ControlledField(
-  { onChange }: { onChange: (codes: string[]) => void },
+  {
+    onChange,
+    productLabels,
+  }: {
+    onChange: (observations: BarcodeObservationDraft[]) => void;
+    productLabels?: Readonly<Record<string, string>>;
+  },
 ) {
-  const [barcodes, setBarcodes] = useState<string[]>([]);
+  const [observations, setObservations] = useState<BarcodeObservationDraft[]>(
+    [],
+  );
   return (
     <BarcodeField
-      barcodes={barcodes}
-      onChange={(codes) => {
-        setBarcodes(codes);
-        onChange(codes);
+      observations={observations}
+      productLabels={productLabels}
+      onChange={(next) => {
+        setObservations(next);
+        onChange(next);
       }}
     />
   );
 }
 
-test("manual entry normalizes duplicates, never submits the parent, and supports removal", async () => {
+test("manual entry preserves leading zeroes, allows repeated observations, never submits the parent, and supports removal", async () => {
   await withComponentHarness(({ render, fireEvent }) => {
     const onChange = vi.fn();
     const onSubmit = vi.fn();
     const view = render(
       <form onSubmit={onSubmit}>
-        <ControlledField onChange={onChange} />
+        <ControlledField
+          onChange={onChange}
+          productLabels={{ "036000291452": "Kleenex Tissues" }}
+        />
       </form>,
     );
     expect(view.queryByRole("dialog")).toBeNull();
@@ -34,24 +47,40 @@ test("manual entry normalizes duplicates, never submits the parent, and supports
     fireEvent.change(entry, { target: { value: " 036000291452 " } });
     expect(fireEvent.keyDown(entry, { key: "Enter" })).toBe(false);
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(onChange).toHaveBeenLastCalledWith(["00036000291452"]);
+    expect(onChange.mock.calls[0]?.[0]).toMatchObject([
+      {
+        rawValue: "036000291452",
+        symbology: "unknown",
+        captureOrigin: "manual",
+      },
+    ]);
+    expect(view.getByText("036000291452 · Kleenex Tissues")).toBeTruthy();
+
+    // Repeated manual entry is retained as a separate observation with its own raw value.
     fireEvent.change(entry, { target: { value: "0036000291452" } });
     fireEvent.click(view.getByRole("button", { name: "Add barcode" }));
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(view.getByRole("status").textContent).toContain(
-      "That barcode is already added.",
-    );
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(
+      onChange.mock.calls[1]?.[0].map((o: BarcodeObservationDraft) =>
+        o.rawValue
+      ),
+    ).toEqual(["036000291452", "0036000291452"]);
+
     fireEvent.click(
-      view.getByRole("button", { name: "Remove barcode 00036000291452" }),
+      view.getByRole("button", { name: "Remove barcode 036000291452" }),
     );
-    expect(onChange).toHaveBeenLastCalledWith([]);
+    expect(
+      onChange.mock.calls[2]?.[0].map((o: BarcodeObservationDraft) =>
+        o.rawValue
+      ),
+    ).toEqual(["0036000291452"]);
     fireEvent.click(view.getByRole("button", { name: "Done" }));
     expect(view.queryByRole("textbox", { name: "Enter barcode" })).toBeNull();
     view.unmount();
   });
 });
 
-test("camera continuously adds new codes, ignores duplicates and QR, and closes its stream", async () => {
+test("camera continuously adds new codes verbatim including QR, suppresses same-frame duplicates, and closes its stream", async () => {
   await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
     const stop = vi.fn();
     const stream = new window.MediaStream();
@@ -99,9 +128,44 @@ test("camera continuously adds new codes, ignores duplicates and QR, and closes 
         audio: false,
         video: { facingMode: { ideal: "environment" } },
       });
-      expect(onChange.mock.calls).toEqual([
-        [["00036000291452"]],
-        [["00036000291452", "TEST-B"]],
+      expect(
+        onChange.mock.calls.map((call) =>
+          (call[0] as BarcodeObservationDraft[]).map((o) => ({
+            rawValue: o.rawValue,
+            symbology: o.symbology,
+            captureOrigin: o.captureOrigin,
+          }))
+        ),
+      ).toEqual([
+        [
+          {
+            rawValue: "036000291452",
+            symbology: "upc_a",
+            captureOrigin: "camera",
+          },
+          {
+            rawValue: "https://example.test/",
+            symbology: "qr_code",
+            captureOrigin: "camera",
+          },
+        ],
+        [
+          {
+            rawValue: "036000291452",
+            symbology: "upc_a",
+            captureOrigin: "camera",
+          },
+          {
+            rawValue: "https://example.test/",
+            symbology: "qr_code",
+            captureOrigin: "camera",
+          },
+          {
+            rawValue: "TEST-B",
+            symbology: "code_128",
+            captureOrigin: "camera",
+          },
+        ],
       ]);
       fireEvent.click(view.getByRole("button", { name: "Done" }));
       expect(stop).toHaveBeenCalledOnce();
@@ -167,7 +231,13 @@ test("keeps manual entry available when the browser lacks a scanner", async () =
       const field = view.getByRole("textbox", { name: "Enter barcode" });
       fireEvent.change(field, { target: { value: "FALLBACK-TEST" } });
       fireEvent.click(view.getByRole("button", { name: "Add barcode" }));
-      expect(onChange).toHaveBeenLastCalledWith(["FALLBACK-TEST"]);
+      expect(onChange.mock.calls[0]?.[0]).toMatchObject([
+        {
+          rawValue: "FALLBACK-TEST",
+          symbology: "unknown",
+          captureOrigin: "manual",
+        },
+      ]);
       view.unmount();
     } finally {
       vi.unstubAllGlobals();

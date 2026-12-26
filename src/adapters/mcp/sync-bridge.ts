@@ -157,8 +157,14 @@ export async function reconcileMcpInboxOnSync(input: {
   ]);
   const plan = planMcpInboxIngestion(dataset, generation, pendingOps, now());
 
-  if (plan.recordsToPut.length > 0 || plan.activityEntries.length > 0) {
+  const hasRecordMutations = plan.recordsToPut.length > 0 ||
+    plan.recordsToDelete.length > 0;
+
+  if (hasRecordMutations || plan.activityEntries.length > 0) {
     await input.local.transaction("readwrite", async (transaction) => {
+      for (const item of plan.recordsToDelete) {
+        await transaction.delete("records", item.key, opOptions);
+      }
       for (const item of plan.recordsToPut) {
         await transaction.put(
           "records",
@@ -193,7 +199,7 @@ export async function reconcileMcpInboxOnSync(input: {
   }
 
   let snapshotPublished = false;
-  if (plan.recordsToPut.length === 0 && inbox.hasMcpKey) {
+  if (!hasRecordMutations && inbox.hasMcpKey) {
     const snapshotResult = await publishMcpSnapshotIfChanged(
       input.local,
       input.drive,
@@ -207,7 +213,7 @@ export async function reconcileMcpInboxOnSync(input: {
     entries: plan.activityEntries,
     skippedWarnings: plan.skippedWarnings,
     ...(ackError === undefined ? {} : { ackError }),
-    shouldFollowUpSync: plan.recordsToPut.length > 0,
+    shouldFollowUpSync: hasRecordMutations,
     snapshotPublished,
   };
 }

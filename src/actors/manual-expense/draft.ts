@@ -1,5 +1,7 @@
 import {
-  BarcodesSchema,
+  type BarcodeObservation,
+  type BarcodeObservationDraft,
+  BarcodeObservationDraftsSchema,
   CalendarDateSchema,
   canonicalDecimal,
   CurrencyCodeSchema,
@@ -100,8 +102,12 @@ export function basicValidation(
   if ((normalized.merchant?.length ?? 0) > 500) {
     errors.merchant = "Merchant is too long.";
   }
-  if (!BarcodesSchema.optional().safeParse(normalized.barcodes).success) {
-    errors.barcodes = "Correct the invalid barcodes.";
+  if (
+    !BarcodeObservationDraftsSchema.optional().safeParse(
+      normalized.barcodeObservations,
+    ).success
+  ) {
+    errors.barcodeObservations = "Correct the invalid barcodes.";
   }
   if (normalized.description.length > 500) {
     errors.description = "Description is too long.";
@@ -147,9 +153,26 @@ export function validateManualExpenseDraft(
   };
 }
 
-export function draftFromExpense(expense: Expense): ManualExpenseDraft {
+export function observationDraftsFromRecords(
+  observations: readonly BarcodeObservation[],
+): BarcodeObservationDraft[] {
+  return observations.map((obs) => ({
+    id: obs.id,
+    rawValue: obs.rawValue,
+    symbology: obs.symbology,
+    captureOrigin: obs.captureOrigin,
+    ...(obs.capturedAt === undefined ? {} : { capturedAt: obs.capturedAt }),
+    ...(obs.note === undefined ? {} : { note: obs.note }),
+  }));
+}
+
+export function draftFromExpense(
+  expense: Expense,
+  observations: readonly BarcodeObservation[] = [],
+): ManualExpenseDraft {
   const spent = expense.amount.startsWith("-");
   const magnitude = spent ? moneySubtract("0", expense.amount) : expense.amount;
+  const barcodeObservations = observationDraftsFromRecords(observations);
   return {
     projectId: expense.projectId,
     categoryId: expense.categoryId,
@@ -159,7 +182,7 @@ export function draftFromExpense(expense: Expense): ManualExpenseDraft {
     currency: expense.currency,
     ...(expense.merchant === undefined ? {} : { merchant: expense.merchant }),
     description: expense.description,
-    ...(expense.barcodes?.length ? { barcodes: expense.barcodes } : {}),
+    ...(barcodeObservations.length > 0 ? { barcodeObservations } : {}),
     direction: spent ? "spent" : "money-back",
   };
 }
@@ -167,22 +190,23 @@ export function draftFromExpense(expense: Expense): ManualExpenseDraft {
 export function isDraftModified(
   draft: ManualExpenseDraft | null,
   original: Expense | null,
+  originalObservations: readonly BarcodeObservation[] = [],
 ): boolean {
   if (draft === null) return false;
   if (original === null) {
     return Boolean(
       draft.amount.trim() ||
         draft.merchant?.trim() ||
-        draft.description?.trim() || draft.barcodes?.length,
+        draft.description?.trim() || draft.barcodeObservations?.length,
     );
   }
-  const originalDraft = draftFromExpense(original);
+  const originalDraft = draftFromExpense(original, originalObservations);
   return (
     draft.amount !== originalDraft.amount ||
     draft.merchant !== originalDraft.merchant ||
     draft.description !== originalDraft.description ||
-    JSON.stringify(draft.barcodes ?? []) !==
-      JSON.stringify(originalDraft.barcodes ?? []) ||
+    JSON.stringify(draft.barcodeObservations ?? []) !==
+      JSON.stringify(originalDraft.barcodeObservations ?? []) ||
     draft.categoryId !== originalDraft.categoryId ||
     draft.projectId !== originalDraft.projectId ||
     draft.date !== originalDraft.date ||
@@ -225,7 +249,9 @@ export function storageDraft(draft: ManualExpenseDraft): ManualExpenseDraft {
     currency: draft.currency,
     ...(draft.merchant === undefined ? {} : { merchant: draft.merchant }),
     description: draft.description,
-    ...(draft.barcodes?.length ? { barcodes: draft.barcodes } : {}),
+    ...(draft.barcodeObservations?.length
+      ? { barcodeObservations: [...draft.barcodeObservations] }
+      : {}),
     direction: draft.direction,
   };
 }

@@ -10,21 +10,39 @@ import {
   Text,
   TextField,
 } from "../../design-system/index.ts";
-import { BarcodeSchema, BarcodesSchema } from "../../domain/schema/index.ts";
-import { useBarcodeCamera } from "./use-barcode-camera.ts";
+import {
+  type BarcodeObservationDraft,
+  BarcodeObservationDraftsSchema,
+  BarcodeRawValueSchema,
+  classifyAndNormalizeBarcode,
+  MAX_BARCODES_PER_RECORD,
+} from "../../domain/index.ts";
+import {
+  type CapturedBarcode,
+  useBarcodeCamera,
+} from "./use-barcode-camera.ts";
 import "./barcode-field.css";
 
 type BarcodeFieldProps = {
-  barcodes?: readonly string[];
-  onChange: (barcodes: string[]) => void;
+  observations?: readonly BarcodeObservationDraft[];
+  onChange: (observations: BarcodeObservationDraft[]) => void;
+  productLabels?: Readonly<Record<string, string>>;
   disabled?: boolean;
 };
 
-const emptyCodes: readonly string[] = [];
+const emptyObservations: readonly BarcodeObservationDraft[] = [];
+
+function identityKey(
+  rawValue: string,
+  symbology: BarcodeObservationDraft["symbology"],
+): string {
+  return classifyAndNormalizeBarcode({ rawValue, symbology }).id;
+}
 
 export function BarcodeField({
-  barcodes = emptyCodes,
+  observations = emptyObservations,
   onChange,
+  productLabels,
   disabled = false,
 }: BarcodeFieldProps) {
   const [open, setOpen] = useState(false);
@@ -32,38 +50,72 @@ export function BarcodeField({
   const [attempt, setAttempt] = useState(0);
   const [entry, setEntry] = useState("");
   const [message, setMessage] = useState("");
-  const latest = useRef(barcodes);
+  const latest = useRef(observations);
   const suppressed = useRef(new Set<string>());
   useLayoutEffect(() => {
-    latest.current = barcodes;
-  }, [barcodes]);
+    latest.current = observations;
+  }, [observations]);
 
   const applyCodes = useCallback(
-    (values: readonly string[], manual = false) => {
-      const accepted = values.map((value) => BarcodeSchema.safeParse(value));
-      const valid = accepted.flatMap((result) =>
-        result.success ? [result.data] : []
-      );
+    (values: readonly CapturedBarcode[], manual = false) => {
+      const valid: CapturedBarcode[] = [];
+      for (const item of values) {
+        const parsed = BarcodeRawValueSchema.safeParse(item.rawValue);
+        if (parsed.success) {
+          valid.push({ rawValue: parsed.data, symbology: item.symbology });
+        }
+      }
       if (!manual) {
+        const inViewKeys = new Set(
+          valid.map((item) => identityKey(item.rawValue, item.symbology)),
+        );
         // Removing a code while its package remains in view must not undo the
         // removal on the next frame. It can be scanned again after leaving view.
-        for (const code of suppressed.current) {
-          if (!valid.includes(code)) suppressed.current.delete(code);
+        for (const key of suppressed.current) {
+          if (!inViewKeys.has(key)) suppressed.current.delete(key);
         }
       }
       if (!valid.length) {
         if (manual) setMessage("Enter a valid product barcode.");
         return;
       }
-      const current = new Set(latest.current);
-      const additions = [...new Set(valid)].filter((value) =>
-        !current.has(value) && (manual || !suppressed.current.has(value))
+
+      const currentKeys = new Set(
+        latest.current.map((obs) => identityKey(obs.rawValue, obs.symbology)),
       );
+      const additions: BarcodeObservationDraft[] = [];
+      const seenBatch = new Set<string>();
+      const capturedAt = new Date().toISOString();
+
+      for (const item of valid) {
+        const key = identityKey(item.rawValue, item.symbology);
+        if (seenBatch.has(key)) continue;
+        seenBatch.add(key);
+        if (!manual && (currentKeys.has(key) || suppressed.current.has(key))) {
+          continue;
+        }
+        if (
+          latest.current.length + additions.length >= MAX_BARCODES_PER_RECORD
+        ) {
+          setMessage("This record already has the maximum number of barcodes.");
+          return;
+        }
+        additions.push({
+          rawValue: item.rawValue,
+          symbology: item.symbology,
+          captureOrigin: manual ? "manual" : "camera",
+          capturedAt,
+        });
+      }
+
       if (!additions.length) {
         if (manual) setMessage("That barcode is already added.");
         return;
       }
-      const next = BarcodesSchema.safeParse([...current, ...additions]);
+      const next = BarcodeObservationDraftsSchema.safeParse([
+        ...latest.current,
+        ...additions,
+      ]);
       if (!next.success) {
         setMessage("This record already has the maximum number of barcodes.");
         return;
@@ -72,7 +124,7 @@ export function BarcodeField({
       onChange(next.data);
       setMessage(
         additions.length === 1
-          ? `Added ${additions[0]}.`
+          ? `Added ${additions[0]!.rawValue}.`
           : `Added ${additions.length} barcodes.`,
       );
       if (manual) setEntry("");
@@ -93,9 +145,9 @@ export function BarcodeField({
     setMessage("");
   };
 
-  const count = barcodes.length === 1
+  const count = observations.length === 1
     ? "1 barcode"
-    : `${barcodes.length} barcodes`;
+    : `${observations.length} barcodes`;
 
   return (
     <Inline>
@@ -117,7 +169,9 @@ export function BarcodeField({
             <span className="barcode-field__button-content">
               <ScanBarcode size={17} aria-hidden="true" />
               <span>
-                Scan barcodes{barcodes.length ? ` (${barcodes.length})` : ""}
+                Scan barcodes{observations.length
+                  ? ` (${observations.length})`
+                  : ""}
               </span>
             </span>
           </Button>
@@ -130,7 +184,7 @@ export function BarcodeField({
                 ? (
                   <BarcodeCameraPreview
                     key={attempt}
-                    onCodes={applyCodes}
+                    onCodes={(codes) => applyCodes(codes, false)}
                     onRetry={() => setAttempt((value) => value + 1)}
                   />
                 )
@@ -145,7 +199,12 @@ export function BarcodeField({
                       onKeyDown={(event) => {
                         if (event.key !== "Enter") return;
                         event.preventDefault();
-                        if (entry.trim()) applyCodes([entry], true);
+                        if (entry.trim()) {
+                          applyCodes(
+                            [{ rawValue: entry, symbology: "unknown" }],
+                            true,
+                          );
+                        }
                       }}
                     />
                     <Inline>
@@ -153,37 +212,52 @@ export function BarcodeField({
                         type="button"
                         variant="secondary"
                         isDisabled={!entry.trim()}
-                        onPress={() => applyCodes([entry], true)}
+                        onPress={() =>
+                          applyCodes(
+                            [{ rawValue: entry, symbology: "unknown" }],
+                            true,
+                          )}
                       >
                         Add barcode
                       </Button>
                     </Inline>
-                    {barcodes.length > 0
+                    {observations.length > 0
                       ? (
                         <ul
                           className="barcode-field__codes"
                           aria-label="Added barcodes"
                         >
-                          {barcodes.map((code) => (
-                            <li key={code}>
-                              <span>{code}</span>
-                              <IconButton
-                                type="button"
-                                variant="quiet"
-                                icon={<X size={16} aria-hidden="true" />}
-                                aria-label={`Remove barcode ${code}`}
-                                onPress={() => {
-                                  suppressed.current.add(code);
-                                  const next = latest.current.filter((value) =>
-                                    value !== code
-                                  );
-                                  latest.current = next;
-                                  onChange(next);
-                                  setMessage(`Removed ${code}.`);
-                                }}
-                              />
-                            </li>
-                          ))}
+                          {observations.map((obs, index) => {
+                            const label =
+                              (obs.id ? productLabels?.[obs.id] : undefined) ??
+                                productLabels?.[obs.rawValue];
+                            return (
+                              <li key={obs.id ?? `${obs.rawValue}-${index}`}>
+                                <span>
+                                  {obs.rawValue}
+                                  {label ? ` · ${label}` : ""}
+                                </span>
+                                <IconButton
+                                  type="button"
+                                  variant="quiet"
+                                  icon={<X size={16} aria-hidden="true" />}
+                                  aria-label={`Remove barcode ${obs.rawValue}`}
+                                  onPress={() => {
+                                    suppressed.current.add(
+                                      identityKey(obs.rawValue, obs.symbology),
+                                    );
+                                    const next = latest.current.filter(
+                                      (_, candidateIndex) =>
+                                        candidateIndex !== index,
+                                    );
+                                    latest.current = next;
+                                    onChange(next);
+                                    setMessage(`Removed ${obs.rawValue}.`);
+                                  }}
+                                />
+                              </li>
+                            );
+                          })}
                         </ul>
                       )
                       : null}
@@ -224,7 +298,7 @@ function BarcodeCameraPreview({
   onCodes,
   onRetry,
 }: {
-  onCodes: (codes: readonly string[]) => void;
+  onCodes: (codes: readonly CapturedBarcode[]) => void;
   onRetry: () => void;
 }) {
   const { preview, state } = useBarcodeCamera(true, onCodes);

@@ -1,4 +1,10 @@
 import {
+  BarcodeAssociationSchema,
+  BarcodeObservationSchema,
+  ProductIdentifierSchema,
+  ProductSchema,
+} from "../schema/barcodes.ts";
+import {
   CategorySchema,
   ExpenseSchema,
   ProjectSchema,
@@ -39,6 +45,27 @@ const OPTIONAL_FIELDS = new Set([
   "quantity",
   "unitPrice",
   "lineId",
+  "name",
+  "brand",
+  "variant",
+  "productType",
+  "manufacturer",
+  "modelNumber",
+  "package",
+  "externalRefs",
+  "attributes",
+  "fieldMeta",
+  "productId",
+  "enrichment",
+  "gtinSubtype",
+  "displayValue",
+  "capturedAt",
+  "note",
+  "associationReview",
+  "verifiedProductSnapshot",
+  "allocatedAmount",
+  "allocatedCurrency",
+  "notes",
 ]);
 
 function compareCodeUnits(left: string, right: string): number {
@@ -87,6 +114,10 @@ function normalizedRecordType(value: string): ConflictRecordType {
     case "expense":
     case "receipt":
     case "receipt-line":
+    case "barcode-observation":
+    case "barcode-association":
+    case "product-identifier":
+    case "product":
       return value;
     case "receipt-purchase-line":
     case "receipt-adjustment":
@@ -559,6 +590,14 @@ function schemaFor(recordType: ConflictRecordType) {
       return ReceiptParentSchema;
     case "receipt-line":
       return ReceiptLineSchema;
+    case "barcode-observation":
+      return BarcodeObservationSchema;
+    case "barcode-association":
+      return BarcodeAssociationSchema;
+    case "product-identifier":
+      return ProductIdentifierSchema;
+    case "product":
+      return ProductSchema;
   }
 }
 

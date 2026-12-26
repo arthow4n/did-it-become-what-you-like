@@ -265,9 +265,11 @@ export function useMcpRuntime({
           operationOptions: { origin: "sync" },
         });
         if (!mountedRef.current) return;
-        if (result.ingestedCount > 0) {
-          const nextLog = await readMcpActivityLog(repository);
-          if (mountedRef.current) setActivityEntries(nextLog.entries);
+        if (result.ingestedCount > 0 || result.shouldFollowUpSync) {
+          if (result.ingestedCount > 0) {
+            const nextLog = await readMcpActivityLog(repository);
+            if (mountedRef.current) setActivityEntries(nextLog.entries);
+          }
           onSyncCompletedRef.current?.();
           setKeyStatus((current) =>
             current === null ? current : { ...current, pendingInboxCount: 0 }

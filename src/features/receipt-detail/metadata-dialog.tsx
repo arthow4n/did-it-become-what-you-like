@@ -16,6 +16,7 @@ export type ReceiptMetadataEditorDialogProps = {
   readonly isOpen: boolean;
   readonly isDismissable: boolean;
   readonly metadataDraft: ReceiptMetadataChanges | null;
+  readonly productLabels?: Readonly<Record<string, string>>;
   readonly currency: string;
   readonly mutationFailure: boolean;
   readonly errorMessage?: string;
@@ -32,6 +33,7 @@ export function ReceiptMetadataEditorDialog({
   isOpen,
   isDismissable,
   metadataDraft,
+  productLabels,
   currency,
   mutationFailure,
   errorMessage,
@@ -99,8 +101,10 @@ export function ReceiptMetadataEditorDialog({
               isDisabled={mutationFailure}
             />
             <BarcodeField
-              barcodes={metadataDraft.barcodes}
-              onChange={(barcodes) => onChange({ ...metadataDraft, barcodes })}
+              observations={metadataDraft.barcodeObservations}
+              productLabels={productLabels}
+              onChange={(barcodeObservations) =>
+                onChange({ ...metadataDraft, barcodeObservations })}
               disabled={mutationFailure || !isDismissable}
             />
             {mutationFailure

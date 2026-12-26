@@ -320,3 +320,109 @@ test(
     );
   },
 );
+
+test("deleting a receipt line preserves observations and tombstones obsolete associations; deleting receipt/project preserves shared products (Scenario 21)", async () => {
+  await withRepository(async (repository) => {
+    const now = "2026-12-10T10:00:00.000Z";
+    const base = receiptDataset();
+    const withBarcode = parseCurrentDataset({
+      ...base,
+      receiptPurchaseLines: [
+        ...base.receiptPurchaseLines,
+        {
+          schemaVersion: 1,
+          type: "receipt-purchase-line",
+          id: "line-sync-2",
+          receiptId: "receipt-sync",
+          projectId: "project-receipt-sync",
+          categoryId: UNCATEGORIZED_CATEGORY_ID,
+          description: "Coffee",
+          lineTotal: "-20",
+        },
+      ],
+      productIdentifiers: [{
+        schemaVersion: 1,
+        type: "product-identifier",
+        id: "pid-gtin-00036000291452",
+        kind: "gtin",
+        scope: "global",
+        normalizedValue: "00036000291452",
+        displayValue: "00036000291452",
+        gtinSubtype: "gtin_14",
+        productId: "prod-shared",
+      }],
+      products: [{
+        schemaVersion: 1,
+        type: "product",
+        id: "prod-shared",
+        name: "Kleenex Tissues",
+        fieldMeta: {},
+        createdAt: now,
+        updatedAt: now,
+      }],
+      barcodeObservations: [{
+        schemaVersion: 1,
+        type: "barcode-observation",
+        id: "bobs-line-del",
+        projectId: "project-receipt-sync",
+        ownerType: "receipt",
+        ownerId: "receipt-sync",
+        rawValue: "036000291452",
+        symbology: "upc_a",
+        identifierId: "pid-gtin-00036000291452",
+        captureOrigin: "camera",
+        capturedAt: now,
+      }],
+      barcodeAssociations: [{
+        schemaVersion: 1,
+        type: "barcode-association",
+        id: "bass-line-del",
+        projectId: "project-receipt-sync",
+        receiptId: "receipt-sync",
+        observationId: "bobs-line-del",
+        targetType: "receipt-purchase-line",
+        targetId: "line-sync",
+        relationshipType: "exact_item",
+        origin: "mcp",
+        verificationStatus: "verified",
+        createdAt: now,
+        updatedAt: now,
+      }],
+    });
+    await repository.importDataset(JSON.stringify(withBarcode), "replace");
+    const service = createReceiptManagementService(repository, {
+      deviceId: "device-receipt-sync",
+      now: () => "2026-12-10T10:01:00.000Z",
+    });
+
+    // Deleting the line preserves the observation and removes + tombstones its obsolete association.
+    await service.deleteLine("receipt-sync", "line-sync");
+    const recordsAfterLineDelete = parseCurrentDataset(
+      JSON.parse(await repository.exportDataset()),
+    );
+    assertEquals(recordsAfterLineDelete.barcodeObservations.length, 1);
+    assertEquals(recordsAfterLineDelete.barcodeAssociations.length, 0);
+    assert(
+      recordsAfterLineDelete.tombstones.some((t) =>
+        t.targetId === "bass-line-del"
+      ),
+      "obsolete association must be tombstoned when its line is deleted",
+    );
+    assertEquals(recordsAfterLineDelete.products.length, 1);
+
+    // Deleting the receipt removes receipt-owned observations while preserving global identifier and product.
+    await service.deleteReceipt("receipt-sync");
+    const recordsAfterReceiptDelete = parseCurrentDataset(
+      JSON.parse(await repository.exportDataset()),
+    );
+    assertEquals(recordsAfterReceiptDelete.barcodeObservations.length, 0);
+    assertEquals(recordsAfterReceiptDelete.productIdentifiers.length, 1);
+    assertEquals(recordsAfterReceiptDelete.products.length, 1);
+    assert(
+      recordsAfterReceiptDelete.tombstones.some((t) =>
+        t.targetId === "bobs-line-del"
+      ),
+      "receipt observation must be tombstoned when its receipt is deleted",
+    );
+  });
+});

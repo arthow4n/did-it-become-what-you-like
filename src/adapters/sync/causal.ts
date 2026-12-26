@@ -17,7 +17,9 @@ import {
 import {
   CURRENT_SCHEMA_VERSION,
   DATASET_FORMAT,
+  datasetRecordValues,
   exportDataset,
+  groupRecordValuesIntoDataset,
   parseCurrentDataset,
   type PortableDataset,
   type StableId,
@@ -45,6 +47,10 @@ const EMPTY_DATASET = {
   receipts: [],
   receiptPurchaseLines: [],
   receiptAdjustments: [],
+  barcodeObservations: [],
+  barcodeAssociations: [],
+  productIdentifiers: [],
+  products: [],
   devices: [],
   tombstones: [],
   retirementMarkers: [],
@@ -170,83 +176,27 @@ function recordKey(value: unknown): string | undefined {
 }
 
 function datasetValues(dataset: PortableDataset): readonly JsonValue[] {
-  return [
-    ...dataset.projects,
-    ...dataset.categories,
-    ...dataset.expenses,
-    ...dataset.receipts,
-    ...dataset.receiptPurchaseLines,
-    ...dataset.receiptAdjustments,
-    ...dataset.devices,
-    ...dataset.tombstones,
-    ...dataset.retirementMarkers,
-    ...dataset.revisions,
-    dataset.settings,
-  ] as readonly JsonValue[];
+  return datasetRecordValues(dataset) as readonly JsonValue[];
 }
 
 export function datasetFromEntries(
   entries: readonly { readonly key: string; readonly value: JsonValue }[],
 ): PortableDataset {
-  const values = entries.map((entry) => entry.value);
-  const grouped: Record<string, JsonValue[]> = {
-    projects: [],
-    categories: [],
-    expenses: [],
-    receipts: [],
-    receiptPurchaseLines: [],
-    receiptAdjustments: [],
-    devices: [],
-    tombstones: [],
-    retirementMarkers: [],
-    revisions: [],
-  };
-  let settings: JsonValue | undefined;
-  for (const value of values) {
-    const object = asJsonRecord(value);
-    const type = object?.type;
-    if (type === "portable-settings") {
-      settings = value;
-      continue;
-    }
-    const group = type === "project"
-      ? "projects"
-      : type === "category"
-      ? "categories"
-      : type === "expense"
-      ? "expenses"
-      : type === "receipt"
-      ? "receipts"
-      : type === "receipt-purchase-line"
-      ? "receiptPurchaseLines"
-      : type === "receipt-adjustment"
-      ? "receiptAdjustments"
-      : type === "device"
-      ? "devices"
-      : type === "tombstone"
-      ? "tombstones"
-      : type === "retirement-marker"
-      ? "retirementMarkers"
-      : type === "revision"
-      ? "revisions"
-      : undefined;
-    if (group !== undefined) grouped[group].push(value);
-  }
+  const { groups, settings } = groupRecordValuesIntoDataset(
+    entries.map((entry) => entry.value),
+  );
   if (
-    !grouped.categories.some((value) =>
+    !groups.categories.some((value) =>
       asJsonRecord(value)?.id === UNCATEGORIZED_CATEGORY_ID
     )
   ) {
-    grouped.categories.push(EMPTY_DATASET.categories[0]);
-  }
-  if (settings === undefined) {
-    settings = EMPTY_DATASET.settings;
+    groups.categories.push(EMPTY_DATASET.categories[0]);
   }
   const candidate = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     format: DATASET_FORMAT,
-    ...grouped,
-    settings,
+    ...groups,
+    settings: settings ?? EMPTY_DATASET.settings,
   };
   try {
     return parseCurrentDataset(candidate);
@@ -410,64 +360,21 @@ function recordMap(dataset: PortableDataset): Map<string, JsonValue> {
 }
 
 function datasetFromMap(values: Map<string, JsonValue>): PortableDataset {
-  const grouped: Record<string, JsonValue[]> = {
-    projects: [],
-    categories: [],
-    expenses: [],
-    receipts: [],
-    receiptPurchaseLines: [],
-    receiptAdjustments: [],
-    devices: [],
-    tombstones: [],
-    retirementMarkers: [],
-    revisions: [],
-  };
-  let settings: JsonValue | undefined;
-  for (
-    const value of [...values.values()].sort((left, right) =>
-      compareCodeUnits(recordKey(left) ?? "", recordKey(right) ?? "")
-    )
-  ) {
-    const object = asJsonRecord(value);
-    const type = object?.type;
-    if (type === "portable-settings") {
-      settings = value;
-      continue;
-    }
-    const group = type === "project"
-      ? "projects"
-      : type === "category"
-      ? "categories"
-      : type === "expense"
-      ? "expenses"
-      : type === "receipt"
-      ? "receipts"
-      : type === "receipt-purchase-line"
-      ? "receiptPurchaseLines"
-      : type === "receipt-adjustment"
-      ? "receiptAdjustments"
-      : type === "device"
-      ? "devices"
-      : type === "tombstone"
-      ? "tombstones"
-      : type === "retirement-marker"
-      ? "retirementMarkers"
-      : type === "revision"
-      ? "revisions"
-      : undefined;
-    if (group !== undefined) grouped[group].push(value);
-  }
+  const sortedValues = [...values.values()].sort((left, right) =>
+    compareCodeUnits(recordKey(left) ?? "", recordKey(right) ?? "")
+  );
+  const { groups, settings } = groupRecordValuesIntoDataset(sortedValues);
   if (
-    !grouped.categories.some((value) =>
+    !groups.categories.some((value) =>
       asJsonRecord(value)?.id === UNCATEGORIZED_CATEGORY_ID
     )
-  ) grouped.categories.push(EMPTY_DATASET.categories[0]);
-  if (settings === undefined) settings = EMPTY_DATASET.settings;
+  ) groups.categories.push(EMPTY_DATASET.categories[0]);
   const candidate = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     format: DATASET_FORMAT,
-    ...grouped,
-    settings: settings as PortableDataset["settings"],
+    ...groups,
+    settings:
+      (settings ?? EMPTY_DATASET.settings) as PortableDataset["settings"],
   };
   try {
     return parseCurrentDataset(candidate);

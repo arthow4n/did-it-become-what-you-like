@@ -367,7 +367,12 @@ export function ReceiptDetailScreen({
             time: receipt.time,
             currency: receipt.currency,
             printedTotal: receipt.printedTotal,
-            barcodes: receipt.barcodes,
+            barcodeCount: aggregate.barcodeObservations.length,
+            barcodeLabels: Object.values(aggregate.productSummaries)
+              .map((summary) =>
+                [summary.brand, summary.name].filter(Boolean).join(" · ")
+              )
+              .filter(Boolean),
           }}
           onEdit={() => send({ type: "receipt.detail.edit-metadata" })}
         />

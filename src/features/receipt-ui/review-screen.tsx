@@ -372,7 +372,13 @@ export function ReceiptReviewScreen({
             )}
         />
         <ReceiptMetadata
-          metadata={{ ...review.parent, barcodes: undefined }}
+          metadata={{
+            merchant: review.parent.merchant,
+            date: review.parent.date,
+            time: review.parent.time,
+            currency: review.parent.currency,
+            printedTotal: review.parent.printedTotal,
+          }}
           totalLabel={isManual
             ? "Total paid"
             : isMenu
@@ -383,16 +389,18 @@ export function ReceiptReviewScreen({
           onEdit={openMetadata}
         />
         <BarcodeField
-          barcodes={review.parent.barcodes}
+          observations={review.parent.barcodeObservations}
           disabled={snapshot.hasTag("saving")}
-          onChange={(barcodes) => {
+          onChange={(barcodeObservations) => {
             const current = actor.getSnapshot().context.review;
             if (current) {
               send({
                 type: "receipt.review.change-parent",
                 parent: {
                   ...current.parent,
-                  barcodes: barcodes.length ? barcodes : undefined,
+                  barcodeObservations: barcodeObservations.length
+                    ? barcodeObservations
+                    : undefined,
                 },
               });
             }

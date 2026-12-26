@@ -515,9 +515,9 @@ export class McpStore {
     ]);
   }
 
-  async listInbox(userEmail: string, limit = 500): Promise<McpInboxRow[]> {
+  async listInbox(userEmail: string, limit = 1000): Promise<McpInboxRow[]> {
     const email = normalizeUserEmail(userEmail);
-    const boundedLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const boundedLimit = Math.max(1, Math.min(1000, Math.floor(limit)));
     const result = await this.db.prepare(
       `SELECT op_id, user_email, generation, op_type, payload, idempotency_key, created_at, created_at_ms
        FROM mcp_inbox

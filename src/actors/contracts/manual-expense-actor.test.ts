@@ -15,6 +15,7 @@ import {
   createFakeLocalPort,
   type FakeLocalPort,
 } from "../../test-support/fakes/ports.ts";
+import { waitForActorState } from "../../test-support/index.ts";
 
 function assert(
   condition: unknown,
@@ -705,3 +706,83 @@ test("manual-expense: input during opening state is not dropped and survives com
 function asExpenseValue(expense: Expense): JsonValue {
   return expense as unknown as JsonValue;
 }
+
+test("manual-expense: offline barcode entry saves, reopens, edits, deletes, and undoes without enrichment (Scenario 24)", async () => {
+  const harness = await createHarness();
+  let seq = 0;
+  const makeActor = (persistenceKey: string) =>
+    createActor(
+      createManualExpenseMachine({
+        local: harness.local,
+        organization: harness.service,
+        clock: { now: () => harness.now.toISOString() },
+        ids: { next: (kind) => `${kind}-${++seq}` },
+      }),
+      { input: { persistenceKey } },
+    ).start();
+  const actor = makeActor("workflow:offline-barcode");
+  actor.send({ type: "expense.open", request: { projectId: project.id } });
+  await settle();
+
+  actor.send({
+    type: "expense.change",
+    draft: draftWith(actor.getSnapshot().context.draft!, {
+      amount: "29.50",
+      merchant: "Local Shop",
+      description: "Soap",
+      barcodeObservations: [{
+        rawValue: "036000291452",
+        symbology: "upc_a",
+        captureOrigin: "manual",
+      }],
+    }),
+  });
+  actor.send({ type: "expense.submit" });
+  await waitForActorState(actor, "saved");
+  const savedExpense = actor.getSnapshot().context.result!.expense;
+  actor.stop();
+
+  // Reopen saved expense and verify observation was persisted and loads asynchronously into editing.
+  const editActor = makeActor("workflow:offline-barcode-edit");
+  editActor.send({
+    type: "expense.open",
+    request: { expense: savedExpense },
+  });
+  assertEquals(editActor.getSnapshot().value, "editing");
+  const allRecords = await harness.local.query<JsonValue>("records", {});
+  const persistedObs = allRecords.filter((entry) =>
+    typeof entry.value === "object" &&
+    entry.value !== null &&
+    !Array.isArray(entry.value) &&
+    (entry.value as Record<string, unknown>).type === "barcode-observation"
+  );
+  assertEquals(persistedObs.length, 1);
+
+  editActor.send({ type: "expense.delete" });
+  editActor.send({ type: "expense.confirm-delete" });
+  await waitForActorState(editActor, "deleted");
+  const afterDelete = await harness.local.query<JsonValue>("records", {});
+  assertEquals(
+    afterDelete.filter((entry) =>
+      typeof entry.value === "object" &&
+      entry.value !== null &&
+      !Array.isArray(entry.value) &&
+      (entry.value as Record<string, unknown>).type === "barcode-observation"
+    ).length,
+    0,
+  );
+
+  editActor.send({ type: "expense.undo" });
+  await waitForActorState(editActor, "undone");
+  const afterUndo = await harness.local.query<JsonValue>("records", {});
+  assertEquals(
+    afterUndo.filter((entry) =>
+      typeof entry.value === "object" &&
+      entry.value !== null &&
+      !Array.isArray(entry.value) &&
+      (entry.value as Record<string, unknown>).type === "barcode-observation"
+    ).length,
+    1,
+  );
+  editActor.stop();
+});

@@ -60,6 +60,10 @@ function emptyDataset(): PortableDataset {
     receipts: [],
     receiptPurchaseLines: [],
     receiptAdjustments: [],
+    barcodeObservations: [],
+    barcodeAssociations: [],
+    productIdentifiers: [],
+    products: [],
     devices: [],
     tombstones: [],
     retirementMarkers: [],
@@ -484,4 +488,167 @@ test("import-export adapter: share unavailable falls back to saving the same JSO
   const result = await adapter.exportDocument();
   assertEquals(await adapter.shareExport(result), "saved");
   assertEquals(new TextDecoder().decode(saved[0]), result.json);
+});
+
+test("import-export adapter: backup and restore preserve barcode observations, associations, identifiers, products, provenance, and research progress (Scenario 19)", async () => {
+  const now = "2026-12-10T10:00:00.000Z";
+  const base = expenseDataset("-25");
+  const richDataset: PortableDataset = {
+    ...base,
+    receipts: [{
+      schemaVersion: 1,
+      type: "receipt",
+      id: "rec-backup",
+      projectId: "project-main",
+      date: "2026-12-10",
+      merchant: "ICA",
+      currency: "SEK",
+      printedTotal: "-25",
+    }],
+    receiptPurchaseLines: [{
+      schemaVersion: 1,
+      type: "receipt-purchase-line",
+      id: "line-backup",
+      receiptId: "rec-backup",
+      projectId: "project-main",
+      categoryId: UNCATEGORIZED_CATEGORY_ID,
+      description: "Tissues",
+      lineTotal: "-25",
+    }],
+    productIdentifiers: [{
+      schemaVersion: 1,
+      type: "product-identifier",
+      id: "pid-gtin-00036000291452",
+      kind: "gtin",
+      scope: "global",
+      normalizedValue: "00036000291452",
+      displayValue: "00036000291452",
+      gtinSubtype: "gtin_14",
+      productId: "prod-backup",
+      enrichment: {
+        status: "partial",
+        lastAttemptAt: now,
+        attemptCount: 2,
+        researchedFields: ["name", "brand"],
+        lastOutcomeNote: "Package size pending",
+      },
+    }],
+    products: [{
+      schemaVersion: 1,
+      type: "product",
+      id: "prod-backup",
+      name: "Kleenex Tissues",
+      brand: "Kleenex",
+      attributes: { sheets: 72 },
+      fieldMeta: {
+        name: {
+          status: "verified",
+          manualOverride: true,
+          sources: [{ reference: "Label photo", retrievedAt: now }],
+          updatedAt: now,
+          conflicts: [{
+            value: "Generic Tissue",
+            recordedAt: now,
+            note: "Kept manual override",
+          }],
+        },
+      },
+      createdAt: now,
+      updatedAt: now,
+    }],
+    barcodeObservations: [{
+      schemaVersion: 1,
+      type: "barcode-observation",
+      id: "bobs-backup",
+      projectId: "project-main",
+      ownerType: "receipt",
+      ownerId: "rec-backup",
+      rawValue: "036000291452",
+      symbology: "upc_a",
+      identifierId: "pid-gtin-00036000291452",
+      captureOrigin: "camera",
+      capturedAt: now,
+      associationReview: {
+        status: "completed",
+        reviewedAt: now,
+        reviewedBy: "mcp",
+      },
+      verifiedProductSnapshot: {
+        confirmedAt: now,
+        confirmedBy: "user",
+        attributes: { pack_variant: "2026" },
+      },
+    }],
+    barcodeAssociations: [{
+      schemaVersion: 1,
+      type: "barcode-association",
+      id: "bass-backup",
+      projectId: "project-main",
+      receiptId: "rec-backup",
+      observationId: "bobs-backup",
+      targetType: "receipt-purchase-line",
+      targetId: "line-backup",
+      relationshipType: "exact_item",
+      origin: "mcp",
+      verificationStatus: "verified",
+      createdAt: now,
+      updatedAt: now,
+    }],
+  };
+
+  const sourceDeps = dependencies();
+  await sourceDeps.local.transaction("readwrite", async (tx) => {
+    for (const entry of datasetEntries(richDataset)) {
+      await tx.put("records", entry.key, entry.value);
+    }
+  });
+  const sourceAdapter = createImportExportAdapter(sourceDeps);
+  const exported = await sourceAdapter.exportDocument();
+
+  const targetDeps = dependencies();
+  const targetAdapter = createImportExportAdapter(targetDeps);
+  await targetAdapter.commitImport({
+    document: exported.document,
+    mode: "replace",
+    driveConfigured: false,
+    online: false,
+  });
+
+  const { expect } = await import("vitest");
+  const restored = (await targetAdapter.exportDocument()).document.dataset;
+  expect(restored.barcodeObservations).toEqual(richDataset.barcodeObservations);
+  expect(restored.barcodeAssociations).toEqual(richDataset.barcodeAssociations);
+  expect(restored.productIdentifiers).toEqual(richDataset.productIdentifiers);
+  expect(restored.products).toEqual(richDataset.products);
+});
+
+test("import-export adapter: legacy dataset without barcode arrays imports cleanly (Scenario 20)", async () => {
+  const full = expenseDataset("-30") as Record<string, unknown>;
+  delete full.barcodeObservations;
+  delete full.barcodeAssociations;
+  delete full.productIdentifiers;
+  delete full.products;
+
+  const { parseCurrentDataset } = await import("../../domain/index.ts");
+  const legacyParsed = parseCurrentDataset(full);
+  const legacyDocument = createCanonicalExport({
+    dataset: legacyParsed,
+    exportedAt: "2026-12-10T10:00:00.000Z",
+  });
+
+  const targetDeps = dependencies();
+  const adapter = createImportExportAdapter(targetDeps);
+  await adapter.commitImport({
+    document: legacyDocument,
+    mode: "replace",
+    driveConfigured: false,
+    online: false,
+  });
+
+  const restored = (await adapter.exportDocument()).document.dataset;
+  assertEquals(restored.expenses.length, 1);
+  assertEquals(restored.barcodeObservations, []);
+  assertEquals(restored.barcodeAssociations, []);
+  assertEquals(restored.productIdentifiers, []);
+  assertEquals(restored.products, []);
 });

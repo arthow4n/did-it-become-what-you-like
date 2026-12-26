@@ -2,7 +2,7 @@ import { McpInboxOperationSchema } from "../src/domain/mcp/index.ts";
 import { hashSessionToken, randomToken } from "./crypto.ts";
 import { isMissingMcpTableError, type McpStore } from "./mcp-store.ts";
 
-const MAX_ACK_BODY_BYTES = 32 * 1024;
+const MAX_ACK_BODY_BYTES = 128 * 1024;
 const KEY_PREFIX_DISPLAY_LEN = 12;
 
 export type McpApiSession = {
@@ -158,7 +158,7 @@ export async function handleMcpApiRequest(
       }
       if (
         !Array.isArray(record.opIds) ||
-        record.opIds.length > 500 ||
+        record.opIds.length > 1000 ||
         !record.opIds.every((id) => typeof id === "string" && id.length <= 128)
       ) {
         return fail(

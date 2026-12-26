@@ -1,3 +1,4 @@
+export * from "./barcodes/index.ts";
 export * from "./mcp/index.ts";
 export * from "./migrations/index.ts";
 export * from "./money/index.ts";

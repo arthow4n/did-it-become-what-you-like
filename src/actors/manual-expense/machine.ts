@@ -1,5 +1,5 @@
 import { assign, fromPromise, setup } from "xstate";
-import type { Expense } from "../../domain/index.ts";
+import type { BarcodeObservation, Expense } from "../../domain/index.ts";
 import { unwiredPort } from "../contracts/ports.ts";
 import {
   contractFailureFromError,
@@ -26,6 +26,7 @@ import {
   draftForEditing,
   initialDraftFromRequest,
   isDraftModified,
+  observationDraftsFromRecords,
   validateManualExpenseDraft,
 } from "./draft.ts";
 import {
@@ -54,6 +55,8 @@ export const manualExpenseSetup = setup({
       {
         readonly draft: ManualExpenseDraft;
         readonly originalExpense: Expense | null;
+        readonly originalObservations: readonly BarcodeObservation[];
+        readonly barcodeProductLabels: Readonly<Record<string, string>>;
       }
     >("manual expense open"),
     persistDraft: unwiredPort<PersistDraftInput, void>(
@@ -65,7 +68,10 @@ export const manualExpenseSetup = setup({
     clearDraft: unwiredPort<ClearDraftInput, void>(
       "manual expense draft deletion",
     ),
-    deleteExpense: unwiredPort<DeleteManualExpenseInput, void>(
+    deleteExpense: unwiredPort<
+      DeleteManualExpenseInput,
+      readonly BarcodeObservation[]
+    >(
       "local manual expense deletion",
     ),
     restoreExpense: unwiredPort<RestoreManualExpenseInput, void>(
@@ -93,7 +99,11 @@ export const manualExpenseSetup = setup({
     hasOpenRequest: ({ context }) => context.openRequest !== null,
     hasHydratedDraft: ({ event }) => "output" in event && event.output !== null,
     isFormModified: ({ context }) =>
-      isDraftModified(context.draft, context.originalExpense),
+      isDraftModified(
+        context.draft,
+        context.originalExpense,
+        context.originalObservations,
+      ),
   },
 });
 
@@ -105,11 +115,14 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
     draft: input?.request?.initialDraft ??
       initialDraftFromRequest(input?.request),
     originalExpense: input?.request?.expense ?? null,
+    originalObservations: [],
+    barcodeProductLabels: {},
     openRequest: input?.request ?? null,
     validation: {},
     persistenceRevision: 0,
     result: null,
     deletedExpense: null,
+    deletedObservations: [],
     error: null,
   }),
   states: {
@@ -117,9 +130,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
       always: [
         {
           target: "editing",
-          guard: ({ context }) =>
-            context.originalExpense !== null ||
-            context.openRequest?.initialDraft !== undefined,
+          guard: ({ context }) => context.draft !== null,
         },
         {
           target: "opening",
@@ -172,6 +183,10 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
             actions: assign({
               draft: ({ event }) => event.output!.draft,
               originalExpense: ({ event }) => event.output!.originalExpense,
+              originalObservations: ({ event }) =>
+                event.output!.originalObservations ?? [],
+              barcodeProductLabels: ({ event }) =>
+                event.output!.barcodeProductLabels ?? {},
               persistenceRevision: ({ event }) => event.output!.revision,
               validation: () => ({}),
               error: () => null,
@@ -226,7 +241,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
                 (context.draft.amount ||
                   context.draft.merchant ||
                   context.draft.description ||
-                  context.draft.barcodes?.length ||
+                  context.draft.barcodeObservations?.length ||
                   context.draft.time !== undefined)
               ) {
                 return {
@@ -239,11 +254,17 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
                     event.output.draft.projectId,
                   currency: context.draft.currency ||
                     event.output.draft.currency,
+                  barcodeObservations: context.draft.barcodeObservations ??
+                    event.output.draft.barcodeObservations,
                 };
               }
               return event.output.draft;
             },
             originalExpense: ({ event }) => event.output.originalExpense,
+            originalObservations: ({ event }) =>
+              event.output.originalObservations ?? [],
+            barcodeProductLabels: ({ event }) =>
+              event.output.barcodeProductLabels ?? {},
             persistenceRevision: () => 1,
             validation: () => ({}),
             error: () => null,
@@ -280,6 +301,24 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
     editing: {
       tags: ["dirty"],
       on: {
+        "expense.observations-loaded": {
+          guard: ({ context, event }) =>
+            context.originalExpense?.id === event.expenseId,
+          actions: assign({
+            originalObservations: ({ event }) => event.observations,
+            barcodeProductLabels: ({ event }) => event.productLabels,
+            draft: ({ context, event }) =>
+              context.draft === null ||
+                context.draft.barcodeObservations !== undefined
+                ? context.draft
+                : {
+                  ...context.draft,
+                  barcodeObservations: observationDraftsFromRecords(
+                    event.observations,
+                  ),
+                },
+          }),
+        },
         "expense.change": {
           actions: "persistDraftChange",
         },
@@ -671,8 +710,11 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
           target: "deleted",
           actions: assign({
             deletedExpense: ({ context }) => context.originalExpense,
+            deletedObservations: ({ event }) =>
+              Array.isArray(event.output) ? event.output : [],
             draft: () => null,
             originalExpense: () => null,
+            originalObservations: () => [],
             error: () => null,
           }),
         },
@@ -711,6 +753,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
         input: ({ context }) => ({
           key: context.persistenceKey,
           expense: context.deletedExpense!,
+          observations: context.deletedObservations,
         }),
         onDone: "undone",
         onError: {

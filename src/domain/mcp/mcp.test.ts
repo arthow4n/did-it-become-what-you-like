@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
+import { buildProductIdentifier } from "../barcodes/index.ts";
 import {
-  BarcodesSchema,
   CURRENT_SCHEMA_VERSION,
   DATASET_FORMAT,
   type PortableDataset,
@@ -79,6 +79,10 @@ function makeDataset(
     receipts: [],
     receiptPurchaseLines: [],
     receiptAdjustments: [],
+    barcodeObservations: [],
+    barcodeAssociations: [],
+    productIdentifiers: [],
+    products: [],
     devices: [],
     tombstones: [],
     retirementMarkers: [],
@@ -548,7 +552,7 @@ test("planMcpInboxIngestion skips operations referencing a deleted project with 
   ]);
 });
 
-test("barcode associations survive inbox ingestion and the next synced MCP snapshot", () => {
+test("barcode observations, identifiers, and associations survive inbox ingestion and the next synced MCP snapshot", () => {
   const dataset = makeDataset();
   const expense = makeExpenseOp();
   const receipt = makeReceiptOp();
@@ -556,20 +560,106 @@ test("barcode associations survive inbox ingestion and the next synced MCP snaps
     throw new Error("Unexpected fixture operation");
   }
 
-  const expenseCodes = ["036000291452", "0036000291452"];
-  const receiptCodes = ["4006381333931"];
-  const lineCodes = [" 0012345 ", "0012345"];
+  const upcIdent = buildProductIdentifier({
+    rawValue: "036000291452",
+    symbology: "upc_a",
+  });
+  const eanIdent = buildProductIdentifier({
+    rawValue: "0036000291452",
+    symbology: "ean_13",
+  });
+  expect(upcIdent.id).toBe(eanIdent.id);
+
+  const receiptIdent = buildProductIdentifier({
+    rawValue: "4006381333931",
+    symbology: "ean_13",
+  });
+  const opaqueIdent = buildProductIdentifier({
+    rawValue: "0012345",
+    symbology: "unknown",
+  });
+
   const operations = [
     McpInboxOperationSchema.parse({
       ...expense,
-      expense: { ...expense.expense, barcodes: expenseCodes },
+      identifiers: [upcIdent],
+      observations: [
+        {
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "barcode-observation",
+          id: "bobs-exp-1",
+          projectId: expense.expense.projectId,
+          ownerType: "expense",
+          ownerId: expense.expense.id,
+          rawValue: "036000291452",
+          symbology: "upc_a",
+          identifierId: upcIdent.id,
+          captureOrigin: "mcp",
+          capturedAt: "2026-12-10T10:00:00.000Z",
+        },
+        {
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "barcode-observation",
+          id: "bobs-exp-2",
+          projectId: expense.expense.projectId,
+          ownerType: "expense",
+          ownerId: expense.expense.id,
+          rawValue: "0036000291452",
+          symbology: "ean_13",
+          identifierId: eanIdent.id,
+          captureOrigin: "mcp",
+          capturedAt: "2026-12-10T10:00:01.000Z",
+        },
+      ],
     }),
     McpInboxOperationSchema.parse({
       ...receipt,
-      receipt: { ...receipt.receipt, barcodes: receiptCodes },
-      purchaseLines: receipt.purchaseLines.map((line, index) =>
-        index === 0 ? { ...line, barcodes: lineCodes } : line
-      ),
+      identifiers: [receiptIdent, opaqueIdent],
+      observations: [
+        {
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "barcode-observation",
+          id: "bobs-rec-1",
+          projectId: receipt.receipt.projectId,
+          ownerType: "receipt",
+          ownerId: receipt.receipt.id,
+          rawValue: "4006381333931",
+          symbology: "ean_13",
+          identifierId: receiptIdent.id,
+          captureOrigin: "mcp",
+          capturedAt: "2026-12-10T10:05:00.000Z",
+        },
+        {
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "barcode-observation",
+          id: "bobs-rec-2",
+          projectId: receipt.receipt.projectId,
+          ownerType: "receipt",
+          ownerId: receipt.receipt.id,
+          rawValue: "0012345",
+          symbology: "unknown",
+          identifierId: opaqueIdent.id,
+          captureOrigin: "mcp",
+          capturedAt: "2026-12-10T10:05:01.000Z",
+        },
+      ],
+      associations: [
+        {
+          schemaVersion: CURRENT_SCHEMA_VERSION,
+          type: "barcode-association",
+          id: "bass-rec-1",
+          projectId: receipt.receipt.projectId,
+          receiptId: receipt.receipt.id,
+          observationId: "bobs-rec-2",
+          targetType: "receipt-purchase-line",
+          targetId: receipt.purchaseLines[0]!.id,
+          relationshipType: "exact_item",
+          origin: "mcp",
+          verificationStatus: "inferred",
+          createdAt: "2026-12-10T10:05:01.000Z",
+          updatedAt: "2026-12-10T10:05:01.000Z",
+        },
+      ],
     }),
   ];
 
@@ -595,18 +685,34 @@ test("barcode associations survive inbox ingestion and the next synced MCP snaps
           dataset.receiptAdjustments.push(value);
         }
         break;
+      case "barcode-observation":
+        if ("ownerType" in value) dataset.barcodeObservations.push(value);
+        break;
+      case "barcode-association":
+        if ("observationId" in value) dataset.barcodeAssociations.push(value);
+        break;
+      case "product-identifier":
+        if ("normalizedValue" in value) dataset.productIdentifiers.push(value);
+        break;
+      case "product":
+        if ("fieldMeta" in value) dataset.products.push(value);
+        break;
     }
   }
 
   const snapshot = buildMcpSnapshot(dataset, 2, "2026-12-10T12:00:00.000Z");
-  expect(
-    snapshot.expenses.find((item) => item.id === expense.expense.id)?.barcodes,
-  )
-    .toEqual(BarcodesSchema.parse(expenseCodes));
-  expect(snapshot.receipts[0]?.barcodes).toEqual(
-    BarcodesSchema.parse(receiptCodes),
+  expect(snapshot.barcodeObservations.map((o) => o.rawValue)).toEqual([
+    "036000291452",
+    "0036000291452",
+    "4006381333931",
+    "0012345",
+  ]);
+  expect(snapshot.productIdentifiers.map((i) => i.id).sort()).toEqual(
+    [upcIdent.id, receiptIdent.id, opaqueIdent.id].sort(),
   );
-  expect(snapshot.receiptPurchaseLines[0]?.barcodes).toEqual(["0012345"]);
-  expect(snapshot.receiptPurchaseLines[1]?.barcodes).toBeUndefined();
+  expect(snapshot.barcodeAssociations).toHaveLength(1);
+  expect(snapshot.barcodeAssociations[0]?.targetId).toBe(
+    receipt.purchaseLines[0]!.id,
+  );
   expect(overlayInboxOnSnapshot(snapshot, operations).pendingOps).toEqual([]);
 });

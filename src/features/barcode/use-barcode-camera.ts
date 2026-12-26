@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import type { BarcodeSymbology } from "../../domain/schema/index.ts";
 
-const formats = [
+const SUPPORTED_DETECTOR_FORMATS: readonly string[] = [
   "ean_13",
   "ean_8",
   "upc_a",
@@ -10,7 +11,35 @@ const formats = [
   "code_93",
   "itf",
   "codabar",
+  "qr_code",
+  "data_matrix",
+  "pdf417",
 ];
+
+function mapDetectorFormat(format: string): BarcodeSymbology {
+  switch (format) {
+    case "ean_13":
+    case "ean_8":
+    case "upc_a":
+    case "upc_e":
+    case "code_128":
+    case "code_39":
+    case "code_93":
+    case "itf":
+    case "codabar":
+    case "qr_code":
+    case "data_matrix":
+    case "pdf417":
+      return format;
+    default:
+      return "unknown";
+  }
+}
+
+export type CapturedBarcode = {
+  readonly rawValue: string;
+  readonly symbology: BarcodeSymbology;
+};
 
 type Detector = {
   detect(video: HTMLVideoElement): Promise<
@@ -26,26 +55,13 @@ type DetectorConstructor = {
   getSupportedFormats?(): Promise<readonly string[]>;
 };
 
-/** UPC-E is a compressed UPC-A, not an eight-digit EAN. */
-function expandUpce(code: string): string {
-  const match = /^([01])(\d)(\d)(\d)(\d)(\d)(\d)(\d)$/.exec(code);
-  if (!match) return code;
-  const [, system, p1, p2, p3, p4, p5, tail, check] = match;
-  if (tail === "0" || tail === "1" || tail === "2") {
-    return `${system}${p1}${p2}${tail}0000${p3}${p4}${p5}${check}`;
-  }
-  if (tail === "3") return `${system}${p1}${p2}${p3}00000${p4}${p5}${check}`;
-  if (tail === "4") return `${system}${p1}${p2}${p3}${p4}00000${p5}${check}`;
-  return `${system}${p1}${p2}${p3}${p4}${p5}0000${tail}${check}`;
-}
-
 type CameraState =
   | { kind: "starting" | "running" }
   | { kind: "error"; message: string };
 
 export function useBarcodeCamera(
   active: boolean,
-  onCodes: (codes: readonly string[]) => void,
+  onCodes: (codes: readonly CapturedBarcode[]) => void,
 ) {
   const preview = useRef<HTMLVideoElement>(null);
   const onCodesRef = useRef(onCodes);
@@ -84,9 +100,10 @@ export function useBarcodeCamera(
         return;
       }
       try {
-        const supported = await Constructor.getSupportedFormats?.() ?? formats;
+        const supported = await Constructor.getSupportedFormats?.() ??
+          SUPPORTED_DETECTOR_FORMATS;
         if (stopped) return;
-        const enabledFormats = formats.filter((format) =>
+        const enabledFormats = SUPPORTED_DETECTOR_FORMATS.filter((format) =>
           supported.includes(format)
         );
         if (!enabledFormats.length) {
@@ -111,11 +128,13 @@ export function useBarcodeCamera(
             if (element.readyState >= 2 && !document.hidden) {
               const results = await detector.detect(element);
               if (stopped) return;
-              const codes = results
+              // Preserve original rawValue verbatim (including UPC-E and leading zeros).
+              const codes: CapturedBarcode[] = results
                 .filter(({ format }) => enabledFormats.includes(format))
-                .map(({ format, rawValue }) =>
-                  format === "upc_e" ? expandUpce(rawValue) : rawValue
-                );
+                .map(({ format, rawValue }) => ({
+                  rawValue,
+                  symbology: mapDetectorFormat(format),
+                }));
               onCodesRef.current(codes);
             }
             if (!stopped) timer = setTimeout(() => void scan(), 180);

@@ -93,6 +93,22 @@ function parseJsonResult(output: string): { violations?: unknown[] } {
   return parsed as { violations?: unknown[] };
 }
 
+async function checkAccessibility(
+  installed: Awaited<ReturnType<typeof installAgentBrowser>>,
+  state: string,
+) {
+  const result = await runAgent(installed, [
+    "eval",
+    "axe.run(document, { resultTypes: ['violations'] }).then(({ violations }) => JSON.stringify({ violations }))",
+  ]);
+  const { violations } = parseJsonResult(result.output);
+  if (!Array.isArray(violations) || violations.length !== 0) {
+    throw new Error(
+      `axe reported violations at ${state}: ${JSON.stringify(violations)}`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   await buildGallery();
   await mkdir(ARTIFACT_ROOT, { recursive: true });
@@ -120,21 +136,7 @@ async function main(): Promise<void> {
       if (!(await isFile(screenshot))) {
         throw new Error(`Missing ${name} screenshot`);
       }
-      await runAgent(installed, [
-        "eval",
-        "axe.run(document, { resultTypes: ['violations'] }).then(({ violations }) => { window.__galleryAxe = JSON.stringify({ violations }) })",
-      ]);
-      await runAgent(installed, ["wait", "250"]);
-      const axe = parseJsonResult(
-        (await runAgent(installed, ["eval", "window.__galleryAxe"])).output,
-      );
-      if (!Array.isArray(axe.violations) || axe.violations.length !== 0) {
-        throw new Error(
-          `axe reported violations at ${name} viewport: ${
-            JSON.stringify(axe.violations)
-          }`,
-        );
-      }
+      await checkAccessibility(installed, name);
       if (name === "phone") {
         await runAgent(installed, [
           "eval",
@@ -145,24 +147,25 @@ async function main(): Promise<void> {
           "eval",
           "(() => { const menu = document.querySelector('[role=\\\"menu\\\"]'); if (!menu) throw new Error('Gallery menu did not open.'); const rect = menu.getBoundingClientRect(); if (rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth) throw new Error('Gallery menu is not visible.'); if (!menu.closest('main')) throw new Error('Gallery menu is outside the application landmark.'); return true; })()",
         ]);
+        await checkAccessibility(installed, "menu");
         await runAgent(installed, [
-          "eval",
-          "axe.run(document, { resultTypes: ['violations'] }).then(({ violations }) => { window.__galleryMenuAxe = JSON.stringify({ violations }) })",
+          "screenshot",
+          join(ARTIFACT_ROOT, "design-system-menu.png"),
         ]);
-        await runAgent(installed, ["wait", "250"]);
-        const menuAxe = parseJsonResult(
-          (await runAgent(installed, ["eval", "window.__galleryMenuAxe"]))
-            .output,
-        );
-        if (
-          !Array.isArray(menuAxe.violations) || menuAxe.violations.length !== 0
-        ) {
-          throw new Error(
-            `axe reported violations with the gallery menu open: ${
-              JSON.stringify(menuAxe.violations)
-            }`,
-          );
-        }
+        await runAgent(installed, ["press", "Escape"]);
+        await runAgent(installed, [
+          "find",
+          "text",
+          "Open modal sheet",
+          "click",
+        ]);
+        await runAgent(installed, ["wait", "[role=dialog]"]);
+        await checkAccessibility(installed, "sheet");
+        await runAgent(installed, [
+          "screenshot",
+          join(ARTIFACT_ROOT, "design-system-sheet.png"),
+        ]);
+        await runAgent(installed, ["press", "Escape"]);
       }
     }
     console.log(
@@ -197,5 +200,10 @@ try {
   );
   process.exitCode = 1;
 } finally {
-  await rm(PROFILE, { recursive: true, force: true });
+  await rm(PROFILE, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 120,
+  });
 }

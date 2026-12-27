@@ -4,6 +4,8 @@ import { expect, test } from "./playwright.ts";
 import { installRecoveryDrive } from "./support/recovery-drive.ts";
 import { parseCanonicalExport } from "../src/domain/import-export/index.ts";
 
+test.use({ viewport: { width: 360, height: 720 } });
+
 async function downloadDriveCopy(page: Page) {
   const check = page.getByRole("button", { name: "Check Drive copy" });
   await expect(check).toBeVisible({ timeout: 18000 });

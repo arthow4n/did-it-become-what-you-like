@@ -1,9 +1,11 @@
 import { expect, test } from "./playwright.ts";
-import { installRecoveryDrive } from "./support/recovery-drive.ts";
-import type { McpInboxAddExpense } from "../src/domain/mcp/index.ts";
+import {
+  installRecoveryDrive,
+  returnFromChat,
+} from "./support/recovery-drive.ts";
 
 test.use({
-  viewport: { width: 360, height: 740 },
+  viewport: { width: 360, height: 720 },
   hasTouch: true,
   isMobile: true,
 });
@@ -24,30 +26,7 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   await button("Expenses").tap();
   await expect(heading("Expenses")).toBeVisible();
   await page.waitForFunction(() => Reflect.get(window, "inboxReads") > 0);
-  // A fast switch from ChatGPT may happen inside the focus debounce period.
-  const entries: McpInboxAddExpense[] = Array.from({ length: 6 }, (_, i) => ({
-    opType: "add_expense",
-    opId: "op-" + i,
-    generation: 1,
-    createdAt: "2026-12-27T09:0" + i + ":00.000Z",
-    expense: {
-      type: "expense",
-      schemaVersion: 1,
-      id: "e-" + i,
-      categoryId: "category-uncategorized",
-      projectId: "project-se",
-      date: "2026-12-27",
-      currency: "SEK",
-      merchant: i === 5 ? "星巴克" : "Hemköp " + i,
-      description: i === 5 ? "冰咖啡" : "Kaffe",
-      amount: "-35",
-      source: "manual",
-    },
-  }));
-  await page.evaluate((ops) => {
-    Reflect.get(window, "queueAi")(ops);
-    document.dispatchEvent(new Event("visibilitychange"));
-  }, entries as unknown);
+  await returnFromChat(page);
   const summary = button(/6 entries added by AI/);
   await expect(summary).toBeVisible({ timeout: 8000 });
   await expect(summary).toContainText("星巴克");

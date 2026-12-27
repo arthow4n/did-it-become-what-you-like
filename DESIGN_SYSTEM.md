@@ -1,18 +1,22 @@
 # Design System
 
-## Status and Purpose
+## Composing phone screens
 
-**Status: approved design foundation.** The repo owner delegated detailed
-component and token decisions to the coding agent's best judgment based on all
-approved screens in `SPEC.md` and this design system.
+DIBWYL uses the dark **After Midnight** theme. Start with the task and the
+purchase. A returning owner should be able to check the latest amount, correct
+a category and see what reached ChatGPT without reading setup instructions.
 
-This document is a living design and component contract. Exact token tuning may
-occur through visual gallery and multi-viewport review without changing semantic
-roles or component responsibilities.
+| Task | Working reference | What matters on a phone |
+| --- | --- | --- |
+| Review purchases from chat | [AI inbox](src/features/mcp-ui/ai-activity-banner.tsx) · [integration test](e2e/ai-inbox.spec.ts) | The amount and item identify an entry. Tap the category to change it in place. Keep sync and review separate. |
+| Find and correct a purchase | [Expenses](src/features/local-ui/expenses-screen.tsx) · [filters](src/features/local-ui/expense-filters.tsx) | Keep the first transaction visible in a normal day. Expose active filters and separate currencies. Return to the same period, search and row after editing. |
+| Enter the next purchase | [Manual fields](src/features/local-ui/manual-expense-fields.tsx) · [entry test](e2e/expense-entry.spec.ts) | Amount first. Preserve incomplete input. Give each save action a stable location and make the result visible. |
+| Edit a receipt line | [Review dialogs](src/features/receipt-ui/line-dialogs.tsx) · [saved line](src/features/receipt-detail/line-editor-dialog.tsx) | Keep edits local to the sheet until Save. Preserve the underlying receipt and scroll position on return. |
+| Organize or configure | [Organization row](src/features/local-ui/organization-row.tsx) · [Settings](src/features/local-ui/settings-screen.tsx) | Make the useful part of the row tappable. Place secondary or destructive actions separately. |
 
-The system is named **After Midnight**: a calm, comfortable dark interface for
-quick expense entry and trustworthy later review. It should feel native and
-quiet rather than like a dense financial dashboard.
+[Run the phone journey](.agents/skills/ui-audit-workflow/SKILL.md) with
+synthetic data. Use the [gallery](#checking-the-result) to inspect the shared
+component separately.
 
 ## Foundation Decisions
 
@@ -96,13 +100,6 @@ semantic tokens
 - Keep unchanged field siblings and editor feedback outside keystroke renders.
   Controlled values update immediately; do not defer typing or synchronize it
   through blur handlers to compensate for expensive surrounding renders.
-- **One component per file**: Every design-system component is defined in its
-  own dedicated file within
-  `src/design-system/components/{primitives,patterns,domain}/<component-name>.tsx`.
-  Category barrel files (`primitives.tsx`, `patterns.tsx`, `domain.tsx`) only
-  re-export individual component modules. New components must be introduced in
-  separate files rather than appended into existing component files.
-
 ## Design-system facade boundary
 
 The design system maintains the public `src/design-system/index.ts` facade.
@@ -220,139 +217,36 @@ Initial content-driven ranges, subject to visual verification, are:
 - Breakpoints may be tuned in the component gallery after visual inspection, but
   screens must not branch on device names or duplicate workflows.
 
-### Layout, Flexbox, and Sizing Discipline
+### Layout and touch
 
-To prevent awkward layout collapse, disproportionate control expansion, and
-flexbox abuse, all components and screens must follow these rules:
-
-1. **Natural vs Full-Width Sizing & Form Ergonomics:**
-   - Text inputs, text areas, and complex search bars take container width up to
-     the form maximum (`--form-max: 640px`).
-   - Compact controls (`Button`, `IconButton`, `SelectField`,
-     `SegmentedControl`, `ColorChoiceField`, `NativeDateField`,
-     `NativeTimeField`, `Badge`, `Chip`) MUST maintain their natural compact
-     width or use explicit inline layout. Never blindly apply `flex: 1` or
-     `width: 100%` where it stretches small controls into disproportionate
-     shapes.
-   - For segmented choices spanning a full form width (e.g. "Spent / Money
-     back"), use equal fractional distribution (`flex: 1 1 0` per segment)
-     rather than letting one small segment float in an empty void.
-   - Multi-segment controls (e.g. Period selector) on narrow viewports
-     (`< 360px` or compact mobile) enable horizontal swipe scrolling with hidden
-     scrollbars to prevent label clipping.
-   - The expense period selector pairs its compact unit choice with a previous /
-     concrete-period / next navigator. Wide layouts keep them on one row.
-     Compact layouts place the unit choice above a full-width navigation row so
-     the concrete date remains completely readable between standard touch-target
-     arrows. The concrete date is always non-interactive. A dedicated compact
-     current-period control keeps a stable slot before the next arrow; it is
-     disabled when the displayed period is already current.
-   - Tightly coupled fields (`[Amount + Currency]`, `[Date + Time]`) pair into
-     responsive two-column rows on desktop (`@media (min-width: 720px)`),
-     collapsing to a single column on mobile.
-   - Form action button groups on mobile (`< 720px`) expand to full width
-     (`width: 100%`) and stack vertically (`flex-direction: column-reverse`)
-     with the primary action on top. On desktop, action buttons retain natural
-     width (right-aligned).
-   - Sticky form actions (`.ds-form-actions--sticky` in `ExpenseForm` and
-     `.ds-sticky-action-bar`) use in-flow `position: sticky` (docking above the
-     mobile navigation bar with full-width spanning on `< 720px`, and retaining
-     natural form alignment on desktop) so saves remain immediately accessible
-     without occluding sibling content or inputs.
-   - Category selection (`CategoryPicker`) pairs a searchable `SelectField` with
-     an immediate quick-suggestion chip row (`.ds-category-picker__chips`)
-     prioritizing recent/frequent categories for one-tap selection on mobile.
-   - Receipt items (`ReceiptLineCard`) support an inline category control
-     (`categoryControl`) for rapid category switching without opening the full
-     line editor dialog. Scanned review cards expose selection; manually entered
-     receipt cards omit that review-only checkbox.
-   - Embedded input adornments (search clear buttons, select chevrons like
-     `CurrencyPicker`, secret reveal toggles) must be enclosed inside
-     `.ds-field-control-wrap` with `position: relative` so icons anchor neatly
-     inside the right boundary of the input box.
-   - Description text below field labels uses secondary text color and caption
-     font size.
-
-2. **Grid and Asymmetric Stretch Prevention:**
-   - Multi-column CSS Grid containers (`ResponsiveGrid`, multi-column cards,
-     gallery sections) MUST specify `align-content: start; align-items: start;`.
-     This prevents unequal column heights from vertically stretching short
-     sibling items (e.g., preventing a pill-shaped `SegmentedControl` from
-     expanding into a giant 220px oval/circle).
-   - Interactive components inside grid layouts must specify `align-self: start`
-     where stretching is inappropriate.
-
-3. **Flexbox Compression & Text Overflow Protection:**
-   - In horizontal flex rows pairing titles or long descriptions with trailing
-     metrics or actions (e.g. `ListRow`, `PageHeader`, `FilterBar`), trailing
-     slots (`.ds-list-row__trailing`, buttons, status chips, monetary amounts)
-     MUST specify `flex-shrink: 0; white-space: nowrap;`.
-   - The flexible text container (`.ds-list-row__main`, titles) must specify
-     `flex: 1 1 auto; min-width: 0;` so that long text wraps or truncates
-     gracefully without crushing adjacent elements.
-   - Monetary amounts (`.ds-money`) must NEVER use
-     `overflow-wrap: anywhere; white-space: normal;` — currency amounts must
-     stay on a single line
-     (`white-space: nowrap; font-variant-numeric: tabular-nums;`).
-   - Financial summaries (`.ds-money-summary`) must adapt responsively on
-     compact screens (`< 720px`) by stacking or using a balanced 2-column card
-     layout to prevent label clipping and tabular number truncation.
-
-4. **Spacing Rhythm & Visual Hierarchy:**
-   - Spacing between elements must strictly use the named 4px tokens. Never
-     collapse gaps completely or use arbitrary un-tokenized gaps:
-     - `--space-1` (4px): tightly coupled sub-elements (icon + label in compact
-       badge, segmented control item padding)
-     - `--space-2` (8px): intra-field gaps (label to control, inline chip list,
-       tight button pairs)
-     - `--space-3` (12px): list row padding, filter bar items, related form
-       groups, section internal spacing
-     - `--space-4` (16px): intra-card element stacking, section content padding
-     - `--space-5` (20px) / `--space-6` (24px): distinct form sections, cards in
-       a stack, dialog content gaps
-     - `--space-7` (32px) / `--space-8` (40px): page-level landmarks and main
-       layout margins
-   - Every interactive control must provide at least `--space-2` (8px) breathing
-     room from neighboring elements.
-   - Distinct management sections and cards must maintain `--space-3` (12px) to
-     `--space-4` (16px) vertical gap spacing.
-   - Top-level shell status banners must include bottom margin
-     (`margin-bottom: var(--space-4)`).
-
-5. **Z-Index Layering & Overlay Hierarchy:**
-   - Content / Base: `z-index: 0` (`--layer-content`)
-   - Sticky Action / Filter Bars: `z-index: 10` (`--layer-sticky`)
-   - Fixed Mobile Bottom Navigation: `z-index: 20` (`--layer-navigation`)
-   - Modals, Drawers & Overlays (`.ds-modal-overlay`, `.local-ui-overlay`):
-     `z-index: 40` (`--layer-overlay`, ensuring overlays sit cleanly over bottom
-     navigation)
-   - Floating Toasts / Global Status Notifications: `z-index: 50`
-     (`--layer-toast`)
-   - Ephemeral feedback (`Toast`) must render inside a dedicated fixed overlay
-     container. Actions associated with notifications (Dismiss, Undo) must be
-     colocated inside the floating notification container, never in regular
-     flow.
-
-6. **Mobile Navigation & Touch Ergonomics:**
-   - Compact screens (`< 720px`) MUST anchor application navigation to the
-     bottom viewport edge with safe-area padding
-     (`padding-bottom: max(var(--space-2), env(safe-area-inset-bottom))`).
-   - Bottom sheets (e.g. `FilterSheet` or modal dialogs) must include bottom
-     safe-area clearance
-     (`padding-bottom: max(var(--space-5), env(safe-area-inset-bottom))`).
-   - Content container `<main>` must maintain bottom clearance
-     (`padding-bottom: var(--sticky-bar-clearance-mobile)` on mobile,
-     `var(--sticky-bar-clearance-desktop)` on desktop) and interactive fields
-     must set `scroll-margin-bottom` so scrolled content and focused inputs are
-     never occluded behind sticky action bars or the fixed navigation bar.
-   - Touch targets must meet the minimum 44px boundary.
-
-7. **Dialogs and Form State Hygiene:**
-   - Every modal, editor, or confirmation dialog must provide a secondary
-     `Cancel` button alongside the primary action.
-   - Pristine forms must suppress draft warning banners (`DraftStatus`) until
-     actual user modification occurs (`isDirty === true`).
-   - Safe focus restoration must occur on dialog/modal exit.
+- Aim for at least 44px touch targets and a clear separation between adjacent
+  actions. Use the spacing and layer tokens in `src/design-system/tokens.css`.
+  Let compact controls take their natural width. Give related fields such as
+  amount and currency one row when both remain usable. Stack or wrap when
+  long content, a narrower viewport or larger type requires it.
+- In flex rows, let descriptive text shrink and wrap with `min-width: 0`.
+  Keep ordinary amounts together. Give an exceptional amount its own space or
+  allow a last-resort wrap so the full sign, currency and digits stay readable.
+  Test a long merchant beside a large amount. Avoid a column of single digits.
+  Top-align unequal grid items to keep short controls from stretching.
+- For Expenses, the concrete period opens the date field. Day, Month and Year
+  keep the anchor date, All drops the date restriction, and Today returns to
+  the local calendar day. The bookkeeping cutoff affects new entry defaults.
+  Stage amount ranges in the filter sheet until Apply. Removing a filter
+  should visibly update both the list and the matching totals.
+- Put infrequent choices behind descriptive actions. Show quick choices near
+  the current value, and keep the whole list searchable where useful.
+  See [shared category choices](src/features/category-choices.tsx) and
+  [CategoryPicker](src/design-system/components/domain/category-picker.tsx).
+- Keep frequent saves reachable with reduced height, the bottom navigation and
+  safe-area insets. In a long AdaptiveDialog, use FormActions with
+  `ds-dialog__pair ds-dialog__footer` for two short actions. Check that the last
+  field scrolls clear of the footer. Leave room for errors. Toasts must leave
+  actionable controls usable.
+- Cancel staged edits without applying them. A single-choice sheet can commit
+  on selection. Give each sheet an accessible title, a way to close and a
+  predictable focus destination. Back dismisses the top sheet first. Guard
+  dirty workflows and hide draft warnings on pristine forms.
 
 ## Component scope
 
@@ -408,28 +302,22 @@ pending control keeps its label or an equally descriptive accessible name.
   compact screens detail becomes a focused sequence with safe-area-aware
   actions; on wider screens it may use the approved MasterDetail composition.
 
-## Component Verification Contract
+## Checking the result
 
-Before application screens consume the system, implementation must provide a
-development-only component gallery reachable through the npm development workflow.
-It must render:
-
-- every primitive and pattern state on the dark canvas and each surface;
-- automated contrast checks for the documented semantic token pairings;
-- compact, medium, and wide compositions;
-- long labels, large monetary values, empty values, errors, pending, disabled,
-  selected, and focus-visible states;
-- the immediate-by-default motion policy, reduced-motion fallback for the few
-  functional indicators, and forced-colors/high-contrast behavior where the
-  browser supports inspection; and
-- representative mobile and desktop screenshots plus accessibility-tree checks
-  through `agent-browser` and Chromium.
-
-The gallery is a verification surface, not a production route or a second
-component documentation framework. Exact token tuning happens there before
-screens are considered visually accepted. Changes to a shared component require
-checking all mapped screen consumers rather than only the component in
-isolation.
+- Run `npm run dev` and open the
+  [development gallery](http://127.0.0.1:5173/did-it-become-what-you-like/src/design-system/gallery.html).
+  The quick links lead to field, filter, saving, money and dialog examples.
+  Under Dialogs, open the modal sheet, type a change, Cancel, reopen and Save.
+  Test keyboard focus on return. Other fixtures include static states.
+- `npm run gallery:verify` builds the separate gallery and runs the pinned
+  browser with axe. It checks the gallery heading, three widths, an open menu
+  and an edit sheet. Inspect `.agent-browser/artifacts/design-system-*.png`.
+  Automated checks have limited coverage of contrast, focus order and touch.
+- Use `npm run audit:capture -- .e2e-artifacts/phone -g '390.*spending'`
+  for actual application screens. Check visible rows, signed totals, keyboard
+  clearance, overlays and return paths. Exercise state changes in the relevant
+  `npm run test:e2e -- <suite>` journey. Check callers of a changed facade.
+  Report physical-device testing separately from browser emulation.
 
 ## Deferred Work
 

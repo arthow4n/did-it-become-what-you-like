@@ -5,7 +5,10 @@ import {
   createDatasetChange,
   emptyPortableDataset,
 } from "../../src/adapters/sync/causal.ts";
-import type { McpInboxOperation } from "../../src/domain/mcp/index.ts";
+import type {
+  McpInboxAddExpense,
+  McpInboxOperation,
+} from "../../src/domain/mcp/index.ts";
 
 export async function installRecoveryDrive(
   page: Page,
@@ -59,7 +62,6 @@ export async function installRecoveryDrive(
       changes: [change],
     }),
   });
-  await page.setViewportSize({ width: 360, height: 720 });
   await page.addInitScript(({ name, body, stallStorage, autoConnect }) => {
     if (stallStorage) {
       IDBFactory.prototype.open = () => new EventTarget() as IDBOpenDBRequest;
@@ -144,4 +146,32 @@ export async function installRecoveryDrive(
       },
     };
   }, { name: CAUSAL_SYNC_FILE_NAME, body, stallStorage, autoConnect });
+}
+
+// The ledger and browser clock in this scenario both use 27 December 2026.
+export async function returnFromChat(page: Page) {
+  // A fast switch from ChatGPT may happen inside the focus debounce period.
+  const entries: McpInboxAddExpense[] = Array.from({ length: 6 }, (_, i) => ({
+    opType: "add_expense",
+    opId: "op-" + i,
+    generation: 1,
+    createdAt: "2026-12-27T09:0" + i + ":00.000Z",
+    expense: {
+      type: "expense",
+      schemaVersion: 1,
+      id: "e-" + i,
+      categoryId: "category-uncategorized",
+      projectId: "project-se",
+      date: "2026-12-27",
+      currency: "SEK",
+      merchant: i === 5 ? "星巴克" : "Hemköp " + i,
+      description: i === 5 ? "冰咖啡" : "Kaffe",
+      amount: "-35",
+      source: "manual",
+    },
+  }));
+  await page.evaluate((ops) => {
+    Reflect.get(window, "queueAi")(ops);
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, entries as unknown);
 }

@@ -79,13 +79,16 @@ import {
   Tooltip,
   WorkflowProgress,
 } from "./components.tsx";
-import { AlertCircle, Check, Plus, Settings, X } from "lucide-react";
+import { AlertCircle, Check, Plus, X } from "lucide-react";
 
 const longLabel =
   "A deliberately long merchant and category label that must wrap without creating page-level horizontal scrolling";
 
 export function DesignSystemGallery() {
   const [period, setPeriod] = useState("month");
+  const [category, setCategory] = useState("groceries");
+  const [merchant, setMerchant] = useState("Åström 咖啡");
+  const [draftMerchant, setDraftMerchant] = useState(merchant);
   const [saved, setSaved] = useState<"idle" | "saving" | "saved" | "failed">(
     "idle",
   );
@@ -131,11 +134,22 @@ export function DesignSystemGallery() {
                 }
               />
             }
-            actions={
-              <IconButton aria-label="Gallery settings" icon={<Settings />} />
-            }
           />
-
+          <Inline>
+            <LinkButton href="#gallery-fields" variant="quiet">
+              Fields
+            </LinkButton>
+            <LinkButton href="#gallery-filters" variant="quiet">
+              Filters
+            </LinkButton>
+            <LinkButton href="#gallery-status" variant="quiet">
+              Saving
+            </LinkButton>
+            <LinkButton href="#gallery-money" variant="quiet">Money</LinkButton>
+            <LinkButton href="#gallery-help" variant="quiet">
+              Dialogs
+            </LinkButton>
+          </Inline>
           <Banner
             tone="warning"
             title="Review needed"
@@ -169,7 +183,7 @@ export function DesignSystemGallery() {
               />
             </section>
 
-            <section className="ds-gallery__section">
+            <section id="gallery-fields" className="ds-gallery__section">
               <Heading size="sm">Fields and selection</Heading>
               <TextField
                 label="Merchant"
@@ -263,7 +277,8 @@ export function DesignSystemGallery() {
               />
               <CategoryPicker
                 label="Category"
-                value="groceries"
+                value={category}
+                onValueChange={setCategory}
                 categories={[{ id: "groceries", label: "Groceries" }, {
                   id: "dining",
                   label: "Dining",
@@ -297,7 +312,7 @@ export function DesignSystemGallery() {
             </section>
           </ResponsiveGrid>
 
-          <section className="ds-gallery__surface">
+          <section id="gallery-filters" className="ds-gallery__surface">
             <Heading size="sm">Filter, picker, and form patterns</Heading>
             <FilterBar>
               <PeriodPicker value={period} onValueChange={setPeriod} />
@@ -378,7 +393,7 @@ export function DesignSystemGallery() {
             </Card>
           </section>
 
-          <section className="ds-gallery__surface">
+          <section id="gallery-status" className="ds-gallery__surface">
             <Heading size="sm">Loading, saving, saved, and failed</Heading>
             <InlineNotice
               tone={saved === "failed"
@@ -471,7 +486,7 @@ export function DesignSystemGallery() {
               </EmptyState>
             </section>
 
-            <section className="ds-gallery__section">
+            <section id="gallery-money" className="ds-gallery__section">
               <Heading size="sm">Money and domain composites</Heading>
               <MoneySummary
                 items={[{
@@ -566,26 +581,54 @@ export function DesignSystemGallery() {
             <Inline>
               <AdaptiveDialog
                 trigger={<Button>Open modal sheet</Button>}
-                title="Add an expense"
+                title="Edit merchant"
+                onOpenChange={(open) => {
+                  if (open) setDraftMerchant(merchant);
+                }}
               >
-                <Stack gap={4}>
-                  <Text>
-                    Focus is contained by Mantine and returns to the trigger on
-                    close.
-                  </Text>
-                  <Button>Continue</Button>
-                </Stack>
+                {(close) => (
+                  <Stack gap={4}>
+                    <TextField
+                      label="Merchant"
+                      value={draftMerchant}
+                      onChange={setDraftMerchant}
+                    />
+                    <Text>Only this example will change.</Text>
+                    <FormActions className="ds-dialog__pair ds-dialog__footer">
+                      <Button variant="secondary" onPress={close}>
+                        Cancel
+                      </Button>
+                      <Button
+                        onPress={() => {
+                          setMerchant(draftMerchant);
+                          close();
+                        }}
+                      >
+                        Save changes
+                      </Button>
+                    </FormActions>
+                  </Stack>
+                )}
               </AdaptiveDialog>
               <AdaptiveDialog
                 trigger={<Button variant="secondary">Open confirmation</Button>}
                 title="Discard changes"
               >
-                <Stack gap={4}>
-                  <InlineNotice tone="warning">
-                    Unsaved values will be discarded.
-                  </InlineNotice>
-                  <Button variant="danger">Discard changes</Button>
-                </Stack>
+                {(close) => (
+                  <Stack gap={4}>
+                    <InlineNotice tone="warning">
+                      Unsaved values will be discarded.
+                    </InlineNotice>
+                    <FormActions className="ds-dialog__pair ds-dialog__footer">
+                      <Button variant="secondary" onPress={close}>
+                        Keep editing
+                      </Button>
+                      <Button variant="danger" onPress={close}>
+                        Discard changes
+                      </Button>
+                    </FormActions>
+                  </Stack>
+                )}
               </AdaptiveDialog>
               <ConfirmDialog
                 trigger={<Button variant="secondary">Confirm action</Button>}
@@ -639,6 +682,7 @@ export function DesignSystemGallery() {
               </Tooltip>
               <IconButton aria-label="Help for amount" icon={<AlertCircle />} />
             </Inline>
+            <Text>Example merchant · {merchant || "Unspecified"}</Text>
             <Disclosure title="Long receipt lines">
               <ListRow
                 leading={

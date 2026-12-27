@@ -1,22 +1,25 @@
 # Agent Instructions
 
-## Communication
+## Start here
 
-- The repo owner commonly prompts coding agents using voice dictation. Expect
-  transcription errors, incorrect words, missing punctuation, repetitions, and
-  incomplete phrasing.
-- Infer the likely intention from context instead of treating obvious dictation
-  errors as literal requirements.
-- When wording is materially ambiguous, briefly recap what you understood and
-  identify the uncertain part before proceeding. Ask for clarification only when
-  different interpretations would meaningfully change the result.
-- Keep questions and decision prompts in small, prioritized batches that are
-  easy to read and answer in a terminal.
-- When gathering requirements, normally ask no more than ten numbered questions
-  in one batch. Use fewer when the topic benefits from a tighter exchange.
-- Give each question a concise explanation, a short concrete example when it
-  improves understanding, and a clearly labeled recommendation. Make it easy for
-  the owner to answer by number or accept all recommendations at once.
+The owner primarily logs purchases through ChatGPT and reviews or corrects
+them on an Android phone in portrait. Expect voice dictation, fragments and
+transcription errors. Infer intent from context and ask only when the answer
+materially affects the outcome. Keep questions short and prioritize them.
+
+- Use the Node version in `.node-version`, then `npm ci` and
+  `npm run browser:install` for browser work. `npm run dev` serves the app
+  under `/did-it-become-what-you-like/`.
+- **UI changes** · [Phone patterns and examples](DESIGN_SYSTEM.md#composing-phone-screens)
+  and [component guide](.agents/skills/ui-ux-design-system/SKILL.md).
+- **See an actual phone state** ·
+  `npm run audit:capture -- .e2e-artifacts/phone -g '390.*inbox'` and open
+  the resulting PNGs. Replace `inbox` with `spending`, `organize`, `receipt`
+  or `settings`. [Capture guide](.agents/skills/ui-audit-workflow/SKILL.md).
+- **ChatGPT changes** · See `server/mcp-protocol.ts`, `server/mcp-entry-context.ts`
+  and `server/mcp-tools.ts`. Test with `npm test -- server/mcp.test.ts`
+  and `npm run test:e2e -- ai-inbox`. Use isolated synthetic data. Never test
+  writes against the owner's ledger, Drive or connected MCP account.
 
 ## Git Workflow
 
@@ -31,17 +34,11 @@
 
 ## UI and Implementation Workflow
 
-- Do not begin application implementation until the repo owner explicitly
-  approves it. Requirements discussion, design-system definition, and milestone
-  planning do not imply implementation approval.
-- Finish and obtain approval for the relevant product requirements, screens,
-  workflows, and cross-cutting states before selecting detailed UI styling.
-- Before implementing or changing application UI, read `SPEC.md` and
-  `DESIGN_SYSTEM.md`, then inspect the implemented shared components. Reuse its
-  tokens, primitives, interaction patterns, and responsive rules instead of
-  creating parallel one-off UI.
-- When an approved pattern is missing, update the design system deliberately and
-  keep its documentation, reusable component, and affected screens consistent.
+- An implementation request authorizes routine design decisions. Keep a
+  discussion or review scoped to the requested advice unless asked to implement.
+- Check relevant behavior in `SPEC.md`, `DESIGN_SYSTEM.md` and the actual
+  shared components. Preserve the underlying user task. Update guidance if
+  a change invalidates a documented pattern.
 - Create or amend `IMPLEMENTATION_PLAN.md` only when the repo owner explicitly
   asks to convert work into a planned milestone, or when carrying forward an
   already active approved milestone. Do not infer a plan from the size of a
@@ -102,40 +99,12 @@
   browser, Pages, or CI check when the import graph cannot cover the change.
 - Run `npm run verify` locally as a final preflight for cross-cutting changes
   or to diagnose CI failures. CI/CD is the authority for merge and deployment.
-- Batch visual validation at the next named UI review checkpoint. Individual UI
-  tasks run affected tests; perform an earlier targeted gallery or
-  `agent-browser` check only when the task introduces or changes focus,
-  overlays, navigation, responsive layout, or another visual behavior that
-  cannot safely wait for the checkpoint.
-- A reviewer may trust exact successful evidence recorded for the same commit
-  and should rerun only risk-selected commands. Do not mechanically repeat the
-  implementer's complete command matrix. After a fix, rerun affected validation;
-  repeat the CI quality gate only when shared or cross-cutting code changed.
-- Record exact commands and results. An unsupported summary such as “tests pass”
-  is not sufficient evidence, but evidence collection must not cause an
-  otherwise identical command to be repeated without a stated risk reason.
-- When running background commands or long test suites (such as `test:e2e` or
-  full verification runs), expect them to take time. Never poll or loop on
-  status synchronously without a timer or schedule rapid/short wakeup timers,
-  which wastes massive amounts of tokens and context. While waiting for a
-  running command, do not perform speculative parallel commands or actions. The
-  reactive system notifies the agent upon command completion; simply stop
-  calling tools to end the turn and wait for the system notification. If a
-  fallback timer is ever required, schedule a proper timer using a substantial
-  duration or progressive backoff rather than continuous polling or fast fixed
-  intervals.
-- Trust subagents (such as code review or research agents) to complete their
-  delegated work. Reviewers and researchers often perform extensive read-only
-  analysis across many files, which naturally takes time. While waiting for a
-  subagent (especially for code review or research), do not actively dispatch
-  premature commands or actions (e.g. running full test suites speculatively
-  while review is ongoing), because any review findings will require fixes
-  followed by rerunning tests anyway, wasting everyone's time and execution
-  budget. Never poll subagents frequently in tight loops or send rapid status
-  check messages. The messaging system wakes the orchestrator automatically when
-  a subagent reports back. If a liveness check or reminder is required, schedule
-  a proper timer with a long, backed-off interval instead of continuously
-  polling.
+- For a visible interaction change, inspect a real phone-sized viewport and
+  verify the affected journey. Capture before and after when practical.
+  Check signed totals, retained input and focus after return where relevant.
+  `npm run verify` omits Playwright, visual inspection and the gallery.
+- Record checks and results. Reuse valid evidence for unchanged code. Use
+  the available harness to track running commands through completion.
 - Keep E2E coverage deliberately small and limited to critical journeys and
   browser-integration seams which unit, actor, and component tests cannot prove.
   Do not duplicate the same state-transition assertions at every test layer.
@@ -163,12 +132,9 @@
 
 ### Codebase Decomposition and File Structure
 
-- **One component per file**: Every design-system component must live in its own
-  dedicated file under
-  `src/design-system/components/{primitives,patterns,domain}/<component-name>.tsx`.
-  Category barrels (`primitives.tsx`, `patterns.tsx`, `domain.tsx`) and the root
-  facade (`src/design-system/index.ts`) only re-export individual modules and
-  never define inline component implementations.
+- Follow the component folders under `src/design-system/components/`. Keep
+  export barrels focused on exports. Co-locate small private helpers with
+  their primary consumer.
 - **Feature and actor modularity**: Do not build monolithic multi-thousand-line
   files. When complex features, state machines, or screens grow or encompass
   multiple responsibilities (e.g. data types, pure operations, actor machines,

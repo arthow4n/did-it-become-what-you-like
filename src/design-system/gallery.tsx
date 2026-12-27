@@ -437,9 +437,7 @@ export function DesignSystemGallery() {
                 ? <Button variant="quiet" onPress={save}>Retry</Button>
                 : undefined}
             />
-            <Toast autoClose={false}>
-              Saved status remains available as a non-critical confirmation.
-            </Toast>
+            {saved === "saved" && <Toast>Example expense saved.</Toast>}
           </section>
 
           <ResponsiveGrid columns={2}>
@@ -698,8 +696,16 @@ export function DesignSystemGallery() {
             <Divider />
             <Skeleton style={{ width: "70%" }} />
             <StickyActionBar>
-              <Button variant="secondary">Cancel</Button>
-              <Button>Save expense</Button>
+              <Button
+                variant="secondary"
+                isDisabled={saved === "saving"}
+                onPress={() => setSaved("idle")}
+              >
+                Reset example
+              </Button>
+              <Button pending={saved === "saving"} onPress={save}>
+                {saveLabel}
+              </Button>
             </StickyActionBar>
           </section>
 

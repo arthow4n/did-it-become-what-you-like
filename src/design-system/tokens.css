@@ -14,7 +14,6 @@
 
   body {
     margin: 0;
-    min-width: 320px;
     background: var(--color-canvas);
     color: var(--color-text-primary);
     font-family: var(--font-family-ui);
@@ -714,9 +713,9 @@
   .ds-badge,
   .ds-status-dot {
     display: inline-flex;
-    flex-shrink: 0;
-    white-space: nowrap;
-    max-width: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     height: auto;
     min-height: 32px;
     align-items: center;
@@ -726,8 +725,6 @@
   }
 
   .ds-chip {
-    flex: 0 1 auto;
-    max-width: 100%;
     padding: 0 var(--space-1) 0 var(--space-3);
     border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-2);
@@ -756,10 +753,14 @@
     color: var(--color-info);
   }
 
-  .ds-badge .mantine-Badge-label {
+  .ds-badge .mantine-Badge-label,
+  .ds-status-dot .mantine-Badge-label {
+    min-width: 0;
     overflow: visible;
     text-overflow: clip;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: var(--line-height-tight);
   }
 
   .ds-badge[data-tone="positive"],

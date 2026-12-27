@@ -310,13 +310,15 @@ pending control keeps its label or an equally descriptive accessible name.
   Under Dialogs, open the modal sheet, type a change, Cancel, reopen and Save.
   Test keyboard focus on return. Other fixtures include static states.
 - `npm run gallery:verify` builds the separate gallery and runs the pinned
-  browser with axe. It checks the gallery heading, three widths, an open menu
-  and an edit sheet. Inspect `.agent-browser/artifacts/design-system-*.png`.
+  browser with axe. It checks for horizontal overflow at three widths and
+  inspects an open menu and an edit sheet. View `.agent-browser/artifacts/design-system-*.png`.
   Automated checks have limited coverage of contrast, focus order and touch.
 - Use `npm run audit:capture -- .e2e-artifacts/phone -g '390.*spending'`
   for actual application screens. Check visible rows, signed totals, keyboard
   clearance, overlays and return paths. Exercise state changes in the relevant
   `npm run test:e2e -- <suite>` journey. Check callers of a changed facade.
+  When testing a keyboard resize, use `expectFieldInReach` from
+  `e2e/playwright.ts` to catch a focused input covered by a sticky button.
   Report physical-device testing separately from browser emulation.
 
 ## Deferred Work

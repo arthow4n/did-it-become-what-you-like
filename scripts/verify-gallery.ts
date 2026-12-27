@@ -131,6 +131,16 @@ async function main(): Promise<void> {
       ) {
         throw new Error(`Gallery heading missing at ${name} viewport`);
       }
+      await runAgent(installed, [
+        "eval",
+        `(() => {
+          const { clientWidth, scrollWidth } = document.documentElement;
+          if (scrollWidth > clientWidth) {
+            throw new Error("Gallery overflows at ${name} (" + scrollWidth + "px in " + clientWidth + "px)");
+          }
+          return true;
+        })()`,
+      ]);
       const screenshot = join(ARTIFACT_ROOT, `design-system-${name}.png`);
       await runAgent(installed, ["screenshot", "--full", screenshot]);
       if (!(await isFile(screenshot))) {

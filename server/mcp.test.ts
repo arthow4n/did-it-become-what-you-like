@@ -486,6 +486,7 @@ test("full OAuth 2.1 flow with DCR, CSRF, PKCE S256, refresh rotation, and revoc
     },
     body: new URLSearchParams({
       csrf: csrf2,
+      scope: "bookkeeping:read bookkeeping:write",
       client_id: dcr.client_id,
       redirect_uri: redirectUri,
       code_challenge: codeChallenge,

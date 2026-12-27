@@ -385,6 +385,12 @@
     text-decoration: none;
   }
 
+  .ds-button .mantine-Button-inner,
+  .ds-button .mantine-Button-label {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .ds-button .mantine-Button-label {
     display: inline-flex;
     align-items: center;

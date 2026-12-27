@@ -21,7 +21,7 @@ import type {
   PersistDraftInput,
   RestoreManualExpenseInput,
 } from "./types.ts";
-import { DEFAULT_PERSISTENCE_KEY } from "./types.ts";
+import { DEFAULT_PERSISTENCE_KEY, RECOVERY_KEY_PREFIX } from "./types.ts";
 import {
   draftForEditing,
   initialDraftFromRequest,
@@ -34,10 +34,19 @@ import {
   commitExpense,
   deleteExpense,
   hydrateExpense,
+  newRecoveryKey,
   openExpense,
   persistDraft,
   restoreExpense,
 } from "./operations.ts";
+
+// Browser Back can revisit an editor whose draft has already been saved or
+// discarded. A new purchase must never reuse the previous reservation.
+function freshKey({ context }: { context: ManualExpenseContext }) {
+  return context.persistenceKey.startsWith(RECOVERY_KEY_PREFIX)
+    ? newRecoveryKey()
+    : context.persistenceKey;
+}
 
 export const manualExpenseSetup = setup({
   types: {
@@ -79,6 +88,7 @@ export const manualExpenseSetup = setup({
     ),
   },
   actions: {
+    checkpointDraft: () => {},
     persistDraftChange: assign({
       draft: ({ context, event }) =>
         event.type === "expense.change"
@@ -103,6 +113,7 @@ export const manualExpenseSetup = setup({
         context.draft,
         context.originalExpense,
         context.originalObservations,
+        context.openRequest?.initialDraft,
       ),
   },
 });
@@ -112,8 +123,11 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
   initial: "idle",
   context: ({ input }) => ({
     persistenceKey: input?.persistenceKey ?? DEFAULT_PERSISTENCE_KEY,
-    draft: input?.request?.initialDraft ??
-      initialDraftFromRequest(input?.request),
+    restoreExisting: input?.restoreExisting ?? false,
+    restored: false,
+    draft: input?.restoreExisting
+      ? null
+      : initialDraftFromRequest(input?.request),
     originalExpense: input?.request?.expense ?? null,
     originalObservations: [],
     barcodeProductLabels: {},
@@ -128,6 +142,11 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
   states: {
     idle: {
       always: [
+        {
+          target: "hydrating",
+          guard: ({ context }) => context.restoreExisting,
+          actions: assign({ restoreExisting: () => false }),
+        },
         {
           target: "editing",
           guard: ({ context }) => context.draft !== null,
@@ -175,12 +194,16 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
       tags: ["dirty", "loading"],
       invoke: {
         src: "hydrateDraft",
-        input: ({ context }) => ({ key: context.persistenceKey }),
+        input: ({ context }) => ({
+          key: context.persistenceKey,
+          request: context.openRequest ?? undefined,
+        }),
         onDone: [
           {
             target: "editing",
             guard: "hasHydratedDraft",
             actions: assign({
+              restored: () => true,
               draft: ({ event }) => event.output!.draft,
               originalExpense: ({ event }) => event.output!.originalExpense,
               originalObservations: ({ event }) =>
@@ -192,7 +215,11 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
               error: () => null,
             }),
           },
-          { target: "opening", guard: "hasOpenRequest" },
+          {
+            target: "opening",
+            guard: "hasOpenRequest",
+            actions: assign({ persistenceKey: freshKey }),
+          },
           { target: "idle", actions: assign({ error: () => null }) },
         ],
         onError: {
@@ -209,7 +236,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
       },
       on: {
         "expense.change": {
-          actions: "persistDraftChange",
+          actions: ["persistDraftChange", "checkpointDraft"],
         },
         "expense.discard": "discarding",
         "expense.open": {
@@ -284,7 +311,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
       },
       on: {
         "expense.change": {
-          actions: "persistDraftChange",
+          actions: ["persistDraftChange", "checkpointDraft"],
         },
         "expense.cancel": "cancelled",
         "expense.discard": "discarding",
@@ -301,6 +328,19 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
     editing: {
       tags: ["dirty"],
       on: {
+        "expense.checkpoint-failed": {
+          guard: ({ context, event }) =>
+            context.persistenceRevision === event.revision,
+          target: "draftSaveFailed",
+          actions: assign({
+            error: ({ event }) =>
+              contractFailureFromError(event.error, {
+                code: "unknown",
+                message: "Could not back up this draft on this device.",
+                retryable: true,
+              }),
+          }),
+        },
         "expense.observations-loaded": {
           guard: ({ context, event }) =>
             context.originalExpense?.id === event.expenseId,
@@ -320,7 +360,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
           }),
         },
         "expense.change": {
-          actions: "persistDraftChange",
+          actions: ["persistDraftChange", "checkpointDraft"],
         },
         "expense.submit": [
           { target: "saving", guard: "hasValidDraft" },
@@ -437,7 +477,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
         ],
         "expense.change": {
           target: "editing",
-          actions: "persistDraftChange",
+          actions: ["persistDraftChange", "checkpointDraft"],
         },
         "expense.submit": [
           { target: "saving", guard: "hasValidDraft" },
@@ -487,6 +527,8 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
             result: ({ event }) => event.output,
             draft: () => null,
             originalExpense: () => null,
+            restored: () => false,
+            persistenceKey: freshKey,
             openRequest: ({ event }) => ({
               projectId: event.output.expense.projectId,
             }),
@@ -565,7 +607,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
         "expense.change": {
           target: "editing",
           guard: "hasDraft",
-          actions: "persistDraftChange",
+          actions: ["persistDraftChange", "checkpointDraft"],
         },
         "expense.delete": {
           target: "deleteConfirming",
@@ -628,7 +670,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
         "expense.retry": "saving",
         "expense.change": {
           target: "editing",
-          actions: "persistDraftChange",
+          actions: ["persistDraftChange", "checkpointDraft"],
         },
         "expense.delete": {
           target: "deleteConfirming",
@@ -691,7 +733,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
       },
     },
     deleteConfirming: {
-      tags: ["confirming-delete"],
+      tags: ["dirty", "confirming-delete"],
       on: {
         "expense.confirm-delete": "deleting",
         "expense.cancel-delete": "editing",
@@ -732,7 +774,7 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
       },
     },
     deleteFailed: {
-      tags: ["error"],
+      tags: ["dirty", "error"],
       on: {
         "expense.retry-delete": "deleting",
         "expense.cancel-delete": "editing",
@@ -862,6 +904,37 @@ export function createManualExpenseMachine(
   dependencies: ManualExpenseDependencies,
 ) {
   return manualExpenseMachine.provide({
+    actions: {
+      // Open the IndexedDB transaction during the change event. Its write is
+      // ordered before subsequent save/discard transactions, even on a peer.
+      // Input and field subscriptions never wait for I/O or change state.
+      checkpointDraft: ({ context, self }) => {
+        if (dependencies.draftStorage !== "device" || !context.draft) return;
+        const {
+          draft,
+          persistenceKey: key,
+          persistenceRevision: revision,
+          originalExpense,
+        } = context;
+        const modified = isDraftModified(
+          draft,
+          originalExpense,
+          context.originalObservations,
+          context.openRequest?.initialDraft,
+        );
+        const write = modified
+          ? persistDraft(dependencies.local, {
+            key,
+            revision,
+            draft,
+            originalExpenseId: originalExpense?.id,
+          })
+          : clearDraft(dependencies.local, { key });
+        void write.catch((error: unknown) => {
+          self.send({ type: "expense.checkpoint-failed", revision, error });
+        });
+      },
+    },
     actors: {
       hydrateDraft: fromPromise(({ input }: { input: HydrateDraftInput }) =>
         hydrateExpense(dependencies, input)

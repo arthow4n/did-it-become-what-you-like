@@ -33,7 +33,10 @@ export interface LocalQueryPort {
   ): Promise<readonly LocalEntry<T>[]>;
 }
 
-export interface LocalPort extends LocalTransactionPort, LocalQueryPort {}
+export interface LocalPort extends LocalTransactionPort, LocalQueryPort {
+  /** Queue a local-only, unindexed draft before the page can be unloaded. */
+  checkpointDraft?(key: LocalKey, value?: JsonValue): Promise<void>;
+}
 
 export interface LocalTransaction {
   /** Identifies the records snapshot, including any writes in this transaction. */

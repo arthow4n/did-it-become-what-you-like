@@ -42,10 +42,11 @@ import type {
   PersistedManualExpense,
   RestoreManualExpenseInput,
 } from "./types.ts";
-import { DEFAULT_EXPENSE_DAY_BOUNDARY } from "./types.ts";
+import { DEFAULT_EXPENSE_DAY_BOUNDARY, RECOVERY_KEY_PREFIX } from "./types.ts";
 import {
   draftForEditing,
   draftFromExpense,
+  observationDraftsFromRecords,
   signedAmount,
   storageDraft,
   validateManualExpenseDraft,
@@ -69,6 +70,26 @@ export function defaultIds(): Pick<IdPort, "next"> {
       return StableIdSchema.parse(`${prefix}-${random}`);
     },
   };
+}
+
+// The same unfinished purchase can be opened in more than one tab. Reserve
+// its record ID up front to share the worker's existing retry protection.
+export function newRecoveryKey(): string {
+  const suffix = globalThis.crypto?.randomUUID?.() ??
+    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return RECOVERY_KEY_PREFIX + "expense-" + suffix;
+}
+
+export function reservedExpenseId(
+  input: CommitManualExpenseInput,
+): StableId | undefined {
+  if (
+    input.originalExpenseId !== undefined ||
+    !input.key.startsWith(RECOVERY_KEY_PREFIX)
+  ) return;
+  const id = input.key.slice(RECOVERY_KEY_PREFIX.length);
+  if (!id.startsWith("expense-")) return;
+  return StableIdSchema.parse(id);
 }
 
 export function isObject(value: unknown): value is Record<string, unknown> {
@@ -259,6 +280,9 @@ export async function hydrateExpense(
       const originalExpenseId = typeof snapshot.originalExpenseId === "string"
         ? snapshot.originalExpenseId
         : undefined;
+      if (input.request && input.request.expense?.id !== originalExpenseId) {
+        throw adapterError("conflict", "manual-expense.hydrate");
+      }
       const originalValue = originalExpenseId === undefined
         ? undefined
         : await tx.get<JsonValue>("records", originalExpenseId);
@@ -278,7 +302,17 @@ export async function hydrateExpense(
         revision: snapshot.revision,
         // Keep text fields exactly as entered while the form is editable. The
         // other draft values retain their existing normalization behavior.
-        draft: draftForEditing(candidate),
+        draft: draftForEditing({
+          ...candidate,
+          ...(candidate.barcodeObservations === undefined &&
+              obsData.observations.length
+            ? {
+              barcodeObservations: observationDraftsFromRecords(
+                obsData.observations,
+              ),
+            }
+            : {}),
+        }),
         originalExpense,
         originalObservations: obsData.observations,
         barcodeProductLabels: obsData.productLabels,
@@ -301,10 +335,33 @@ export async function persistDraft(
       ? {}
       : { originalExpenseId: input.originalExpenseId }),
   };
+  if (local.checkpointDraft && input.key.startsWith(RECOVERY_KEY_PREFIX)) {
+    return local.checkpointDraft(input.key, asJsonValue(value));
+  }
   await local.transaction(
     "readwrite",
     (tx) => tx.put("workflow-snapshots", input.key, asJsonValue(value)),
   );
+}
+
+export function manualExpenseRecord(
+  id: StableId,
+  draft: ManualExpenseDraft,
+): Expense {
+  return ExpenseSchema.parse({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    type: "expense",
+    id,
+    projectId: draft.projectId,
+    categoryId: draft.categoryId,
+    date: draft.date,
+    ...(draft.time === undefined ? {} : { time: draft.time }),
+    amount: signedAmount(draft),
+    currency: draft.currency,
+    ...(draft.merchant === undefined ? {} : { merchant: draft.merchant }),
+    description: draft.description,
+    source: "manual",
+  });
 }
 
 export async function commitExpense(
@@ -313,7 +370,7 @@ export async function commitExpense(
     "local" | "ids" | "draftStorage" | "clock"
   >,
   input: CommitManualExpenseInput,
-  newExpenseId?: StableId,
+  newExpenseId: StableId | undefined = reservedExpenseId(input),
 ): Promise<ExpenseCommitOutput> {
   const validation = validateManualExpenseDraft(input.draft);
   if (!validation.valid) {
@@ -348,20 +405,7 @@ export async function commitExpense(
       throw adapterError("not-found", "manual-expense.commit");
     }
     const id = existing?.id ?? newExpenseId ?? ids.next("expense");
-    const expense = ExpenseSchema.parse({
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      type: "expense",
-      id,
-      projectId: draft.projectId,
-      categoryId: draft.categoryId,
-      date: draft.date,
-      ...(draft.time === undefined ? {} : { time: draft.time }),
-      amount: signedAmount(draft),
-      currency: draft.currency,
-      ...(draft.merchant === undefined ? {} : { merchant: draft.merchant }),
-      description: draft.description,
-      source: "manual",
-    });
+    const expense = manualExpenseRecord(id, draft);
     const before = input.originalExpenseId === undefined && tx.recordsVersion
       ? await tx.recordsVersion()
       : undefined;
@@ -374,6 +418,9 @@ export async function commitExpense(
       const saved = expenseFromValue(previous);
       if (!saved || JSON.stringify(saved) !== JSON.stringify(expense)) {
         throw adapterError("conflict", "manual-expense.commit");
+      }
+      if (dependencies.draftStorage !== "memory") {
+        await tx.delete("workflow-snapshots", input.key);
       }
       committed = saved;
       return;
@@ -556,6 +603,9 @@ export async function clearDraft(
   local: LocalPort,
   input: ClearDraftInput,
 ): Promise<void> {
+  if (local.checkpointDraft && input.key.startsWith(RECOVERY_KEY_PREFIX)) {
+    return local.checkpointDraft(input.key);
+  }
   await local.transaction(
     "readwrite",
     (tx) => tx.delete("workflow-snapshots", input.key),

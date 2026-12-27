@@ -64,6 +64,11 @@ export type ManualExpenseOpenRequest = {
 export type ManualExpenseEvent =
   | { readonly type: "expense.hydrate" }
   | {
+    readonly type: "expense.checkpoint-failed";
+    readonly revision: number;
+    readonly error: unknown;
+  }
+  | {
     readonly type: "expense.open";
     readonly request?: ManualExpenseOpenRequest;
   }
@@ -104,6 +109,8 @@ export type ManualExpenseOutput =
 
 export type ManualExpenseContext = {
   readonly persistenceKey: string;
+  readonly restoreExisting: boolean;
+  readonly restored: boolean;
   readonly draft: ManualExpenseDraft | null;
   readonly originalExpense: Expense | null;
   readonly originalObservations: readonly BarcodeObservation[];
@@ -118,6 +125,7 @@ export type ManualExpenseContext = {
 };
 
 export type ManualExpenseMachineInput = {
+  readonly restoreExisting?: boolean;
   readonly persistenceKey?: string;
   readonly request?: ManualExpenseOpenRequest;
 };
@@ -128,7 +136,7 @@ export type ManualExpenseDependencies = {
   readonly clock?: Pick<ClockPort, "now">;
   readonly ids?: Pick<IdPort, "next">;
   readonly expenseDayBoundary?: string;
-  readonly draftStorage?: "memory";
+  readonly draftStorage?: "memory" | "device";
   readonly commitNewExpense?: (
     input: CommitManualExpenseInput,
   ) => Promise<ExpenseCommitOutput>;
@@ -157,7 +165,10 @@ export type PersistDraftInput = {
   readonly originalExpenseId?: string;
 };
 
-export type HydrateDraftInput = { readonly key: string };
+export type HydrateDraftInput = {
+  readonly key: string;
+  readonly request?: ManualExpenseOpenRequest;
+};
 export type ClearDraftInput = { readonly key: string };
 export type CommitManualExpenseInput = {
   readonly key: string;
@@ -175,6 +186,7 @@ export type RestoreManualExpenseInput = {
 };
 
 export const DEFAULT_EXPENSE_DAY_BOUNDARY = "03:00";
+export const RECOVERY_KEY_PREFIX = "workflow:manual-expense:draft:";
 export const DEFAULT_PERSISTENCE_KEY = "workflow:manual-expense";
 
 export type ManualExpenseCommitForShell = OrganizationCommitOutput;

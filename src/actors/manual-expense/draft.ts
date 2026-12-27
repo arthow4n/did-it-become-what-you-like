@@ -197,19 +197,28 @@ export function isDraftModified(
   draft: ManualExpenseDraft | null,
   original: Expense | null,
   originalObservations: readonly BarcodeObservation[] = [],
+  initial?: ManualExpenseDraft,
 ): boolean {
   if (draft === null) return false;
   if (original === null) {
     return Boolean(
       draft.amount.trim() ||
         draft.merchant?.trim() ||
-        draft.description?.trim() || draft.barcodeObservations?.length,
+        draft.description?.trim() || draft.barcodeObservations?.length ||
+        (initial && (
+          draft.categoryId !== initial.categoryId ||
+          draft.projectId !== initial.projectId ||
+          draft.currency !== initial.currency ||
+          draft.date !== initial.date ||
+          draft.time !== initial.time ||
+          draft.direction !== initial.direction
+        )),
     );
   }
   const originalDraft = draftFromExpense(original, originalObservations);
   return (
     draft.amount !== originalDraft.amount ||
-    draft.merchant !== originalDraft.merchant ||
+    (draft.merchant ?? "") !== (originalDraft.merchant ?? "") ||
     draft.description !== originalDraft.description ||
     JSON.stringify(draft.barcodeObservations ?? []) !==
       JSON.stringify(originalDraft.barcodeObservations ?? []) ||
@@ -255,7 +264,9 @@ export function storageDraft(draft: ManualExpenseDraft): ManualExpenseDraft {
     currency: draft.currency,
     ...(draft.merchant === undefined ? {} : { merchant: draft.merchant }),
     description: draft.description,
-    ...(draft.barcodeObservations?.length
+    // An empty array records an intentional removal. An absent value means
+    // the editor has not loaded the existing barcodes yet.
+    ...(draft.barcodeObservations !== undefined
       ? { barcodeObservations: [...draft.barcodeObservations] }
       : {}),
     direction: draft.direction,

@@ -701,3 +701,33 @@
     }
   }
 }
+
+@layer components {
+  .local-ui-restored {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding-inline-start: var(--space-3);
+    background: var(--color-info-surface);
+    color: var(--color-info);
+    border-radius: var(--radius-control);
+    font-size: var(--font-size-label);
+  }
+
+  .local-ui-resume {
+    align-self: flex-start;
+    max-width: 100%;
+  }
+
+  .local-ui-resume svg {
+    flex: none;
+  }
+
+  .local-ui-resume__label {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

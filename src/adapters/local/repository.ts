@@ -68,6 +68,7 @@ import {
   SYNC_METADATA_STORE,
   toJsonObject,
   tombstoneKey,
+  WORKFLOW_STORE,
   writeProjection,
 } from "./schema.ts";
 
@@ -187,6 +188,29 @@ export class IndexedDbLocalRepository implements LocalRepository {
 
   private ensureOpen(): void {
     if (this.closed) throw adapterError("unavailable", "local.database.closed");
+  }
+
+  // A normal write waits for multiple reads, indexes and revision updates.
+  // An unload can cancel all of those callbacks, losing the last keystrokes.
+  // Drafts have their own revision, never sync, and are read by key only.
+  async checkpointDraft(key: LocalKey, value?: JsonValue): Promise<void> {
+    this.ensureOpen();
+    assertKey(key);
+    const operation = value === undefined
+      ? "local.value.delete"
+      : "local.value.put";
+    try {
+      this.options.beforeRequest?.(operation);
+      const tx = this.database.transaction(WORKFLOW_STORE, "readwrite");
+      const store = tx.objectStore(WORKFLOW_STORE);
+      if (value === undefined) store.delete(key);
+      else store.put({ key, value: cloneJson(value) } satisfies StoredEntry);
+      const done = idbDone(tx);
+      tx.commit?.();
+      await done;
+    } catch (error) {
+      throw isAdapterError(error) ? error : mapIndexedDbError(error, operation);
+    }
   }
 
   private async hydrate(): Promise<void> {
@@ -576,7 +600,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
     if (collection === RECORD_STORE) {
       await this.backupCurrent(transaction, context);
     }
-    const { revision } = await readRevision(
+    const { revision, previousValue } = await readRevision(
       transaction,
       collection,
       key,
@@ -603,6 +627,9 @@ export class IndexedDbLocalRepository implements LocalRepository {
       key,
       this.options,
     );
+    // A checkpoint was never part of the revision history. Clearing it on
+    // Save must not accumulate permanent metadata for each unfinished form.
+    if (collection === WORKFLOW_STORE && previousValue === undefined) return;
     await request(
       transaction.objectStore(SYNC_METADATA_STORE).put(
         {

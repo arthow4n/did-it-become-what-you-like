@@ -11,6 +11,7 @@ import {
   isDraftModified,
   type ManualExpenseOpenRequest,
   type ManualExpenseValidationErrors,
+  newRecoveryKey,
 } from "../../actors/manual-expense.ts";
 import { loadExpenseObservations } from "../../actors/manual-expense/operations.ts";
 import type { LocalPort } from "../../adapters/ports/local.ts";
@@ -42,6 +43,7 @@ import {
   ManualExpenseFields,
 } from "./manual-expense-fields.tsx";
 import { LoadingScreen } from "./navigation.tsx";
+
 export function ManualExpenseRecoveryScreen({
   message,
   onRetry,
@@ -149,6 +151,9 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   onManualReceipt,
   onUsefulAction,
   onDirtyChange,
+  onDiscardDisabledChange,
+  resumeKey,
+  onDraftKey,
   discardRequest,
   onClosed,
   expenseDayBoundary,
@@ -166,13 +171,16 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   onManualReceipt?: () => void;
   onUsefulAction?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onDiscardDisabledChange?: (disabled: boolean) => void;
+  resumeKey?: string;
+  onDraftKey?: (key: string) => void;
   discardRequest?: number;
   onClosed: (status?: "deleted" | "saved") => void;
 }) {
-  const [machineKey, setMachineKey] = useState(0);
-  const persistenceKey = request.expense
-    ? `workflow:manual-expense:edit:${request.expense.id}`
-    : undefined;
+  const [session] = useState(() => ({
+    persistenceKey: resumeKey ?? newRecoveryKey(),
+    restoreExisting: Boolean(resumeKey),
+  }));
   const synchronousInitialDraft = useMemo(() => {
     if (request.expense || request.initialDraft) return null;
     try {
@@ -205,24 +213,26 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
         local: repository,
         organization: service,
         expenseDayBoundary,
-        draftStorage: request.expense ? undefined : "memory",
+        draftStorage: "device",
         commitNewExpense: request.expense ? undefined : commitNewExpense,
       }),
     [
       repository,
       service,
       expenseDayBoundary,
-      machineKey,
       request.expense,
       commitNewExpense,
     ],
   );
   const actor = useActorRef(machine, {
-    input: { persistenceKey, request: effectiveRequest },
+    input: { ...session, request: effectiveRequest },
   });
   // Field values subscribe below. A keystroke must not rebuild the form host,
   // status panels, or shell; they only need workflow and feedback changes.
   const snapshot = useSelector(actor, (value) => value, sameFormStatus);
+  useEffect(() => {
+    onDraftKey?.(snapshot.context.persistenceKey);
+  }, [snapshot.context.persistenceKey, onDraftKey]);
   const send = actor.send;
   const completionHandled = useRef(false);
   const usefulActionHandled = useRef(false);
@@ -258,10 +268,15 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
     if (snapshot.matches("idle") && !snapshot.context.draft) {
       send({ type: "expense.open", request: effectiveRequest });
     }
-  }, [machineKey, effectiveRequest, send, snapshot]);
+  }, [effectiveRequest, send, snapshot]);
+  // Let the rest of the form open immediately, but never offer an empty
+  // barcode editor while the existing codes are still on their way.
+  const [lookup, setLookup] = useState<"loading" | "ready" | "failed">(
+    request.expense && !session.restoreExisting ? "loading" : "ready",
+  );
   useEffect(() => {
     const expenseId = effectiveRequest?.expense?.id;
-    if (!expenseId) return;
+    if (!expenseId || lookup !== "loading") return;
     let cancelled = false;
     void loadExpenseObservations(repository, expenseId).then(
       ({ observations, productLabels }) => {
@@ -272,16 +287,17 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
             observations,
             productLabels,
           });
+          setLookup("ready");
         }
       },
       () => {
-        // Leave editing usable even if background barcode lookup fails.
+        if (!cancelled) setLookup("failed");
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [repository, effectiveRequest?.expense?.id, send]);
+  }, [repository, effectiveRequest?.expense?.id, send, lookup]);
   useEffect(() => {
     const savedExpense = snapshot.context.result?.expense;
     const completedSave = savedExpense !== undefined &&
@@ -315,13 +331,21 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
       );
     }
   }, [send, snapshot, notifyLocalMutation]);
-  const dirty = useSelector(actor, (value) =>
-    value.hasTag("dirty") &&
-    isDraftModified(
-      value.context.draft,
-      value.context.originalExpense,
-      value.context.originalObservations,
-    ));
+  const dirty = useSelector(
+    actor,
+    (value) =>
+      value.hasTag("saving") || value.hasTag("dirty") &&
+        isDraftModified(
+          value.context.draft,
+          value.context.originalExpense,
+          value.context.originalObservations,
+          value.context.openRequest?.initialDraft,
+        ),
+  );
+  const saving = snapshot.hasTag("saving");
+  useEffect(() => {
+    onDiscardDisabledChange?.(saving);
+  }, [saving, onDiscardDisabledChange]);
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
   useEffect(() => {
@@ -345,13 +369,19 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
       current.matches("idle") ||
       current.matches("hydrateFailed") ||
       current.matches("openFailed") ||
-      current.matches("discardFailed") ||
-      current.matches("deleteConfirming") ||
-      current.matches("deleteFailed") ||
       current.matches("saved") ||
       current.matches("savedUndoFailed")
     ) {
       onClosedRef.current();
+      return;
+    }
+    if (
+      current.matches("deleteConfirming") || current.matches("deleteFailed")
+    ) {
+      send({ type: "expense.cancel-delete" });
+    }
+    if (current.matches("discardFailed")) {
+      send({ type: "expense.retry-discard" });
       return;
     }
     send({ type: "expense.discard" });
@@ -386,7 +416,7 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
     );
   }
   const retryOpening = () => {
-    setMachineKey((value) => value + 1);
+    send({ type: "expense.retry-draft" });
   };
   if (snapshot.matches("openingAnotherFailed")) {
     return (
@@ -421,6 +451,8 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   }
   return (
     <ManualExpenseFormContent
+      barcodeLookup={lookup}
+      retryLookup={() => setLookup("loading")}
       snapshot={snapshot}
       send={send}
       state={state}
@@ -431,6 +463,7 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   );
 }, (prev, next) =>
   prev.repository === next.repository &&
+  prev.resumeKey === next.resumeKey &&
   prev.service === next.service &&
   prev.state === next.state &&
   prev.request === next.request &&
@@ -454,6 +487,8 @@ function sameFormStatus(a: ManualExpenseSnapshot, b: ManualExpenseSnapshot) {
 }
 
 function ManualExpenseFormContent({
+  barcodeLookup,
+  retryLookup,
   snapshot,
   send,
   state,
@@ -461,6 +496,8 @@ function ManualExpenseFormContent({
   recentCategoryIds,
   onManualReceipt,
 }: {
+  barcodeLookup: "loading" | "ready" | "failed";
+  retryLookup: () => void;
   snapshot: ManualExpenseSnapshot;
   send: ManualExpenseActor["send"];
   state: ProjectCategoryState;
@@ -538,6 +575,24 @@ function ManualExpenseFormContent({
         </InlineNotice>
       );
     }
+    if (draftSaveFailed) {
+      return (
+        <InlineNotice
+          tone="warning"
+          title="Draft backup failed"
+          action={
+            <Button
+              variant="secondary"
+              onPress={() => send({ type: "expense.retry-draft" })}
+            >
+              Retry backup
+            </Button>
+          }
+        >
+          Keep this page open until you save the expense or retry the backup.
+        </InlineNotice>
+      );
+    }
     if (failed) {
       return (
         <DraftStatus
@@ -556,8 +611,23 @@ function ManualExpenseFormContent({
         />
       );
     }
+    if (snapshot.context.restored) {
+      return (
+        <div className="local-ui-restored" role="status">
+          Draft restored
+          <Button isDisabled={formLocked} variant="quiet" onPress={handleBack}>
+            Discard draft
+          </Button>
+        </div>
+      );
+    }
     return undefined;
   }, [
+    snapshot.context.restored,
+    handleBack,
+    formLocked,
+    draftSaveFailed,
+    send,
     discardConfirming,
     errorMessage,
     failed,
@@ -597,7 +667,10 @@ function ManualExpenseFormContent({
                 />
               }
               actions={
-                <ExpenseBarcodeAction actor={actor} isDisabled={formLocked} />
+                <ExpenseBarcodeAction
+                  actor={actor}
+                  isDisabled={formLocked || barcodeLookup !== "ready"}
+                />
               }
             />
           </div>
@@ -626,12 +699,30 @@ function ManualExpenseFormContent({
             />
           </div>
         ),
-    [actor, formLocked, handleBack, isEditingExisting, onManualReceipt],
+    [
+      actor,
+      barcodeLookup,
+      formLocked,
+      handleBack,
+      isEditingExisting,
+      onManualReceipt,
+    ],
   );
   return (
     <ContentContainer size="form">
       <Stack gap={3} className="local-ui-manual-expense">
         {headerNode}
+        {barcodeLookup === "failed" && (
+          <InlineNotice
+            title="Couldn’t load barcodes"
+            tone="warning"
+            action={
+              <Button variant="secondary" onPress={retryLookup}>Retry</Button>
+            }
+          >
+            Saving other changes keeps the existing codes.
+          </InlineNotice>
+        )}
         <div className="local-ui-manual-expense__form">
           <ExpenseForm
             stickyActions

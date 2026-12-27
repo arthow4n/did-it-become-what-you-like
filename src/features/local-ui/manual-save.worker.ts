@@ -32,7 +32,7 @@ async function persist(
     if (!local && database) local = await openVerifiedLocalPeer(database);
     if (!local) throw new Error("Missing peer connection");
     const output = await commitExpense(
-      { local, draftStorage: "memory" },
+      { local },
       input,
       expenseId,
     );

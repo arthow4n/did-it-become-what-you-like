@@ -1,7 +1,10 @@
 import { test } from "vitest";
 import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 import { createActor } from "xstate";
-import { createManualExpenseMachine } from "../../actors/manual-expense.ts";
+import {
+  createManualExpenseMachine,
+  newRecoveryKey,
+} from "../../actors/manual-expense.ts";
 import { UNCATEGORIZED_CATEGORY_ID } from "../../domain/index.ts";
 import {
   createProjectCategoryService,
@@ -239,5 +242,104 @@ test("manual-save integration: a new in-memory form leaves a legacy draft untouc
     assertEquals(entry, legacy);
     assertEquals((await service.getState()).expenses[0]?.amount, "-3");
     save.stop();
+  });
+});
+
+test("device-only recovery follows immediate typing and can commit a reopened draft only once", async () => {
+  await withRepository(async (repository, service) => {
+    await service.commitProject({ type: "create", project });
+    const persistenceKey = newRecoveryKey();
+    const open = (restoreExisting = false) =>
+      createActor(
+        createManualExpenseMachine({
+          local: repository,
+          organization: service,
+          draftStorage: "device",
+          clock: { now: () => "2026-08-24T12:00:00.000Z" },
+        }),
+        {
+          input: {
+            persistenceKey,
+            restoreExisting,
+            request: { projectId: project.id },
+          },
+        },
+      ).start();
+    const actor = open();
+    await waitForActorState(actor, "editing");
+    const draft = actor.getSnapshot().context.draft;
+    assert(draft !== null);
+    for (const amount of ["3", "32", "32.", "32.5"]) {
+      actor.send({
+        type: "expense.change",
+        draft: { ...draft, amount, merchant: "Kafé 台北 " },
+      });
+      assert(actor.getSnapshot().matches("editing"));
+    }
+    actor.stop();
+    assertEquals(
+      (await repository.query("workflow-snapshots")).map(({ key }) => key),
+      [persistenceKey],
+    );
+    assertEquals((await service.getState()).expenses, []);
+    const one = open(true), two = open(true);
+    for (const editor of [one, two]) {
+      await waitForActorState(editor, "editing");
+      const recovered = editor.getSnapshot().context;
+      assert(recovered.restored);
+      assertEquals(recovered.draft?.merchant, "Kafé 台北 ");
+      assertEquals(recovered.draft?.amount, "32.5");
+    }
+    for (const editor of [one, two]) {
+      editor.send({ type: "expense.submit" });
+      await waitForActorState(editor, "saved");
+      editor.stop();
+    }
+    const expenses = (await service.getState()).expenses;
+    assertEquals(expenses.length, 1);
+    assertEquals(expenses[0]?.amount, "-32.5");
+    assertEquals(await repository.query("workflow-snapshots"), []);
+  });
+});
+
+test("checkpoint errors leave the last typed value editable and retryable", async () => {
+  let fail = false;
+  await withRepository(async (repository, service) => {
+    await service.commitProject({ type: "create", project });
+    const actor = createActor(
+      createManualExpenseMachine({
+        local: repository,
+        organization: service,
+        draftStorage: "device",
+      }),
+      {
+        input: {
+          persistenceKey: newRecoveryKey(),
+          request: { projectId: project.id },
+        },
+      },
+    ).start();
+    await waitForActorState(actor, "editing");
+    const draft = actor.getSnapshot().context.draft;
+    assert(draft !== null);
+    fail = true;
+    actor.send({ type: "expense.change", draft: { ...draft, amount: "23.2" } });
+    await waitForActorState(actor, "draftSaveFailed");
+    assertEquals(actor.getSnapshot().context.draft?.amount, "23.2");
+    fail = false;
+    actor.send({ type: "expense.retry-draft" });
+    await waitForActorState(actor, "editing");
+    assertEquals((await repository.query("workflow-snapshots")).length, 1);
+    actor.send({ type: "expense.cancel" });
+    await waitForActorState(actor, "discardConfirming");
+    actor.send({ type: "expense.confirm-discard" });
+    await waitForActorState(actor, "discarded");
+    assertEquals(await repository.query("workflow-snapshots"), []);
+    assertEquals((await service.getState()).expenses, []);
+    actor.stop();
+  }, (operation) => {
+    if (fail && operation === "local.value.put") {
+      throw new Error("storage full");
+    }
   });
 });

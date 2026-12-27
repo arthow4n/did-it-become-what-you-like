@@ -1,4 +1,11 @@
-import { memo, useEffect, useId, useMemo, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
 import { ChartNoAxesColumn, ChevronDown } from "lucide-react";
 import {
   defaultFilters,
@@ -196,6 +203,7 @@ export function ExpensesScreen({
   initialDate,
   initialView,
   onViewChange,
+  drafts,
   onCheckConnection,
   onAdd,
   onEdit,
@@ -208,6 +216,7 @@ export function ExpensesScreen({
   initialDate?: string;
   initialView?: ExpenseView;
   onViewChange?: (view: ExpenseView) => void;
+  drafts?: ReactNode;
   onCheckConnection?: () => void;
   onAdd: () => void;
   onEdit: (expense: Expense) => void;
@@ -404,6 +413,7 @@ export function ExpensesScreen({
           Expenses
         </Heading>
         <PwaUpdateNotice />
+        {drafts}
         {offline
           ? <ExpensesOfflineNotice onCheckConnection={onCheckConnection} />
           : null}

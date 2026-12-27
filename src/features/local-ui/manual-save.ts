@@ -2,7 +2,10 @@ import type { ExpenseCommitOutput } from "../../actors/contracts/index.ts";
 import {
   commitExpense,
   expenseFromValue,
+  manualExpenseRecord,
+  reservedExpenseId,
 } from "../../actors/manual-expense/operations.ts";
+import { canonicalManualExpenseDraft } from "../../actors/manual-expense/draft.ts";
 import type { CommitManualExpenseInput } from "../../actors/manual-expense/types.ts";
 import {
   identifyLocalDatabase,
@@ -64,7 +67,11 @@ export function createManualExpenseCommitter(repository: LocalRepository) {
         (tx) => tx.get("records", request.expenseId),
       );
       const expense = expenseFromValue(value);
-      if (expense?.id === request.expenseId) {
+      const expected = manualExpenseRecord(
+        request.expenseId,
+        canonicalManualExpenseDraft(request.input.draft),
+      );
+      if (expense && JSON.stringify(expense) === JSON.stringify(expected)) {
         succeed({ expense, operation: "created" });
         return;
       }
@@ -94,7 +101,7 @@ export function createManualExpenseCommitter(repository: LocalRepository) {
     disabled = true;
     if (request) {
       void commitExpense(
-        { local: repository, draftStorage: "memory" },
+        { local: repository },
         request.input,
         request.expenseId,
       ).then(request.resolve, request.reject);
@@ -156,7 +163,7 @@ export function createManualExpenseCommitter(repository: LocalRepository) {
         repository.observePeerCommit === undefined
       ) {
         return commitExpense(
-          { local: repository, draftStorage: "memory" },
+          { local: repository },
           input,
         );
       }
@@ -165,7 +172,8 @@ export function createManualExpenseCommitter(repository: LocalRepository) {
           adapterError("conflict", "manual-expense.worker"),
         );
       }
-      const expenseId = expenseIds.get(input.draft) ??
+      const expenseId = reservedExpenseId(input) ??
+        expenseIds.get(input.draft) ??
         `expense-${crypto.randomUUID()}`;
       expenseIds.set(input.draft, expenseId);
       return new Promise((resolve, reject) => {

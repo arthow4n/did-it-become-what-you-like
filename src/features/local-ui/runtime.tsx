@@ -44,6 +44,7 @@ import { hashForRoute } from "../../app/routing.ts";
 import { isSupportedBrowser } from "../../app/pwa.ts";
 import {
   AppFrame,
+  Button,
   ContentContainer,
   DefaultNavigation,
   EmptyState,
@@ -93,6 +94,7 @@ import {
 import { DirtyExitGuard, FirstUseScreen } from "./navigation.tsx";
 import { Startup } from "./startup.tsx";
 import { ExpensesScreen, type ExpenseView } from "./expenses-screen.tsx";
+import { ExpenseDrafts } from "./expense-drafts.tsx";
 import { OrganizeScreen } from "./organize-screen.tsx";
 import { SettingsScreen } from "./settings-screen.tsx";
 import { createManualExpenseCommitter } from "./manual-save.ts";
@@ -389,7 +391,17 @@ export function LocalUiRuntime(
       }
     });
   }, [path, state]);
-  const navigate = (nextPath: LocalUiPath) => {
+  const rememberDraftKey = useCallback((draftKey: string) => {
+    const current = currentHistoryRef.current;
+    if (
+      !current || current.draftKey === draftKey ||
+      current.hash !== globalThis.location.hash
+    ) return;
+    const updated = { ...current, draftKey };
+    currentHistoryRef.current = updated;
+    globalThis.history.replaceState(historyStateFor(updated), "", updated.hash);
+  }, []);
+  const navigate = (nextPath: LocalUiPath, draftKey?: string) => {
     const current = currentHistoryRef.current;
     if (!current) return;
     if (nextPath !== activePathRef.current) {
@@ -404,6 +416,7 @@ export function LocalUiRuntime(
     if (globalThis.location.hash !== hash) {
       const nextEntry: LocalUiHistoryEntry = {
         path: nextPath,
+        draftKey,
         hash,
         index: current.index + 1,
       };
@@ -490,6 +503,7 @@ export function LocalUiRuntime(
           path: targetPath,
           hash: globalThis.location.hash,
           index: state.index,
+          draftKey: state.draftKey,
         }
         : {
           path: targetPath,
@@ -811,6 +825,19 @@ export function LocalUiRuntime(
                 initialDate={expensesInitialDate}
                 initialView={expenseView.current}
                 onViewChange={rememberExpenseView}
+                drafts={
+                  <ExpenseDrafts
+                    repository={repository}
+                    projectId={state.selectedProjectId}
+                    onResume={(key, expenseId) =>
+                      navigate(
+                        expenseId
+                          ? `/expense/edit/${expenseId}`
+                          : "/expense/new",
+                        key,
+                      )}
+                  />
+                }
                 onCheckConnection={handleCheckConnection}
                 onAdd={() => navigate("/expense/new")}
                 onEdit={(expense) => {
@@ -925,6 +952,22 @@ export function LocalUiRuntime(
                 }}
               />
             )
+            : selectedExpenseId !== undefined && !selectedExpense
+            ? (
+              <ContentContainer size="form">
+                <EmptyState
+                  title="Expense no longer available"
+                  action={
+                    <Button onPress={() => navigate("/expenses")}>
+                      Back to expenses
+                    </Button>
+                  }
+                >
+                  This expense may have been deleted. Check the expense list
+                  before creating a new one.
+                </EmptyState>
+              </ContentContainer>
+            )
             : contentPath === "/expense/new" ||
                 contentPath.startsWith("/expense/edit/")
             ? (
@@ -935,6 +978,9 @@ export function LocalUiRuntime(
                 commitNewExpense={commitNewExpense}
                 state={state}
                 request={manualRequest}
+                resumeKey={currentHistoryRef.current?.draftKey}
+                onDraftKey={rememberDraftKey}
+                onDiscardDisabledChange={setDirtyDiscardDisabled}
                 expenseDayBoundary={expenseDayBoundary}
                 onSaved={(expense, change) => {
                   if (manualRequest.expense) applyManualSave(expense, change);
@@ -1061,14 +1107,8 @@ export function LocalUiRuntime(
               finishDirtyNavigation("/expenses");
               return;
             }
-            // New manual expenses keep their form state in memory only, so
-            // leaving directly never needs an IndexedDB draft clear.
-            if (contentPath === "/expense/new") {
-              sendShell({ type: "shell.repository.refresh" });
-              finishDirtyNavigation("/expenses");
-              return;
-            }
             const routeHandlesDiscard = receiptDetail !== undefined ||
+              contentPath === "/expense/new" ||
               contentPath === "/receipt/manual" ||
               contentPath === "/receipt/review" ||
               contentPath.startsWith("/expense/edit/") ||

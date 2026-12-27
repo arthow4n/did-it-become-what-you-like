@@ -1,3 +1,4 @@
+import { RECOVERY_KEY_PREFIX } from "../../actors/manual-expense/types.ts";
 import { routeFromHash } from "../../app/routing.ts";
 import { expenseDateForLocalNow } from "../../domain/queries/index.ts";
 import type { ProjectCategoryState } from "../../domain/organization.ts";
@@ -133,12 +134,11 @@ export type LocalUiHistoryEntry = {
   readonly path: string;
   readonly hash: string;
   readonly index: number;
+  /** An opaque identifier only. Draft contents stay in IndexedDB. */
+  readonly draftKey?: string;
 };
 
-type LocalUiHistoryState = {
-  readonly index: number;
-  readonly path: string;
-};
+type LocalUiHistoryState = Omit<LocalUiHistoryEntry, "hash">;
 
 export type LocalUiPendingNavigation =
   | { readonly kind: "route"; readonly path: LocalUiPath }
@@ -170,7 +170,14 @@ export function readLocalUiHistoryState(
   const state = candidate as Record<string, unknown>;
   return typeof state.index === "number" && Number.isInteger(state.index) &&
       typeof state.path === "string"
-    ? { index: state.index, path: state.path }
+    ? {
+      index: state.index,
+      path: state.path,
+      ...(typeof state.draftKey === "string" &&
+          state.draftKey.startsWith(RECOVERY_KEY_PREFIX)
+        ? { draftKey: state.draftKey }
+        : {}),
+    }
     : null;
 }
 
@@ -187,6 +194,7 @@ export function historyStateFor(
     [LOCAL_UI_HISTORY_STATE]: {
       index: entry.index,
       path: entry.path,
+      ...(entry.draftKey ? { draftKey: entry.draftKey } : {}),
     },
   };
 }
@@ -198,6 +206,7 @@ export function historyEntryForLocation(index = 0): LocalUiHistoryEntry {
     path,
     hash: globalThis.location.hash,
     index: state?.path === path ? state.index : index,
+    draftKey: state?.path === path ? state.draftKey : undefined,
   };
 }
 

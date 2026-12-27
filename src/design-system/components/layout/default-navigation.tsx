@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
-import { Folders, ListOrdered, Plus, ScanLine, Settings } from "lucide-react";
+import { Folders, Inbox, ListOrdered, Plus, Settings } from "lucide-react";
 import { AppNavigation } from "./app-navigation.tsx";
 
 export type AppNavigationIconSet = {
   expenses?: ReactNode;
   manual?: ReactNode;
-  scan?: ReactNode;
+  inbox?: ReactNode;
   organize?: ReactNode;
   settings?: ReactNode;
 };
@@ -14,10 +14,12 @@ export type DefaultNavigationProps = {
   selected?: string;
   onSelect?: (id: string) => void;
   icons?: AppNavigationIconSet;
+  unread?: number;
 };
 
 export function DefaultNavigation(
-  { selected = "expenses", onSelect, icons = {} }: DefaultNavigationProps,
+  { selected = "expenses", onSelect, icons = {}, unread = 0 }:
+    DefaultNavigationProps,
 ) {
   return (
     <AppNavigation
@@ -29,16 +31,17 @@ export function DefaultNavigation(
           selected: selected === "expenses",
         },
         {
-          id: "manual",
-          label: "Manual",
-          icon: icons.manual ?? <Plus />,
-          selected: selected === "manual",
+          id: "inbox",
+          label: "AI inbox",
+          icon: icons.inbox ?? <Inbox />,
+          selected: selected === "inbox",
+          count: unread,
         },
         {
-          id: "scan",
-          label: "Scan",
-          icon: icons.scan ?? <ScanLine />,
-          selected: selected === "scan",
+          id: "manual",
+          label: "Add",
+          icon: icons.manual ?? <Plus />,
+          selected: selected === "manual",
         },
         {
           id: "organize",

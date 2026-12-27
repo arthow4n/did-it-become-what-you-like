@@ -31,7 +31,7 @@ test.describe("local-first-manual journey", () => {
 
     await expect(page.getByRole("button", { name: "Expenses" }))
       .toBeVisible();
-    await expect(page.getByRole("button", { name: "Scan" }))
+    await expect(page.getByRole("button", { name: "AI inbox" }))
       .toBeVisible();
     await expect(page.getByRole("button", { name: "Organize" }))
       .toBeVisible();
@@ -74,7 +74,7 @@ test.describe("local-first-manual journey", () => {
         (window as unknown as { recordReads: number }).recordReads
       );
 
-    await page.getByRole("button", { name: "Manual" }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.getByRole("heading", { name: "New expense", level: 1 }))
       .toBeVisible();
 
@@ -126,7 +126,7 @@ test.describe("local-first-manual journey", () => {
       )
     ).toBeGreaterThan(0);
     expect(await recordReads()).toBe(1);
-    await page.getByRole("button", { name: "Manual" }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.getByRole("heading", { name: "New expense", level: 1 }))
       .toBeVisible();
     await expect(page.getByRole("textbox", { name: "Amount" })).toHaveValue("");
@@ -160,7 +160,7 @@ test.describe("local-first-manual journey", () => {
       page.getByLabel("Expenses").getByText("SEK -12.50", { exact: true }),
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "Manual" }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.getByRole("heading", { name: "New expense", level: 1 }))
       .toBeVisible();
     await page.goBack();
@@ -169,7 +169,7 @@ test.describe("local-first-manual journey", () => {
     await expect(page.getByRole("dialog", { name: "Unsaved changes" }))
       .toHaveCount(0);
 
-    await page.getByRole("button", { name: "Manual" }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Amount" })).toBeVisible();
     await page.getByRole("textbox", { name: "Amount" }).fill("2.00");
     await resetRecordReads();
@@ -180,7 +180,7 @@ test.describe("local-first-manual journey", () => {
     await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
       .toBeVisible();
 
-    await page.getByRole("button", { name: "Manual" }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Amount" })).toBeVisible();
     // The refresh still checks the snapshot and current organization settings.
     // The unchanged record version makes a collection read unnecessary.
@@ -280,7 +280,7 @@ test.describe("manual worker failures", () => {
         "Retry project",
       );
       await page.getByRole("button", { name: "Save project" }).click();
-      await page.getByRole("button", { name: "Manual" }).click();
+      await page.getByRole("button", { name: "Add", exact: true }).click();
       const amount = page.getByRole("textbox", { name: "Amount" });
       await amount.fill("12.50");
       const currency = page.getByRole("combobox", {

@@ -15,7 +15,7 @@ test("an interrupted purchase and its later correction resume locally without sa
   await button("Save project").click();
   await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
     .toBeVisible();
-  await button("Manual").click();
+  await button("Add").click();
   const amount = page.getByRole("textbox", { name: "Amount", exact: true });
   const merchant = page.getByRole("searchbox", { name: "Merchant" });
   const description = page.getByRole("textbox", { name: /Description/ });
@@ -40,7 +40,7 @@ test("an interrupted purchase and its later correction resume locally without sa
   await button("Discard changes").click();
   await expect(expenses).toContainText("SEK -24.50");
   await expect(button(/Resume .*draft/)).toHaveCount(0);
-  await button("Manual").click();
+  await button("Add").click();
   await expect(amount).toHaveValue("");
   await merchant.fill("Lunch");
   await amount.fill("87");

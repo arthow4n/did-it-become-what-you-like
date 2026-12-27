@@ -21,6 +21,8 @@ import type {
   McpGeneratedKey,
   McpKeyStatus,
 } from "../../domain/mcp/index.ts";
+import { currentActivity } from "../mcp-ui/current-activity.ts";
+import type { ProjectCategoryState } from "../../domain/organization.ts";
 import type { McpSettingsScreen } from "../mcp-ui/index.ts";
 import type { AiActivityStatus } from "../sync-ui/index.ts";
 
@@ -41,6 +43,8 @@ export type UseMcpRuntimeInput = {
   readonly onSyncNow: () => void;
   readonly onNotice: (message: string) => void;
   readonly onMcpSummary?: (summary: string) => void;
+  readonly onUnreadChange?: (count: number) => void;
+  readonly ledger?: ProjectCategoryState;
 };
 
 const FOREGROUND_RECONCILE_THROTTLE_MS = 5_000;
@@ -72,10 +76,20 @@ export function useMcpRuntime({
   onSyncNow,
   onNotice,
   onMcpSummary,
+  onUnreadChange,
+  ledger,
 }: UseMcpRuntimeInput): UseMcpRuntimeResult {
-  const [activityEntries, setActivityEntries] = useState<
+  const [logEntries, setActivityEntries] = useState<
     readonly McpActivityEntry[]
   >([]);
+  const activityEntries = useMemo(() => currentActivity(logEntries, ledger), [
+    logEntries,
+    ledger,
+  ]);
+  const [checking, setChecking] = useState(false);
+  const [checkedAt, setCheckedAt] = useState<Date>();
+  const [inboxError, setInboxError] = useState<string>();
+  const [inboxConfigured, setInboxConfigured] = useState<boolean>();
   const [keyStatus, setKeyStatus] = useState<McpKeyStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -126,11 +140,15 @@ export function useMcpRuntime({
     [activityEntries],
   );
 
+  const configured = keyStatus?.configured ?? inboxConfigured;
+  useEffect(() => {
+    onUnreadChange?.(unreadEntries.length);
+  }, [onUnreadChange, unreadEntries.length]);
   useEffect(() => {
     if (!onMcpSummary) return;
     if (unreadEntries.length > 0) {
       onMcpSummary(
-        keyStatus?.configured
+        configured
           ? `Active · ${unreadEntries.length} new`
           : `${unreadEntries.length} new AI entries`,
       );
@@ -140,16 +158,24 @@ export function useMcpRuntime({
       onMcpSummary("Needs server sync");
       return;
     }
-    if (keyStatus?.configured) {
+    if (configured) {
       onMcpSummary(
-        keyStatus.pendingInboxCount > 0
+        keyStatus && keyStatus.pendingInboxCount > 0
           ? `Active · ${keyStatus.pendingInboxCount} pending`
           : "Active",
       );
       return;
     }
-    onMcpSummary("Not configured");
-  }, [keyStatus, onMcpSummary, persistedDriveReady, unreadEntries.length]);
+    onMcpSummary(
+      configured === undefined ? "Check connection" : "Not configured",
+    );
+  }, [
+    configured,
+    keyStatus,
+    onMcpSummary,
+    persistedDriveReady,
+    unreadEntries.length,
+  ]);
 
   const loadKeyStatus = useCallback(async () => {
     if (!mcpClient || !persistedDriveReady) return;
@@ -251,7 +277,7 @@ export function useMcpRuntime({
   );
 
   const runInboxReconcile = useCallback(
-    async (surfaceErrorNotice: boolean) => {
+    async (surfaceErrorNotice: boolean, inboxOnly = false) => {
       if (
         awaitingFirstPull ||
         !mcpClient ||
@@ -266,15 +292,20 @@ export function useMcpRuntime({
         return;
       }
       reconcilingRef.current = true;
+      setChecking(true);
       try {
         const result = await reconcileMcpInboxOnSync({
           local: repository,
           drive: driveAdapter,
           mcpClient,
           ackedLocally: ackedLocallyRef.current,
+          inboxOnly,
           operationOptions: { origin: "sync" },
         });
         if (!mountedRef.current) return;
+        setInboxConfigured(result.hasMcpKey);
+        setInboxError(result.ackError);
+        setCheckedAt(new Date());
         if (result.ingestedCount > 0 || result.shouldFollowUpSync) {
           if (result.ingestedCount > 0) {
             const nextLog = await readMcpActivityLog(repository);
@@ -298,6 +329,7 @@ export function useMcpRuntime({
         const message = err instanceof Error
           ? err.message
           : "Could not reconcile AI inbox.";
+        setInboxError(message);
         if (isMcpScreenRef.current) {
           setError(message);
         } else if (
@@ -307,6 +339,7 @@ export function useMcpRuntime({
         }
       } finally {
         reconcilingRef.current = false;
+        if (mountedRef.current) setChecking(false);
         if (pendingReconcileRef.current && mountedRef.current) {
           pendingReconcileRef.current = false;
           void runInboxReconcile(false);
@@ -349,7 +382,7 @@ export function useMcpRuntime({
     lastForegroundCheckAtRef.current = Date.now();
     void runInboxReconcile(false);
 
-    const handleForegroundReturn = () => {
+    const handleForegroundReturn = (event: Event) => {
       if (
         typeof globalThis.document !== "undefined" &&
         globalThis.document.visibilityState === "hidden"
@@ -359,21 +392,25 @@ export function useMcpRuntime({
       if (globalThis.navigator?.onLine === false) return;
       const now = Date.now();
       if (
-        now - lastForegroundCheckAtRef.current <
+        // Visibility is the actual Android app switch. Debounce only the
+        // synthetic focus event that often follows it immediately.
+        event.type === "focus" && now - lastForegroundCheckAtRef.current <
           FOREGROUND_RECONCILE_THROTTLE_MS
       ) {
         return;
       }
       lastForegroundCheckAtRef.current = now;
-      void runInboxReconcile(false);
+      void runInboxReconcile(false, true);
     };
 
     const doc = globalThis.document;
     doc?.addEventListener("visibilitychange", handleForegroundReturn);
     globalThis.addEventListener?.("focus", handleForegroundReturn);
+    globalThis.addEventListener?.("online", handleForegroundReturn);
     return () => {
       doc?.removeEventListener("visibilitychange", handleForegroundReturn);
       globalThis.removeEventListener?.("focus", handleForegroundReturn);
+      globalThis.removeEventListener?.("online", handleForegroundReturn);
     };
   }, [
     driveAdapter,
@@ -402,10 +439,32 @@ export function useMcpRuntime({
 
   const aiActivity = useMemo<AiActivityStatus>(
     () => ({
+      entries: activityEntries,
       unreadEntries,
-      onDismiss: (opIds) => handleMarkRead(opIds),
+      onCheck: persistedDriveReady && driveAuthorized && mcpClient &&
+          !awaitingFirstPull
+        ? () => void runInboxReconcile(false, true)
+        : undefined,
+      checking,
+      checkedAt,
+      error: inboxError,
+      configured,
+      onDismiss: handleMarkRead,
     }),
-    [handleMarkRead, unreadEntries],
+    [
+      handleMarkRead,
+      unreadEntries,
+      activityEntries,
+      checking,
+      checkedAt,
+      inboxError,
+      configured,
+      persistedDriveReady,
+      driveAuthorized,
+      mcpClient,
+      awaitingFirstPull,
+      runInboxReconcile,
+    ],
   );
 
   const mcpScreenProps = useMemo(

@@ -27,10 +27,12 @@ export function ExpensesAiActivityBanner({
   receipts,
   onEdit,
   onViewReceipt,
+  onReview,
 }: {
   readonly expenses: readonly Expense[];
   readonly receipts: readonly ReceiptParent[];
   readonly onEdit: (expense: Expense) => void;
+  readonly onReview: () => void;
   readonly onViewReceipt: (receiptId: string, focusedLineId?: string) => void;
 }) {
   const aiActivity = useAiActivityStatus();
@@ -46,6 +48,7 @@ export function ExpensesAiActivityBanner({
   return (
     <AiActivityBanner
       entries={aiActivity.unreadEntries}
+      onReview={onReview}
       existingExpenseIds={existingExpenseIds}
       existingReceiptIds={existingReceiptIds}
       onOpenReceipt={(receiptId) => onViewReceipt(receiptId)}

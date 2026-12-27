@@ -98,6 +98,7 @@ import { ExpenseDrafts } from "./expense-drafts.tsx";
 import { OrganizeScreen } from "./organize-screen.tsx";
 import { SettingsScreen } from "./settings-screen.tsx";
 import { createManualExpenseCommitter } from "./manual-save.ts";
+import { AiInboxScreen } from "../mcp-ui/index.ts";
 import { ManualExpenseScreen } from "./manual-expense-screen.tsx";
 import { selectLocalShellView } from "./shell-view.ts";
 function FoundationExpensesPlaceholder() {
@@ -210,6 +211,7 @@ export function LocalUiRuntime(
     DEFAULT_DEVICE_LOCAL_SETTINGS,
   );
   const [syncSummary, setSyncSummary] = useState("Not connected");
+  const [aiUnread, setAiUnread] = useState(0);
   const [mcpSummary, setMcpSummary] = useState("Not configured");
   const [receiptSummary, setReceiptSummary] = useState("Not configured");
   const [receiptReview, setReceiptReview] = useState<ReceiptReviewDraft>();
@@ -405,7 +407,9 @@ export function LocalUiRuntime(
     const current = currentHistoryRef.current;
     if (!current) return;
     if (nextPath !== activePathRef.current) {
-      if (nextPath !== "/expenses") setAppNotice(null);
+      if (nextPath !== "/expenses" && nextPath !== current.returnTo) {
+        setAppNotice(null);
+      }
       activePathRef.current = nextPath;
       setDirtyPath(null);
       setDirtyExitOpen(false);
@@ -416,6 +420,12 @@ export function LocalUiRuntime(
     if (globalThis.location.hash !== hash) {
       const nextEntry: LocalUiHistoryEntry = {
         path: nextPath,
+        returnTo:
+          (current.path === "/inbox" || current.path === "/settings/mcp") &&
+            (nextPath.startsWith("/expense/edit/") ||
+              nextPath.startsWith("/receipt/detail/"))
+            ? current.path
+            : undefined,
         draftKey,
         hash,
         index: current.index + 1,
@@ -439,7 +449,8 @@ export function LocalUiRuntime(
     if (redirect !== undefined) navigate(redirect);
   }, [navigate, path, shellReady, state]);
   const requestNavigation = (nextPath: LocalUiPath) => {
-    if (currentRouteDirty) {
+    if (nextPath === activePathRef.current) return;
+    if (dirtyNavigationRef.current) {
       pendingNavigationRef.current = { kind: "route", path: nextPath };
       setDirtyExitOpen(true);
       return;
@@ -681,7 +692,8 @@ export function LocalUiRuntime(
   }
   const receiptDetail = receiptDetailForPath(activePath);
   const contentPath = activePath;
-  const selectedNavigation = selectedNavigationForPath(activePath);
+  const returnTo = currentHistoryRef.current?.returnTo;
+  const selectedNavigation = selectedNavigationForPath(returnTo ?? activePath);
   const portabilityScreen: SyncPortabilityScreen =
     activePath === "/settings/sync"
       ? "sync"
@@ -698,7 +710,7 @@ export function LocalUiRuntime(
       : null;
   const selectNavigation = (id: string) => {
     if (id === "manual") return requestNavigation("/expense/new");
-    if (id === "scan") return requestNavigation("/receipt/scan");
+    if (id === "inbox") return requestNavigation("/inbox");
     if (id === "organize" || id === "settings" || id === "expenses") {
       requestNavigation(`/${id}` as LocalUiPath);
     }
@@ -717,12 +729,13 @@ export function LocalUiRuntime(
           ? "Receipt deleted."
           : "Last item and receipt deleted.",
       );
-      navigate("/expenses");
+      navigate(returnTo ?? "/expenses");
       return;
     }
     if (output.status === "navigated" || output.status === "discarded") {
       if (
-        output.destination === "/expenses" && receiptDetail !== undefined &&
+        !returnTo && output.destination === "/expenses" &&
+        receiptDetail !== undefined &&
         expenseReturnFocusRef.current?.kind !== "receipt"
       ) {
         expenseReturnFocusRef.current = {
@@ -731,7 +744,7 @@ export function LocalUiRuntime(
         };
       }
       void organization.getState().then(setState);
-      navigate((output.destination ?? "/expenses") as LocalUiPath);
+      navigate(returnTo ?? (output.destination ?? "/expenses") as LocalUiPath);
     }
   };
   const handleReceiptSaved = (result: ReceiptCommitResult) => {
@@ -776,6 +789,7 @@ export function LocalUiRuntime(
       navigation={
         <DefaultNavigation
           selected={selectedNavigation}
+          unread={aiUnread}
           onSelect={selectNavigation}
         />
       }
@@ -792,6 +806,8 @@ export function LocalUiRuntime(
           onNotice={setAppNotice}
           secretStorage={secretStorage}
           onSyncSummary={setSyncSummary}
+          ledger={state}
+          onUnreadChange={setAiUnread}
           onMcpSummary={setMcpSummary}
           hasProjects={state.projects.length > 0}
           existingExpenseIds={existingExpenseIds}
@@ -814,6 +830,17 @@ export function LocalUiRuntime(
                 }}
                 onRestoreBackup={() => navigate("/settings/import-export")}
                 onConnectDrive={() => navigate("/settings/sync")}
+              />
+            )
+            : contentPath === "/inbox"
+            ? (
+              <AiInboxScreen
+                existingExpenseIds={existingExpenseIds}
+                existingReceiptIds={existingReceiptIds}
+                offline={shellView.offline}
+                onOpenExpense={(id) => navigate(`/expense/edit/${id}`)}
+                onOpenReceipt={(id) => navigate(`/receipt/detail/${id}`)}
+                onSettings={() => navigate("/settings/mcp")}
               />
             )
             : contentPath === "/expenses"
@@ -839,6 +866,7 @@ export function LocalUiRuntime(
                   />
                 }
                 onCheckConnection={handleCheckConnection}
+                onReviewAI={() => navigate("/inbox")}
                 onAdd={() => navigate("/expense/new")}
                 onEdit={(expense) => {
                   expenseReturnFocusRef.current = {
@@ -994,6 +1022,7 @@ export function LocalUiRuntime(
                   );
                   setDirtyPath(null);
                 }}
+                onScan={() => requestNavigation("/receipt/scan")}
                 onManualReceipt={() => requestNavigation("/receipt/manual")}
                 onUsefulAction={() =>
                   setUsefulActionVersion((value) => value + 1)}
@@ -1009,7 +1038,7 @@ export function LocalUiRuntime(
                   }
                   if (status === "deleted") setAppNotice("Expense deleted.");
                   setDirtyPath(null);
-                  finishDirtyNavigation("/expenses");
+                  finishDirtyNavigation(returnTo ?? "/expenses");
                 }}
               />
             )

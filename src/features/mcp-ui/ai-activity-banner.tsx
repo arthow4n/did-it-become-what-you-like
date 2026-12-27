@@ -1,221 +1,305 @@
-import { useState } from "react";
+import {
+  Check,
+  ChevronRight,
+  RefreshCw,
+  Settings2,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { McpActivityEntry } from "../../domain/mcp/index.ts";
 import {
-  AdaptiveDialog,
-  Badge,
-  Banner,
   Button,
+  ContentContainer,
   DateText,
-  FormActions,
+  EmptyState,
+  IconButton,
+  InlineNotice,
   List,
   ListRow,
   MoneyText,
+  PageHeader,
   Stack,
   Text,
 } from "../../design-system/index.ts";
+import { useAiActivityStatus } from "../sync-ui/sync-status-context.tsx";
 import "./mcp-ui.css";
 
-function entryTitle(entry: McpActivityEntry): string {
-  const merchant = entry.merchant?.trim();
-  const description = entry.description.trim();
-  if (merchant) return merchant;
-  if (description) return description;
-  return entry.kind === "receipt" ? "Receipt" : "Expense";
+function entryTitle(entry: McpActivityEntry) {
+  return entry.merchant?.trim() || entry.description.trim() ||
+    (entry.kind === "receipt" ? "Receipt" : "Expense");
 }
 
-function summarizeEntries(entries: readonly McpActivityEntry[]): string {
-  const receiptCount = entries.filter((e) => e.kind === "receipt").length;
-  const expenseCount = entries.length - receiptCount;
-  const parts: string[] = [];
-  if (receiptCount > 0) {
-    parts.push(
-      `${receiptCount} ${receiptCount === 1 ? "receipt" : "receipts"}`,
-    );
-  }
-  if (expenseCount > 0) {
-    parts.push(
-      `${expenseCount} ${expenseCount === 1 ? "expense" : "expenses"}`,
-    );
-  }
-  return parts.join(", ");
+function entryCategory(entry: McpActivityEntry) {
+  if (entry.kind === "expense") return entry.categoryName;
+  return entry.lineCount
+    ? `Receipt · ${entry.lineCount} ${entry.lineCount === 1 ? "item" : "items"}`
+    : "Receipt";
 }
 
-export function AiActivityEntryRow({
-  entry,
-  exists,
-  showUnreadBadge = false,
-  onOpenReceipt,
-  onOpenExpense,
-}: {
-  readonly entry: McpActivityEntry;
-  readonly exists: boolean;
-  readonly showUnreadBadge?: boolean;
+type ReviewActions = {
   readonly onOpenReceipt: (receiptId: string) => void;
   readonly onOpenExpense: (expenseId: string) => void;
-}) {
+};
+
+function openEntry(entry: McpActivityEntry, actions: ReviewActions) {
+  if (entry.kind === "receipt") actions.onOpenReceipt(entry.recordId);
+  else actions.onOpenExpense(entry.recordId);
+}
+
+export function AiActivityEntryRow(
+  props: ReviewActions & {
+    entry: McpActivityEntry;
+    exists: boolean;
+    showUnreadBadge?: boolean;
+    onReviewed?: (opId: string) => void;
+  },
+) {
+  const { entry, exists, showUnreadBadge, onReviewed } = props;
   const title = entryTitle(entry);
-  const subtitle = entry.merchant?.trim() && entry.description.trim()
-    ? entry.description.trim()
-    : undefined;
+  const subtitle = entry.merchant?.trim() && entry.description.trim();
   return (
-    <ListRow>
-      <div className="mcp-ui-entry">
-        <div className="mcp-ui-entry__header">
-          <div className="mcp-ui-entry__main">
-            <Stack gap={1}>
-              <strong>{title}</strong>
-              {subtitle
-                ? <Text size="caption" tone="secondary">{subtitle}</Text>
-                : null}
-              <div className="mcp-ui-entry__meta">
-                <Badge tone="info">
-                  {entry.kind === "receipt"
-                    ? `Receipt${
-                      entry.lineCount !== undefined
-                        ? ` · ${entry.lineCount} ${
-                          entry.lineCount === 1 ? "item" : "items"
-                        }`
-                        : ""
-                    }`
-                    : "Expense"}
-                </Badge>
-                {showUnreadBadge && !entry.read
-                  ? <Badge tone="warning">New</Badge>
-                  : null}
-                <DateText value={entry.date} />
-                <Text size="caption" tone="secondary">
-                  {entry.projectName} · {entry.categoryName}
-                </Text>
-                {entry.categoryRedirected
-                  ? <Badge tone="warning">Category redirected</Badge>
-                  : null}
-              </div>
-            </Stack>
-          </div>
-          <div className="mcp-ui-entry__trailing">
-            <MoneyText amount={entry.amount} currency={entry.currency} />
-          </div>
-        </div>
-        <div className="mcp-ui-entry__actions">
-          {exists
-            ? (
-              <Button
-                variant="secondary"
-                onPress={() =>
-                  entry.kind === "receipt"
-                    ? onOpenReceipt(entry.recordId)
-                    : onOpenExpense(entry.recordId)}
-              >
-                {entry.kind === "receipt" ? "Open receipt" : "Edit expense"}
-              </Button>
-            )
-            : <Badge tone="neutral">Deleted</Badge>}
-        </div>
+    <ListRow className="mcp-ui-row">
+      <div className="mcp-ui-line">
+        <button
+          type="button"
+          className="mcp-ui-open"
+          disabled={!exists}
+          onClick={() => openEntry(entry, props)}
+        >
+          <span className="mcp-ui-row__top">
+            <strong>{title}</strong>
+            {exists && (
+              <MoneyText amount={entry.amount} currency={entry.currency} />
+            )}
+          </span>
+          <span className="mcp-ui-row__details">
+            {exists
+              ? (
+                <span className="mcp-ui-sr">
+                  {entry.kind === "receipt" ? "Open receipt" : "Edit expense"}
+                </span>
+              )
+              : (
+                <>
+                  <strong>Deleted</strong> ·{" "}
+                </>
+              )}
+            {subtitle && <span>{subtitle} ·{" "}</span>}
+            {entryCategory(entry)}
+          </span>
+          <span className="mcp-ui-row__meta">
+            {showUnreadBadge && !entry.read && <strong>New</strong>}
+            <DateText value={entry.date} /> · {entry.projectName}
+            {entry.categoryRedirected && <span>Category redirected</span>}
+          </span>
+        </button>
+        {onReviewed && !entry.read
+          ? (
+            <IconButton
+              aria-label={`Mark ${title} reviewed`}
+              icon={<Check />}
+              onPress={() => onReviewed(entry.opId)}
+            />
+          )
+          : (exists && (
+            <ChevronRight
+              className="mcp-ui-chevron"
+              aria-hidden="true"
+              size={16}
+            />
+          ))}
       </div>
     </ListRow>
   );
 }
 
-export type AiActivityBannerProps = {
-  readonly entries: readonly McpActivityEntry[];
+type ActivityIds = {
   readonly existingExpenseIds: ReadonlySet<string>;
   readonly existingReceiptIds: ReadonlySet<string>;
-  readonly onOpenReceipt: (receiptId: string) => void;
-  readonly onOpenExpense: (expenseId: string) => void;
+};
+function exists(entry: McpActivityEntry, ids: ActivityIds) {
+  return (entry.kind === "receipt"
+    ? ids.existingReceiptIds
+    : ids.existingExpenseIds).has(entry.recordId);
+}
+
+export type AiActivityBannerProps = ReviewActions & ActivityIds & {
+  readonly entries: readonly McpActivityEntry[];
+  readonly onReview: () => void;
   readonly onDismiss: (opIds: readonly string[]) => void;
 };
 
-export function AiActivityBanner({
-  entries,
-  existingExpenseIds,
-  existingReceiptIds,
-  onOpenReceipt,
-  onOpenExpense,
-  onDismiss,
-}: AiActivityBannerProps) {
-  const [dialogOpen, setDialogOpen] = useState(false);
-
-  if (entries.length === 0) return null;
-
-  const opIds = entries.map((entry) => entry.opId);
+export function AiActivityBanner(props: AiActivityBannerProps) {
+  const { entries, onReview, onDismiss } = props;
+  const latest = entries[0];
+  if (!latest) return null;
+  const live = exists(latest, props);
+  const single = entries.length === 1 && live;
   const title = entries.length === 1
     ? "1 entry added by AI"
     : `${entries.length} entries added by AI`;
-  const summary = summarizeEntries(entries);
-  const hasRedirect = entries.some((entry) => entry.categoryRedirected);
-
   return (
-    <Banner
-      tone="info"
-      title={title}
-      action={
-        <div className="mcp-ui-banner__actions">
-          <AdaptiveDialog
-            isOpen={dialogOpen}
-            onOpenChange={setDialogOpen}
-            title="Added by AI"
-            trigger={
+    <div className="mcp-ui-preview">
+      <button
+        className="mcp-ui-preview__button"
+        type="button"
+        onClick={() => single ? openEntry(latest, props) : onReview()}
+      >
+        <span className="mcp-ui-preview__title">
+          <Sparkles size={15} aria-hidden="true" />
+          {title}
+          <ChevronRight aria-hidden="true" size={15} />
+        </span>
+        <span className="mcp-ui-row__top">
+          <strong>
+            {entries.length > 1 && (
+              <span className="mcp-ui-latest">Latest ·</span>
+            )}
+            {entryTitle(latest)}
+          </strong>
+          {live
+            ? <MoneyText amount={latest.amount} currency={latest.currency} />
+            : <span>Deleted</span>}
+        </span>
+        {single && (
+          <span className="mcp-ui-row__details">
+            {entryCategory(latest)} · {latest.projectName}
+          </span>
+        )}
+        {entries.some((e) => e.categoryRedirected) && (
+          <span className="mcp-ui-row__details">Category redirected</span>
+        )}
+      </button>
+      <IconButton
+        aria-label="Dismiss"
+        icon={<X />}
+        onPress={() => onDismiss(entries.map((e) => e.opId))}
+      />
+    </div>
+  );
+}
+
+export function AiInboxScreen(
+  props: ReviewActions & ActivityIds & {
+    onSettings: () => void;
+    offline: boolean;
+  },
+) {
+  const activity = useAiActivityStatus();
+  const entries = activity?.entries ?? [];
+  const unread = activity?.unreadEntries ?? [];
+  const needsSetup = !activity?.onCheck || activity.configured === false;
+  const checkedAt = activity?.checkedAt?.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return (
+    <ContentContainer size="readable">
+      <Stack gap={3}>
+        <div className="local-ui-compact-header">
+          <PageHeader
+            title="AI inbox"
+            headingLevel={1}
+            actions={
+              <IconButton
+                aria-label="Inbox settings"
+                icon={<Settings2 />}
+                onPress={props.onSettings}
+              />
+            }
+          />
+        </div>
+        {needsSetup
+          ? (
+            <InlineNotice
+              title={entries.length
+                ? "Inbox disconnected"
+                : "Record expenses from chat"}
+              tone="info"
+              action={
+                <Button variant="secondary" onPress={props.onSettings}>
+                  AI assistant settings
+                </Button>
+              }
+            >
+              {entries.length
+                ? "Your previous entries are still here. Reconnect to check for new ones."
+                : "Connect ChatGPT or another assistant. Purchases you log there will appear here."}
+            </InlineNotice>
+          )
+          : (
+            <div className="mcp-ui-toolbar">
+              <div role="status">
+                <Text tone="secondary" size="caption">
+                  {props.offline
+                    ? "Offline · saved entries"
+                    : activity.checking
+                    ? "Checking inbox…"
+                    : checkedAt
+                    ? `Checked at ${checkedAt}`
+                    : "ChatGPT and other assistants"}
+                </Text>
+              </div>
               <Button
                 variant="secondary"
-                onPress={() => setDialogOpen(true)}
+                isDisabled={props.offline || activity.checking}
+                pending={activity.checking}
+                onPress={activity.onCheck}
               >
-                Review changes
+                <RefreshCw aria-hidden="true" size={16} />Check inbox
               </Button>
-            }
-          >
-            {(close) => (
-              <Stack gap={4}>
-                <Text tone="secondary">
-                  Review entries synced from your AI assistant. Open any item to
-                  edit or delete it right away.
+            </div>
+          )}
+        {activity?.error && !props.offline && (
+          <InlineNotice tone="danger" title="Inbox check failed">
+            {activity.error}
+          </InlineNotice>
+        )}
+        {entries.length > 0
+          ? (
+            <>
+              <div className="mcp-ui-toolbar">
+                <Text tone="secondary" size="label">
+                  {unread.length ? `${unread.length} new` : "Reviewed"}
                 </Text>
-                <List label="Entries added by AI">
-                  {entries.map((entry) => {
-                    const exists = entry.kind === "receipt"
-                      ? existingReceiptIds.has(entry.recordId)
-                      : existingExpenseIds.has(entry.recordId);
-                    return (
-                      <AiActivityEntryRow
-                        key={entry.opId}
-                        entry={entry}
-                        exists={exists}
-                        onOpenReceipt={(receiptId) => {
-                          close();
-                          onOpenReceipt(receiptId);
-                        }}
-                        onOpenExpense={(expenseId) => {
-                          close();
-                          onOpenExpense(expenseId);
-                        }}
-                      />
-                    );
-                  })}
-                </List>
-                <FormActions>
-                  <Button variant="secondary" onPress={close}>
-                    Close
-                  </Button>
+                {unread.length > 0 && (
                   <Button
-                    onPress={() => {
-                      onDismiss(opIds);
-                      close();
-                    }}
+                    variant="quiet"
+                    onPress={() =>
+                      activity?.onDismiss(unread.map((e) => e.opId))}
                   >
                     Mark all reviewed
                   </Button>
-                </FormActions>
-              </Stack>
-            )}
-          </AdaptiveDialog>
-          <Button variant="quiet" onPress={() => onDismiss(opIds)}>
-            Dismiss
-          </Button>
-        </div>
-      }
-    >
-      {hasRedirect
-        ? `${summary}. Some deleted categories were redirected.`
-        : `${summary}. Open any item to edit or delete it.`}
-    </Banner>
+                )}
+              </div>
+              <List label="Recent AI activity" className="mcp-ui-list">
+                {entries.map((entry) => (
+                  <AiActivityEntryRow
+                    key={entry.opId}
+                    entry={entry}
+                    exists={exists(entry, props)}
+                    showUnreadBadge
+                    onOpenExpense={props.onOpenExpense}
+                    onOpenReceipt={props.onOpenReceipt}
+                    onReviewed={(opId) => activity?.onDismiss([opId])}
+                  />
+                ))}
+              </List>
+              <Text size="caption" tone="secondary">
+                Up to 50 entries received on this device. Reviewing keeps them
+                in Expenses.
+              </Text>
+            </>
+          )
+          : !needsSetup && !activity.checking && !activity.error
+          ? (
+            <EmptyState title="No AI entries yet">
+              Purchases you log in ChatGPT or another connected assistant appear
+              here after sync.
+            </EmptyState>
+          )
+          : null}
+      </Stack>
+    </ContentContainer>
   );
 }

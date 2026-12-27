@@ -851,12 +851,12 @@ and multi-device synchronization according to the agreed sync design.
   retirement marker is present.
 - **Visible AI activity notice and direct editing:** Newly ingested AI entries
   are appended to a device-local activity log (last 50 entries) inside
-  IndexedDB `sync-metadata`. A persistent dismissible banner on the **Expenses**
-  screen summarizes unread AI-added entries and opens a review dialog with
-  direct **Open receipt** and **Edit expense** actions (or a `Deleted` badge if
-  removed) so the owner can inspect and fix or delete any entry immediately.
-  The same recent history remains inspectable in **Settings → AI assistant
-  (MCP)**.
+  IndexedDB `sync-metadata`. The **AI inbox** shows current values, marks
+  removed entries as deleted and returns to the list after corrections.
+  Review entries individually or together. The **Expenses** preview opens a
+  single new entry directly or takes the owner to the inbox for a batch.
+  Check for new entries on return from chat even during the Drive cooldown.
+  The same history remains available in **Settings → AI assistant (MCP)**.
 
 ### Deferred AI Scan Feedback Memory
 

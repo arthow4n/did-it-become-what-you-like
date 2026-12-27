@@ -206,6 +206,7 @@ export function ExpensesScreen({
   drafts,
   onCheckConnection,
   onAdd,
+  onReviewAI,
   onEdit,
   onViewReceipt,
   onProjectChange,
@@ -219,6 +220,7 @@ export function ExpensesScreen({
   drafts?: ReactNode;
   onCheckConnection?: () => void;
   onAdd?: () => void;
+  onReviewAI?: () => void;
   onEdit?: (expense: Expense) => void;
   onViewReceipt?: (receiptId: string, focusedLineId?: string) => void;
   onProjectChange: (projectId: string) => void;
@@ -417,14 +419,6 @@ export function ExpensesScreen({
         {offline
           ? <ExpensesOfflineNotice onCheckConnection={onCheckConnection} />
           : null}
-        {onEdit && onViewReceipt && (
-          <ExpensesAiActivityBanner
-            expenses={state.expenses}
-            receipts={state.receipts}
-            onEdit={onEdit}
-            onViewReceipt={onViewReceipt}
-          />
-        )}
         <div className="local-ui-expenses-toolbar">
           <ProjectPicker
             className="local-ui-expenses-project-picker"
@@ -435,6 +429,15 @@ export function ExpensesScreen({
           />
           <ExpensesSyncStatus />
         </div>
+        {onReviewAI && onEdit && onViewReceipt && (
+          <ExpensesAiActivityBanner
+            onReview={onReviewAI}
+            expenses={state.expenses}
+            receipts={state.receipts}
+            onEdit={onEdit}
+            onViewReceipt={onViewReceipt}
+          />
+        )}
         <ResponsiveGrid
           columns={2}
           gap={5}

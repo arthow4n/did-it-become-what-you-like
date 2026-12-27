@@ -16,7 +16,7 @@ test("the first expense is reachable without scrolling and editing keeps the per
   const list = page.getByRole("list", { name: "Expenses" });
   const summary = page.getByRole("group", { name: "Money summary" });
   for (const [name, price] of [["Åström", "25.50"], ["Bageri", "20"]]) {
-    await button("Manual").click();
+    await button("Add").click();
     await amount.fill(price);
     await page.getByRole("searchbox", { name: "Merchant" }).fill(name);
     await button("Save expense").click();

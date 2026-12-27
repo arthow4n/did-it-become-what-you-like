@@ -12,6 +12,12 @@ import type { McpActivityEntry } from "../../domain/mcp/index.ts";
 import type { SyncConnectionViewModel } from "./types.ts";
 
 export type AiActivityStatus = {
+  readonly entries: readonly McpActivityEntry[];
+  readonly onCheck?: () => void;
+  readonly checking: boolean;
+  readonly checkedAt?: Date;
+  readonly configured?: boolean;
+  readonly error?: string;
   readonly unreadEntries: readonly McpActivityEntry[];
   readonly onDismiss: (opIds: readonly string[]) => void;
 };
@@ -50,10 +56,6 @@ export function SyncStatusProvider({
     () => actions.current.onCheckConnection?.(),
     [],
   );
-  const onDismissAiActivity = useCallback(
-    (opIds: readonly string[]) => actions.current.aiActivity?.onDismiss(opIds),
-    [],
-  );
   // Runtime forms and device projections can update without changing sync status.
   const previousView = useRef(value.view);
   if (!shallowEqual(previousView.current, value.view)) {
@@ -61,14 +63,6 @@ export function SyncStatusProvider({
   }
   const view = previousView.current;
   const hasCheckConnection = value.onCheckConnection !== undefined;
-  const unreadEntries = value.aiActivity?.unreadEntries;
-  const aiActivity = useMemo<AiActivityStatus | null>(
-    () =>
-      unreadEntries === undefined
-        ? null
-        : { unreadEntries, onDismiss: onDismissAiActivity },
-    [unreadEntries, onDismissAiActivity],
-  );
   const status = useMemo<SyncStatusContextValue>(() => ({
     view,
     onOpenSync,
@@ -85,7 +79,7 @@ export function SyncStatusProvider({
   ]);
   return (
     <SyncMutationContext.Provider value={notifyLocalMutation}>
-      <AiActivityContext.Provider value={aiActivity}>
+      <AiActivityContext.Provider value={value.aiActivity ?? null}>
         <SyncStatusContext.Provider value={status}>
           {children}
         </SyncStatusContext.Provider>

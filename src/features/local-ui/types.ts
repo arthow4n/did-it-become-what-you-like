@@ -20,6 +20,7 @@ export function idFor(kind: "project" | "category" | "expense"): string {
 export type LocalUiPath =
   | "/first-use"
   | "/expenses"
+  | "/inbox"
   | "/add"
   | "/expense/new"
   | `/expense/edit/${string}`
@@ -44,7 +45,7 @@ export type LocalUiPath =
 export type LocalUiNavigation =
   | "expenses"
   | "manual"
-  | "scan"
+  | "inbox"
   | "organize"
   | "settings";
 
@@ -59,8 +60,9 @@ export function selectedNavigationForPath(
   if (
     activePath === "/receipt/scan" || activePath === "/receipt/review"
   ) {
-    return "scan";
+    return "manual";
   }
+  if (activePath === "/inbox") return "inbox";
   if (activePath === "/receipt/manual") return "manual";
   if (
     activePath.startsWith("/organize") || activePath === "/projects" ||
@@ -136,6 +138,7 @@ export type LocalUiHistoryEntry = {
   readonly index: number;
   /** An opaque identifier only. Draft contents stay in IndexedDB. */
   readonly draftKey?: string;
+  readonly returnTo?: "/inbox" | "/settings/mcp";
 };
 
 type LocalUiHistoryState = Omit<LocalUiHistoryEntry, "hash">;
@@ -173,6 +176,9 @@ export function readLocalUiHistoryState(
     ? {
       index: state.index,
       path: state.path,
+      ...(state.returnTo === "/inbox" || state.returnTo === "/settings/mcp"
+        ? { returnTo: state.returnTo }
+        : {}),
       ...(typeof state.draftKey === "string" &&
           state.draftKey.startsWith(RECOVERY_KEY_PREFIX)
         ? { draftKey: state.draftKey }
@@ -194,6 +200,7 @@ export function historyStateFor(
     [LOCAL_UI_HISTORY_STATE]: {
       index: entry.index,
       path: entry.path,
+      ...(entry.returnTo ? { returnTo: entry.returnTo } : {}),
       ...(entry.draftKey ? { draftKey: entry.draftKey } : {}),
     },
   };
@@ -207,6 +214,7 @@ export function historyEntryForLocation(index = 0): LocalUiHistoryEntry {
     hash: globalThis.location.hash,
     index: state?.path === path ? state.index : index,
     draftKey: state?.path === path ? state.draftKey : undefined,
+    returnTo: state?.path === path ? state.returnTo : undefined,
   };
 }
 

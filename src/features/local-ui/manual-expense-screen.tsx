@@ -150,6 +150,7 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   request,
   onSaved,
   onManualReceipt,
+  onScan,
   onUsefulAction,
   onDirtyChange,
   onDiscardDisabledChange,
@@ -170,6 +171,7 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
     change?: ExpenseCommitOutput["recordsChange"],
   ) => void;
   onManualReceipt?: () => void;
+  onScan?: () => void;
   onUsefulAction?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onDiscardDisabledChange?: (disabled: boolean) => void;
@@ -437,6 +439,7 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
       send={send}
       state={state}
       actor={actor}
+      onScan={onScan}
       onManualReceipt={onManualReceipt ? handleManualReceipt : undefined}
     />
   );
@@ -448,6 +451,7 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   prev.request === next.request &&
   prev.expenseDayBoundary === next.expenseDayBoundary &&
   prev.discardRequest === next.discardRequest &&
+  Boolean(prev.onScan) === Boolean(next.onScan) &&
   Boolean(prev.onManualReceipt) === Boolean(next.onManualReceipt));
 type ManualExpenseSnapshot = SnapshotFrom<
   ReturnType<typeof createManualExpenseMachine>
@@ -473,6 +477,7 @@ function ManualExpenseFormContent({
   state,
   actor,
   onManualReceipt,
+  onScan,
 }: {
   barcodeLookup: "loading" | "ready" | "failed";
   retryLookup: () => void;
@@ -481,6 +486,7 @@ function ManualExpenseFormContent({
   state: ProjectCategoryState;
   actor: ManualExpenseActor;
   onManualReceipt?: () => void;
+  onScan?: () => void;
 }) {
   const handleSubmit = useCallback(() => {
     send({ type: "expense.submit" });
@@ -683,10 +689,23 @@ function ManualExpenseFormContent({
           />
         }
         actions={
-          <ExpenseBarcodeAction
-            actor={actor}
-            isDisabled={formLocked || barcodeLookup !== "ready"}
-          />
+          <>
+            {!isEditingExisting && onScan && (
+              <Button
+                isDisabled={formLocked}
+                onPress={onScan}
+                variant="secondary"
+                className="local-ui-scan-shortcut"
+                aria-label="Scan receipt"
+              >
+                Scan
+              </Button>
+            )}
+            <ExpenseBarcodeAction
+              actor={actor}
+              isDisabled={formLocked || barcodeLookup !== "ready"}
+            />
+          </>
         }
       />
     </div>

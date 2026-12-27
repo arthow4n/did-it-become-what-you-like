@@ -1030,13 +1030,13 @@ test("design-system: shell facades preserve landmarks and navigation state", asy
     assert(view.getByRole("heading", { name: "Settings", level: 1 }));
     const settings = view.getByRole("button", { name: "Settings" });
     assertEqual(settings.getAttribute("aria-current"), "page");
-    assert(view.getByRole("button", { name: "Manual" }));
-    assert(view.getByRole("button", { name: "Scan" }));
+    assert(view.getByRole("button", { name: "Add" }));
+    assert(view.getByRole("button", { name: "AI inbox" }));
     assert(view.getByRole("button", { name: "Organize" }));
-    fireEvent.click(view.getByRole("button", { name: "Manual" }));
+    fireEvent.click(view.getByRole("button", { name: "Add" }));
     assertEqual(selected, "manual");
-    fireEvent.click(view.getByRole("button", { name: "Scan" }));
-    assertEqual(selected, "scan");
+    fireEvent.click(view.getByRole("button", { name: "AI inbox" }));
+    assertEqual(selected, "inbox");
     fireEvent.click(view.getByRole("button", { name: "Expenses" }));
     assertEqual(selected, "expenses");
     mounted.unmount();

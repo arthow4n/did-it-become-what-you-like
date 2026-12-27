@@ -35,7 +35,11 @@ import {
   SyncPortabilityRuntime,
 } from "../sync-portability-runtime.tsx";
 import { useAiActivityStatus } from "../sync-ui/index.ts";
-import { AiActivityBanner, McpSettingsScreen } from "./index.ts";
+import {
+  AiActivityBanner,
+  AiActivityEntryRow,
+  McpSettingsScreen,
+} from "./index.ts";
 
 function makeEntry(
   overrides: Partial<McpActivityEntry> = {},
@@ -60,10 +64,11 @@ function makeEntry(
   };
 }
 
-test("AiActivityBanner is hidden when empty, opens review dialog with direct edit links, handles deleted items, and dismisses", async () => {
+test("AiActivityBanner is hidden when empty, shows the latest purchase and links to the inbox, handles deleted items, and dismisses", async () => {
   const onOpenReceipt = vi.fn();
   const onOpenExpense = vi.fn();
   const onDismiss = vi.fn();
+  const onReview = vi.fn();
 
   await withComponentHarness(async ({ render, window }) => {
     await withAriaGlobals(
@@ -71,6 +76,7 @@ test("AiActivityBanner is hidden when empty, opens review dialog with direct edi
       async () => {
         const empty = render(
           createElement(AiActivityBanner, {
+            onReview,
             entries: [],
             existingExpenseIds: new Set<string>(),
             existingReceiptIds: new Set<string>(),
@@ -114,6 +120,7 @@ test("AiActivityBanner is hidden when empty, opens review dialog with direct edi
 
         render(
           createElement(AiActivityBanner, {
+            onReview,
             entries,
             existingExpenseIds: new Set(["exp-live"]),
             existingReceiptIds: new Set(["receipt-live"]),
@@ -125,27 +132,31 @@ test("AiActivityBanner is hidden when empty, opens review dialog with direct edi
 
         const view = within(document.body);
         expect(view.getByText("3 entries added by AI")).toBeTruthy();
-        expect(
-          view.getByText(/Some deleted categories were redirected/),
-        ).toBeTruthy();
-
-        fireEvent.click(view.getByRole("button", { name: "Review changes" }));
-        await settle();
-
-        const dialog = within(view.getByRole("dialog"));
-        expect(dialog.getByText("Added by AI")).toBeTruthy();
-        expect(dialog.getByText("Category redirected")).toBeTruthy();
-        expect(dialog.getByText("Deleted")).toBeTruthy();
-
-        fireEvent.click(dialog.getByRole("button", { name: "Open receipt" }));
-        await settle();
+        expect(view.getByText("Category redirected")).toBeTruthy();
+        expect(view.getByText("Coop")).toBeTruthy();
+        fireEvent.click(
+          view.getByRole("button", { name: /3 entries added by AI/ }),
+        );
+        expect(onReview).toHaveBeenCalledOnce();
+        render(
+          createElement(
+            "ul",
+            {},
+            entries.map((entry) =>
+              createElement(AiActivityEntryRow, {
+                entry,
+                key: entry.opId,
+                exists: entry.opId !== "op-del",
+                onOpenExpense,
+                onOpenReceipt,
+              })
+            ),
+          ),
+        );
+        expect(view.getByText("Deleted")).toBeTruthy();
+        fireEvent.click(view.getByRole("button", { name: /Open receipt/ }));
         expect(onOpenReceipt).toHaveBeenCalledWith("receipt-live");
-
-        fireEvent.click(view.getByRole("button", { name: "Review changes" }));
-        await settle();
-        const dialog2 = within(view.getByRole("dialog"));
-        fireEvent.click(dialog2.getByRole("button", { name: "Edit expense" }));
-        await settle();
+        fireEvent.click(view.getByRole("button", { name: /Edit expense/ }));
         expect(onOpenExpense).toHaveBeenCalledWith("exp-live");
 
         fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
@@ -287,11 +298,16 @@ test("McpSettingsScreen covers disconnected gate, key generation, rotate/revoke 
         fireEvent.click(view.getByRole("button", { name: "Mark all read" }));
         expect(onMarkAllRead).toHaveBeenCalledTimes(1);
 
-        fireEvent.click(view.getByRole("button", { name: "Open receipt" }));
+        fireEvent.click(view.getByRole("button", { name: /Open receipt/ }));
         expect(onOpenReceipt).toHaveBeenCalledWith("receipt-1");
         expect(view.getByText("Deleted")).toBeTruthy();
 
         // Rotate key requires ConfirmDialog confirmation
+        expect(view.queryByRole("button", { name: "Revoke key" })).toBeNull();
+        fireEvent.click(
+          view.getByRole("button", { name: "Connection and key" }),
+        );
+        await settle();
         fireEvent.click(view.getByRole("button", { name: "Rotate key" }));
         await settle();
         const rotateDialog = within(view.getByRole("dialog"));
@@ -327,6 +343,7 @@ function AiBannerConsumer() {
   const aiActivity = useAiActivityStatus();
   if (!aiActivity) return null;
   return createElement(AiActivityBanner, {
+    onReview: () => undefined,
     entries: aiActivity.unreadEntries,
     existingExpenseIds: new Set<string>(),
     existingReceiptIds: new Set(["receipt-e2e-1"]),
@@ -627,6 +644,7 @@ test("SyncPortabilityRuntime ingests AI inbox within the 1-hour Drive cooldown, 
     const activity = useAiActivityStatus();
     if (!activity) return null;
     return createElement(AiActivityBanner, {
+      onReview: () => undefined,
       entries: activity.unreadEntries,
       existingExpenseIds: new Set(["expense-cooldown-1", "expense-fg-2"]),
       existingReceiptIds: new Set<string>(),

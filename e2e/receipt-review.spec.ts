@@ -121,7 +121,9 @@ test(
     await page.getByRole("button", { name: "Save project" }).click();
     await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
       .toBeVisible();
-    await page.getByRole("button", { name: "Scan" }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("button", { name: "Scan receipt", exact: true })
+      .click();
     await expect(
       page.getByRole("heading", { name: "What scanning shares" }),
     ).toBeVisible();
@@ -168,7 +170,9 @@ test(
     await page.getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
       .toBeVisible();
-    await page.getByRole("button", { name: "Scan", exact: true }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("button", { name: "Scan receipt", exact: true })
+      .click();
     // The provider disclosure was accepted earlier in this journey.
     await expect(
       page.getByRole("heading", { name: "Scan receipt", exact: true }),

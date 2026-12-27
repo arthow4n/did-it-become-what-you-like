@@ -1212,7 +1212,7 @@ test(
   },
 );
 
-test("local UI shell navigation routes directly to manual and scan scenes", async () => {
+test("local UI shell navigation routes directly to entry and AI review", async () => {
   await withComponentHarness(async ({ window, render, fireEvent }) => {
     await withAriaDomGlobals(window, () => {
       let selectedTab: string = "";
@@ -1226,14 +1226,14 @@ test("local UI shell navigation routes directly to manual and scan scenes", asyn
       );
       const view = within(document.body);
       assert(view.getByRole("button", { name: "Expenses" }));
-      assert(view.getByRole("button", { name: "Manual" }));
-      assert(view.getByRole("button", { name: "Scan" }));
+      assert(view.getByRole("button", { name: "Add" }));
+      assert(view.getByRole("button", { name: "AI inbox" }));
       assert(view.getByRole("button", { name: "Organize" }));
       assert(view.getByRole("button", { name: "Settings" }));
-      fireEvent.click(view.getByRole("button", { name: "Manual" }));
+      fireEvent.click(view.getByRole("button", { name: "Add" }));
       assertEquals(selectedTab, "manual");
-      fireEvent.click(view.getByRole("button", { name: "Scan" }));
-      assertEquals(selectedTab, "scan");
+      fireEvent.click(view.getByRole("button", { name: "AI inbox" }));
+      assertEquals(selectedTab, "inbox");
     });
   });
 });

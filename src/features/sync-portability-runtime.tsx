@@ -122,6 +122,8 @@ export function SyncPortabilityRuntime({
   onLocalErased,
   onSyncSummary,
   onMcpSummary,
+  onUnreadChange,
+  ledger,
   hasProjects = true,
   existingExpenseIds,
   existingReceiptIds,
@@ -136,6 +138,8 @@ export function SyncPortabilityRuntime({
   readonly onLocalErased?: (scope: "local" | "everywhere") => void;
   readonly onSyncSummary?: (summary: string) => void;
   readonly onMcpSummary?: (summary: string) => void;
+  readonly onUnreadChange?: (count: number) => void;
+  readonly ledger?: import("../domain/organization.ts").ProjectCategoryState;
   readonly hasProjects?: boolean;
   readonly existingExpenseIds?: ReadonlySet<string>;
   readonly existingReceiptIds?: ReadonlySet<string>;
@@ -1429,6 +1433,8 @@ export function SyncPortabilityRuntime({
     onSyncNow: requestManualSync,
     onNotice,
     onMcpSummary,
+    onUnreadChange,
+    ledger,
   });
 
   useEffect(() => {

@@ -10,6 +10,7 @@ import {
   ConfirmDialog,
   ContentContainer,
   DefinitionList,
+  Disclosure,
   EmptyState,
   Heading,
   Icon,
@@ -114,7 +115,6 @@ export function McpSettingsScreen({
 
         <Section>
           <Stack gap={4}>
-            <Heading level={2} size="sm">Remote MCP server</Heading>
             {!persistedDriveReady
               ? (
                 <Stack gap={3}>
@@ -135,21 +135,22 @@ export function McpSettingsScreen({
               )
               : (
                 <Stack gap={4}>
-                  <StatusPanel
-                    title="MCP access"
-                    detail={keyStatus?.configured
-                      ? "Ready for Gemini, ChatGPT, and other MCP clients."
-                      : "Generate a personal API key to connect an AI assistant."}
-                    tone={keyStatus?.configured ? "positive" : "info"}
-                    action={
-                      <StatusDot
-                        tone={keyStatus?.configured ? "positive" : "neutral"}
-                      >
-                        {keyStatus?.configured ? "Active" : "Not configured"}
-                      </StatusDot>
-                    }
-                  />
-
+                  {keyStatus?.configured
+                    ? (
+                      <div className="mcp-ui-toolbar">
+                        <StatusDot tone="positive">Active</StatusDot>
+                        <Text tone="secondary" size="caption">
+                          Last used {formatTimestamp(keyStatus.lastUsedAt)}
+                        </Text>
+                      </div>
+                    )
+                    : !loading && (
+                      <StatusPanel
+                        title="Connect an assistant"
+                        detail="Generate a personal key to connect ChatGPT, Gemini or another MCP client."
+                        tone="info"
+                      />
+                    )}
                   {loading
                     ? <Progress label="Loading MCP settings" indeterminate />
                     : null}
@@ -206,123 +207,143 @@ export function McpSettingsScreen({
                     )
                     : null}
 
-                  <div className="mcp-ui-copy-row">
-                    <TextField
-                      label="MCP server URL"
-                      value={keyStatus?.mcpEndpoint ?? mcpEndpoint}
-                      isReadOnly
-                    />
-                    <Button
-                      variant="secondary"
-                      onPress={() =>
-                        copyText(
-                          keyStatus?.mcpEndpoint ?? mcpEndpoint,
-                          "MCP server URL",
-                        )}
-                    >
-                      <Icon>
-                        <Copy />
-                      </Icon>{" "}
-                      Copy URL
-                    </Button>
-                  </div>
-
-                  {keyStatus?.configured
+                  {keyStatus && keyStatus.pendingInboxCount > 0
                     ? (
-                      <DefinitionList
-                        items={[
-                          {
-                            term: "Key prefix",
-                            description: `${keyStatus.keyPrefix ?? "mcpk_"}…`,
-                          },
-                          {
-                            term: "Created",
-                            description: formatTimestamp(keyStatus.createdAt),
-                          },
-                          {
-                            term: "Last used",
-                            description: formatTimestamp(keyStatus.lastUsedAt),
-                          },
-                          {
-                            term: "Pending inbox entries",
-                            description: String(keyStatus.pendingInboxCount),
-                          },
-                        ]}
-                      />
+                      <div className="mcp-ui-toolbar">
+                        <Text>{keyStatus.pendingInboxCount} pending</Text>
+                        <Button
+                          onPress={onSyncNow}
+                          isDisabled={busy || loading}
+                        >
+                          <Icon>
+                            <RefreshCw />
+                          </Icon>{" "}
+                          Sync now
+                        </Button>
+                      </div>
                     )
                     : null}
-
-                  <div className="mcp-ui-key-actions">
-                    {!keyStatus?.configured
-                      ? (
+                  {keyStatus?.configured && (
+                    <Text tone="secondary" size="label">
+                      Try “Hemköp 89,50” in a bookkeeping chat. Your assistant
+                      can use past purchases to suggest the category. Check the
+                      result in AI inbox.
+                    </Text>
+                  )}
+                  <Disclosure
+                    key={keyStatus?.configured ? "active" : "setup"}
+                    title={keyStatus?.configured
+                      ? "Connection and key"
+                      : "Server URL and key"}
+                    defaultExpanded={!keyStatus?.configured}
+                  >
+                    <Stack gap={3}>
+                      <div className="mcp-ui-copy-row">
+                        <TextField
+                          label="MCP server URL"
+                          value={keyStatus?.mcpEndpoint ?? mcpEndpoint}
+                          isReadOnly
+                        />
                         <Button
-                          onPress={onGenerateKey}
-                          isPending={busy}
-                          isDisabled={loading}
+                          variant="secondary"
+                          onPress={() =>
+                            copyText(
+                              keyStatus?.mcpEndpoint ?? mcpEndpoint,
+                              "MCP server URL",
+                            )}
                         >
-                          Generate MCP key
+                          <Icon>
+                            <Copy />
+                          </Icon>{" "}
+                          Copy URL
                         </Button>
-                      )
-                      : (
-                        <>
-                          {keyStatus.pendingInboxCount > 0
-                            ? (
-                              <Button
-                                onPress={onSyncNow}
-                                isDisabled={busy || loading}
-                              >
-                                <Icon>
-                                  <RefreshCw />
-                                </Icon>{" "}
-                                Sync now
-                              </Button>
-                            )
-                            : null}
-                          <ConfirmDialog
-                            isOpen={rotateOpen}
-                            onOpenChange={setRotateOpen}
-                            title="Rotate MCP API key?"
-                            description="Generating a new key immediately disconnects any AI apps using the current key. You will need to reconnect them with the new key."
-                            confirmLabel="Rotate key"
-                            cancelLabel="Cancel"
-                            onConfirm={onGenerateKey}
-                            trigger={
-                              <Button
-                                variant="secondary"
-                                isPending={busy}
-                                isDisabled={loading}
-                                onPress={() => setRotateOpen(true)}
-                              >
-                                Rotate key
-                              </Button>
-                            }
-                          />
-                          <ConfirmDialog
-                            isOpen={revokeOpen}
-                            onOpenChange={setRevokeOpen}
-                            title="Revoke MCP API key?"
-                            description="This immediately disconnects Gemini, ChatGPT, and any other AI client using your key. Your expenses and Google Drive data are not deleted."
-                            confirmLabel="Revoke key"
-                            confirmVariant="danger"
-                            cancelLabel="Cancel"
-                            onConfirm={onRevokeKey}
-                            trigger={
-                              <Button
-                                variant="danger"
-                                isPending={busy}
-                                isDisabled={loading}
-                                onPress={() => setRevokeOpen(true)}
-                              >
-                                Revoke key
-                              </Button>
-                            }
-                          />
-                        </>
-                      )}
-                  </div>
+                      </div>
 
-                  <Stack gap={2}>
-                    <Heading level={3} size="sm">How to connect</Heading>
+                      {keyStatus?.configured
+                        ? (
+                          <DefinitionList
+                            items={[
+                              {
+                                term: "Key prefix",
+                                description: `${
+                                  keyStatus.keyPrefix ?? "mcpk_"
+                                }…`,
+                              },
+                              {
+                                term: "Created",
+                                description: formatTimestamp(
+                                  keyStatus.createdAt,
+                                ),
+                              },
+                              {
+                                term: "Pending inbox entries",
+                                description: String(
+                                  keyStatus.pendingInboxCount,
+                                ),
+                              },
+                            ]}
+                          />
+                        )
+                        : null}
+
+                      <div className="mcp-ui-key-actions">
+                        {!keyStatus?.configured
+                          ? (
+                            <Button
+                              onPress={onGenerateKey}
+                              isPending={busy}
+                              isDisabled={loading}
+                            >
+                              Generate MCP key
+                            </Button>
+                          )
+                          : (
+                            <>
+                              <ConfirmDialog
+                                isOpen={rotateOpen}
+                                onOpenChange={setRotateOpen}
+                                title="Rotate MCP API key?"
+                                description="Generating a new key immediately disconnects any AI apps using the current key. You will need to reconnect them with the new key."
+                                confirmLabel="Rotate key"
+                                cancelLabel="Cancel"
+                                onConfirm={onGenerateKey}
+                                trigger={
+                                  <Button
+                                    variant="secondary"
+                                    isPending={busy}
+                                    isDisabled={loading}
+                                    onPress={() => setRotateOpen(true)}
+                                  >
+                                    Rotate key
+                                  </Button>
+                                }
+                              />
+                              <ConfirmDialog
+                                isOpen={revokeOpen}
+                                onOpenChange={setRevokeOpen}
+                                title="Revoke MCP API key?"
+                                description="This immediately disconnects Gemini, ChatGPT, and any other AI client using your key. Your expenses and Google Drive data are not deleted."
+                                confirmLabel="Revoke key"
+                                confirmVariant="danger"
+                                cancelLabel="Cancel"
+                                onConfirm={onRevokeKey}
+                                trigger={
+                                  <Button
+                                    variant="danger"
+                                    isPending={busy}
+                                    isDisabled={loading}
+                                    onPress={() => setRevokeOpen(true)}
+                                  >
+                                    Revoke key
+                                  </Button>
+                                }
+                              />
+                            </>
+                          )}
+                      </div>
+                    </Stack>
+                  </Disclosure>{" "}
+                  <Disclosure title="How to connect">
                     <ol className="mcp-ui-guide-list">
                       <li>
                         <strong>Gemini web/mobile:</strong>{" "}
@@ -342,7 +363,7 @@ export function McpSettingsScreen({
                         <code>Authorization: Bearer &lt;your-key&gt;</code>.
                       </li>
                     </ol>
-                  </Stack>
+                  </Disclosure>
                 </Stack>
               )}
           </Stack>
@@ -373,7 +394,7 @@ export function McpSettingsScreen({
                 </EmptyState>
               )
               : (
-                <List label="Recent AI activity">
+                <List className="mcp-ui-list" label="Recent AI activity">
                   {activityEntries.map((entry) => {
                     const exists = entry.kind === "receipt"
                       ? existingReceiptIds.has(entry.recordId)

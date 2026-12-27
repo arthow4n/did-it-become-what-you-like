@@ -10,7 +10,7 @@ test("a local records read failure offers a clean retry and keeps the existing l
   await button("Create first project").click();
   await page.getByRole("textbox", { name: "Project name" }).fill("Sweden 田");
   await button("Save project").click();
-  await button("Manual").click();
+  await button("Add").click();
   await page.getByRole("textbox", { name: "Amount", exact: true }).fill(
     "45.50",
   );
@@ -76,7 +76,7 @@ test("an unresponsive storage connection recovers in the same page with the ledg
   await button("Create first project").click();
   await page.getByRole("textbox", { name: "Project name" }).fill("Sweden");
   await button("Save project").click();
-  await button("Manual").click();
+  await button("Add").click();
   await page.getByRole("textbox", { name: "Amount", exact: true }).fill(
     "45.50",
   );
@@ -113,7 +113,7 @@ test("a stuck document leaves the individual records available without writes", 
   await button("Save project").click();
   await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
     .toBeAttached();
-  await button("Manual").click();
+  await button("Add").click();
   await page.getByRole("textbox", { name: "Amount", exact: true }).fill(
     "45.50",
   );
@@ -145,7 +145,7 @@ test("a stuck document leaves the individual records available without writes", 
   });
   await expect(list).toContainText("SEK -45.50");
   await expect(list.getByRole("button")).toHaveCount(0);
-  await expect(button("Manual")).toHaveCount(0);
+  await expect(button("Add")).toHaveCount(0);
   const downloaded = page.waitForEvent("download");
   await button("Download recovery JSON").click();
   const file = await downloaded;

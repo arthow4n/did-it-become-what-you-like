@@ -92,7 +92,7 @@ test("form input keeps keyboard traversal and immediate edits responsive", async
   await page.getByRole("button", { name: /Create first project/ }).click();
   await page.getByRole("textbox", { name: "Project name" }).fill("Personal");
   await page.getByRole("button", { name: "Save project" }).click();
-  await page.getByRole("button", { name: "Manual", exact: true }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   const amount = page.getByRole("textbox", { name: "Amount", exact: true });
   await amount.pressSequentially("12.50");
   await amount.press("Tab");
@@ -104,6 +104,13 @@ test("form input keeps keyboard traversal and immediate edits responsive", async
   await expect(currency).toHaveAttribute("aria-expanded", "true");
   await currency.press("Escape");
   await currency.press("Tab");
+  const category = page.getByRole("combobox", {
+    name: "Category",
+    exact: true,
+  });
+  await expect(category).toBeFocused();
+  await expect(category).toHaveAttribute("aria-expanded", "false");
+  await category.press("Tab");
   const merchant = page.getByRole("searchbox", { name: "Merchant" });
   await expect(merchant).toBeFocused();
   await merchant.pressSequentially("Corner store ");

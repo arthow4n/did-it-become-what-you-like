@@ -261,7 +261,7 @@ test("background sync retries a failed Drive upload and retains a concurrent loc
   // The second page shares IndexedDB but has no Drive boundary installed.
   const writer = await isolatedContext.newPage();
   await writer.goto("/#/expenses");
-  await writer.getByRole("button", { name: "Manual" }).click();
+  await writer.getByRole("button", { name: "Add", exact: true }).click();
   await writer.getByRole("textbox", { name: "Amount" }).fill("12.50");
   const currency = writer.getByRole("combobox", {
     name: "Currency",

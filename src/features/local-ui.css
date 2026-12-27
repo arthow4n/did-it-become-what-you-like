@@ -393,6 +393,29 @@
     flex-wrap: nowrap;
   }
 
+  .local-ui-manual-expense__header .ds-page-header__actions > .local-ui-scan-shortcut {
+    width: auto;
+    font-size: var(--font-size-label);
+    padding-inline: var(--space-2);
+    min-height: var(--target-min);
+    height: var(--target-min);
+  }
+
+  .local-ui-manual-expense__header:has(.local-ui-scan-shortcut) .ds-page-header__actions .barcode-field__trigger {
+    font-size: var(--font-size-label);
+    padding-inline: var(--space-2);
+  }
+
+  @media (max-width: 415px) {
+    .local-ui-manual-expense__header:has(.local-ui-scan-shortcut) .ds-page-header__title h1 {
+      font-size: clamp(1rem, 4.5vw, 1.125rem);
+    }
+
+    .local-ui-manual-expense__header:has(.local-ui-scan-shortcut) .barcode-field__button-content svg {
+      display: none;
+    }
+  }
+
   .local-ui-manual-expense__form > .ds-form-layout > .ds-stack {
     gap: var(--space-3);
   }

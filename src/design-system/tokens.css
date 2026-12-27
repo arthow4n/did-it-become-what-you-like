@@ -347,6 +347,11 @@
     min-width: 0;
   }
 
+  .ds-page-header__title > .ds-icon-button {
+    flex-shrink: 0;
+    min-width: var(--target-min);
+  }
+
   .ds-page-header__actions {
     display: flex;
     flex-wrap: wrap;
@@ -1265,7 +1270,22 @@
     box-shadow: 0 -4px 16px rgb(0 0 0 / 28%);
   }
 
+  .ds-navigation__count {
+    position: absolute;
+    top: 0;
+    inset-inline-start: calc(50% + 6px);
+    min-width: 1.1rem;
+    padding: 1px 4px;
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+    font-size: .6875rem;
+    font-weight: 700;
+    line-height: 1.35;
+    border-radius: var(--radius-pill);
+  }
+
   .ds-navigation__item {
+    position: relative;
     display: inline-flex;
     min-width: var(--target-min);
     min-height: var(--control-height);

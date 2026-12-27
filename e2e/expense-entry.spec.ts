@@ -17,7 +17,7 @@ test("Save + next retains the chosen currency and date and clears purchase detai
   await button("Save project").click();
   await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
     .toBeVisible();
-  await button("Manual").click();
+  await button("Add").click();
   const amount = page.getByRole("textbox", { name: "Amount", exact: true });
   const merchant = page.getByRole("searchbox", { name: "Merchant" });
   const currency = page.getByRole("combobox", {
@@ -58,7 +58,7 @@ test("Save + next retains the chosen currency and date and clears purchase detai
   await expect(page.getByRole("radio", { name: "Money back" })).toBeChecked();
   await expect(next).toHaveCount(0);
   await button("Close").click();
-  await button("Manual").click();
+  await button("Add").click();
   await expect(currency).toHaveValue("SEK");
   await expect(date).toHaveValue("2026-12-27");
   await expect(amount).toHaveValue("");

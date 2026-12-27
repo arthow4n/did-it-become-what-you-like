@@ -13,7 +13,7 @@ test("amount filters keep incomplete signed input out of the ledger until Apply"
   await button("Create first project").click();
   await page.getByRole("textbox", { name: "Project name" }).fill("Sweden");
   await button("Save project").click();
-  await button("Manual").click();
+  await button("Add").click();
   await page.getByRole("textbox", { name: "Amount" }).fill("18,50");
   await button("Save expense").click();
   const list = page.getByRole("list", { name: "Expenses" });

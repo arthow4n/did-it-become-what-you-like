@@ -99,6 +99,7 @@ export async function publishMcpSnapshotIfChanged(
 }
 
 export type ReconcileMcpInboxResult = {
+  readonly hasMcpKey: boolean;
   readonly ingestedCount: number;
   readonly entries: readonly McpActivityEntry[];
   readonly skippedWarnings: readonly string[];
@@ -116,6 +117,8 @@ export async function reconcileMcpInboxOnSync(input: {
   readonly mcpClient: McpServerClient;
   readonly now?: () => string;
   readonly ackedLocally?: Set<string>;
+  /** A foreground inbox check can skip projecting the ledger when nothing arrived. */
+  readonly inboxOnly?: boolean;
   readonly operationOptions?: OperationOptions;
 }): Promise<ReconcileMcpInboxResult> {
   const now = input.now ?? (() => new Date().toISOString());
@@ -128,8 +131,9 @@ export async function reconcileMcpInboxOnSync(input: {
   );
 
   if (pendingOps.length === 0) {
-    if (!inbox.hasMcpKey) {
+    if (!inbox.hasMcpKey || input.inboxOnly) {
       return {
+        hasMcpKey: inbox.hasMcpKey,
         ingestedCount: 0,
         entries: [],
         skippedWarnings: [],
@@ -143,6 +147,7 @@ export async function reconcileMcpInboxOnSync(input: {
       { now, operationOptions: opOptions },
     );
     return {
+      hasMcpKey: inbox.hasMcpKey,
       ingestedCount: 0,
       entries: [],
       skippedWarnings: [],
@@ -209,6 +214,7 @@ export async function reconcileMcpInboxOnSync(input: {
   }
 
   return {
+    hasMcpKey: inbox.hasMcpKey,
     ingestedCount: plan.activityEntries.length,
     entries: plan.activityEntries,
     skippedWarnings: plan.skippedWarnings,

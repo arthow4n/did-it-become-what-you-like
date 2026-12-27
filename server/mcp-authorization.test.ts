@@ -58,61 +58,66 @@ function renew(
   });
 }
 
-test.each([read, write, full, undefined, "key"])("direct dispatch and discovery agree for %s", async (mode) => {
-  const apiKey = await ownerKey();
-  const bearer = mode === "key"
-    ? apiKey
-    : (await grant(apiKey, mode)).access_token;
-  const fetcher = fixture();
-  const expected: string[] = [];
-  for (const tool of MCP_TOOLS) {
-    const permission = tool.annotations.readOnlyHint ? read : write;
-    const allowed = mode !== read && mode !== write || mode === permission;
-    fetcher.mockClear();
-    const response = await rpcCall(bearer, "tools/call", {
-      name: tool.name,
-      arguments: tool.name === "add_expense" ? expense : {},
-    }, fetcher);
-    if (allowed) {
-      expected.push(tool.name);
-      expect(response.status, tool.name).toBe(200);
-      expect(await response.json()).toHaveProperty("result.content");
-    } else {
-      expect(response.status, tool.name).toBe(403);
-      expect(response.headers.get("WWW-Authenticate")).toContain(
-        `error="insufficient_scope", scope="${permission}"`,
-      );
-      expect(fetcher).not.toHaveBeenCalled();
+test.each([read, write, full, undefined, "key"])(
+  "direct dispatch and discovery agree for %s",
+  async (mode) => {
+    const apiKey = await ownerKey();
+    const bearer = mode === "key"
+      ? apiKey
+      : (await grant(apiKey, mode)).access_token;
+    const fetcher = fixture();
+    const expected: string[] = [];
+    for (const tool of MCP_TOOLS) {
+      const permission = tool.annotations.readOnlyHint ? read : write;
+      const allowed = mode !== read && mode !== write || mode === permission;
+      fetcher.mockClear();
+      const response = await rpcCall(bearer, "tools/call", {
+        name: tool.name,
+        arguments: tool.name === "add_expense" ? expense : {},
+      }, fetcher);
+      if (allowed) {
+        expected.push(tool.name);
+        expect(response.status, tool.name).toBe(200);
+        expect(await response.json()).toHaveProperty("result.content");
+      } else {
+        expect(response.status, tool.name).toBe(403);
+        expect(response.headers.get("WWW-Authenticate")).toContain(
+          `error="insufficient_scope", scope="${permission}"`,
+        );
+        expect(fetcher).not.toHaveBeenCalled();
+      }
     }
-  }
-  expect(await mcpStore.countInbox(email)).toBe(mode === read ? 0 : 1);
-  const response = await rpcCall(bearer, "tools/list");
-  const { result } = await response.json<{
-    result: { tools: { name: string }[] };
-  }>();
-  expect(result.tools.map((t) => t.name)).toEqual(expected);
-  expect(new Set(expected).size).toBe(expected.length);
-  fetcher.mockClear();
-  for (const name of ["constructor", "unregistered"]) {
-    const bad = await rpcCall(bearer, "tools/call", { name }, fetcher);
-    expect(await bad.json()).toHaveProperty("error.code", -32602);
-  }
-  expect(fetcher).not.toHaveBeenCalled();
-});
+    expect(await mcpStore.countInbox(email)).toBe(mode === read ? 0 : 1);
+    const response = await rpcCall(bearer, "tools/list");
+    const { result } = await response.json<{
+      result: { tools: { name: string }[] };
+    }>();
+    expect(result.tools.map((t) => t.name)).toEqual(expected);
+    expect(new Set(expected).size).toBe(expected.length);
+    fetcher.mockClear();
+    for (const name of ["constructor", "unregistered"]) {
+      const bad = await rpcCall(bearer, "tools/call", { name }, fetcher);
+      expect(await bad.json()).toHaveProperty("error.code", -32602);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
 
 test("only omission defaults and consent cannot be broadened", async () => {
   const apiKey = await ownerKey();
   const c = await client();
-  for (const scope of [
-    "",
-    " ",
-    "other",
-    read + " other",
-    read + "  " + write,
-    read + "\t" + write,
-    " " + write,
-    read.toUpperCase(),
-  ]) {
+  for (
+    const scope of [
+      "",
+      " ",
+      "other",
+      read + " other",
+      read + "  " + write,
+      read + "\t" + write,
+      " " + write,
+      read.toUpperCase(),
+    ]
+  ) {
     c.params.set("scope", scope);
     expect(await (await c.authorize()).json()).toMatchObject({
       error: "invalid_scope",
@@ -176,12 +181,14 @@ test("code, resource and refresh limits survive rotation and replay", async () =
 test("expired, malformed, revoked and replaced credentials fail closed", async () => {
   const cookie = await seedSession(email, "rt-alice");
   const apiKey = await key(cookie);
-  for (const set of [
-    "expires_at=0",
-    "scope=''",
-    "scope='bookkeeping:read other'",
-    "resource='https://other.example/'",
-  ]) {
+  for (
+    const set of [
+      "expires_at=0",
+      "scope=''",
+      "scope='bookkeeping:read other'",
+      "resource='https://other.example/'",
+    ]
+  ) {
     const pair = await grant(apiKey);
     const sql = "UPDATE mcp_oauth_tokens SET " + set + " WHERE client_id=?";
     await db.prepare(sql).bind(pair.client_id).run();

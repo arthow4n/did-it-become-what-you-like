@@ -269,7 +269,12 @@ async function setupClient(snapshot: McpSnapshot, mode = "key") {
   return { call };
 }
 
-test.each(["key", "full", "omitted"])("end-to-end barcode capture, associations, enrichment, retry, overrides, cross-project reuse, and totals safety (%s)", async (mode) => {
+test.each(["key", "full", "omitted"])(
+  "end-to-end barcode capture, associations, enrichment, retry, overrides, cross-project reuse, and totals safety (%s)",
+  exerciseBarcodeWorkflow,
+);
+
+async function exerciseBarcodeWorkflow(mode: string) {
   const snapshot = makeMultiProjectSnapshot();
   const { call } = await setupClient(snapshot, mode);
 
@@ -599,7 +604,7 @@ test.each(["key", "full", "omitted"])("end-to-end barcode capture, associations,
       }),
     ]),
   });
-});
+}
 
 test("supports product URLs, Swedish article numbers, standardizedName, maker alias, union-merged references, and discovery hints via MCP", async () => {
   const { call } = await setupClient(makeMultiProjectSnapshot());
@@ -819,7 +824,12 @@ test("supports product URLs, Swedish article numbers, standardizedName, maker al
   ]);
 });
 
-test.each(["key", "full", "omitted"])("calibrates and corrects observations, identifiers, enrichment state, and duplicate products via MCP (%s)", async (mode) => {
+test.each(["key", "full", "omitted"])(
+  "calibrates and corrects observations, identifiers, enrichment state, and duplicate products via MCP (%s)",
+  exerciseCalibration,
+);
+
+async function exerciseCalibration(mode: string) {
   const { call } = await setupClient(makeMultiProjectSnapshot(), mode);
 
   // Capture a receipt with a typo barcode, a duplicate observation, and an association.
@@ -1039,4 +1049,4 @@ test.each(["key", "full", "omitted"])("calibrates and corrects observations, ide
   });
   expect(pendingCal.isError).not.toBe(true);
   expect(pendingCal.structuredContent?.count).toBe(3);
-});
+}

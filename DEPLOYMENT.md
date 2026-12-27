@@ -153,6 +153,72 @@ Connecting AI clients:
    **Settings → AI assistant (MCP)** immediately invalidates every OAuth token
    minted from it.
 
+### MCP permissions and upgrades
+
+Apply `0003_mcp_client_scope.sql` after `0002_mcp.sql` and **before** upgrading
+the Worker. Use the migrations command above for the intended environment.
+This adds a registration scope column with the historical full-access default.
+It preserves existing keys, codes, tokens, sessions and inbox rows. Older
+Workers ignore the column and lack scope enforcement. Avoid relying on
+restricted access during a rollback.
+
+| Credential | Effective tools |
+| --- | --- |
+| Direct MCP key | All tools and full results |
+| OAuth without a scope at registration or authorization | All tools and full results |
+| Both bookkeeping scopes | All tools and full results |
+| `bookkeeping:read` | All 11 queries, including pending and enrichment data |
+| `bookkeeping:write` | All 9 mutations with outcome-only acknowledgements |
+
+See the tool list in [SPEC.md](SPEC.md). Registration and client metadata
+can set a narrower ceiling. An omitted authorization scope inherits that
+ceiling. Use exact, case-sensitive names separated by a single space.
+As a local safety policy, explicitly empty, malformed, unknown and mixed
+unsupported scopes fail instead of falling back. Send no scope parameter if
+a client cannot negotiate. Invalid credentials receive HTTP 401. Calls
+outside the grant receive HTTP 403 with a Bearer `insufficient_scope`
+challenge naming the required scope. Reauthorize with both scopes for
+guided logging, product research followed by updates or cross-client repairs.
+
+- Use the advertised public-client authorization code flow with S256,
+  client ID and the exact registered callback. Send the canonical HTTPS
+  `/mcp` resource at authorization and exchange. The server still accepts
+  omission for legacy single-resource clients and normalizes its own origin
+  and trailing slash. Other targets are rejected. Only DIBWYL credentials
+  authenticate MCP. Google tokens stay on the Worker for Drive calls.
+- Codes expire after five minutes and are single use. A narrower scope at
+  exchange limits the issued pair. Access tokens last one hour. Refresh
+  tokens rotate on use and expire after 180 days. A narrower refresh request
+  limits that access token. The replacement refresh token retains the
+  original refresh grant under RFC 6749 §6. No refresh can exceed that grant.
+- Serialize refreshes and save the replacement immediately. Replay of a
+  spent refresh token before expiry revokes that family, including access
+  tokens. Reconnect that client after replay or a lost rotation response.
+  Spent hashes are retained until expiry or revocation and removed by the
+  scheduled cleanup. Prior rotations that already deleted their hashes
+  cannot be traced retroactively. Revoking either live token via
+  `/oauth/revoke` invalidates the family. Other clients remain connected.
+- Device logout ends that browser session. MCP access continues independently.
+  Lost Google authorization or retirement blocks remote data tools, including
+  pending reads and cancellations. Reconnecting the same account can restore
+  access. Rotate or revoke the MCP key to invalidate all derived credentials.
+  Pending data belongs to the owner and survives rotation.
+- Valid existing narrow tokens become restricted immediately. A client
+  relying on previously unenforced permissions must obtain a new grant.
+  Historical requests whose unknown scopes were already stored as full
+  grants cannot be distinguished from intentional full grants. No bulk
+  revocation is required. Review any known affected connections individually.
+  Restart approval pages opened before the upgrade.
+
+The [MCP authorization guidance](https://modelcontextprotocol.io/specification/latest/basic/authorization)
+and [RFC 6750 §3.1](https://www.rfc-editor.org/rfc/rfc6750#section-3.1)
+recommend the challenge format. Permission-aware discovery and binding
+the form fields are local safeguards. Public-client replay detection follows
+[RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700#section-4.14).
+See also [OAuth refresh semantics](https://www.rfc-editor.org/rfc/rfc6749#section-6),
+[registration metadata](https://www.rfc-editor.org/rfc/rfc7591#section-2)
+and [ChatGPT authentication](https://developers.openai.com/apps-sdk/build/auth/).
+
 ### Barcodes
 
 - `add_expense.barcodes` and `add_receipt.barcodes` accept arrays of strings for

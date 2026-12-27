@@ -837,6 +837,38 @@ and multi-device synchronization according to the agreed sync design.
   immediately invalidates all associated OAuth codes and tokens. Each user is
   isolated to their own Google Drive `appDataFolder` and `user_email`-scoped
   inbox rows in D1.
+- **Assistant permissions:** The account is the sharing boundary. All authorized
+  readers of one account see the same full history, projects, receipts,
+  barcodes, catalog, enrichment data and pending entries. A writer can change
+  shared data and cancel pending entries from any assistant. No client-specific
+  partitions or time windows apply. The authenticated PWA retains its own
+  session-based key and inbox management endpoints.
+- The following tool groups are exhaustive. Discovery returns the union
+  allowed by the bearer. Direct calls enforce the same policy before key-use
+  updates, Drive calls, argument processing or inbox access.
+  - **bookkeeping:read** permits `list_projects`, `list_categories`,
+    `get_entry_context`, `query_expenses`, `spending_summary`,
+    `list_pending_entries`, `query_barcode_observations`,
+    `get_receipt_association_context`, `discover_enrichment_candidates`,
+    `get_product_metadata` and `get_barcode_coverage_summary`.
+  - **bookkeeping:write** permits `add_expense`, `add_receipt`,
+    `cancel_pending_entry`, `add_barcode_observations`,
+    `update_barcode_associations`, `upsert_product_metadata`,
+    `record_enrichment_attempt`, `update_barcode_observations` and
+    `calibrate_product_catalog`. A write-only client supplies its own IDs
+    and receives status and a new queue ID when applicable. Validation,
+    cancellation and duplicate outcomes can reveal whether a write succeeded.
+    Existing entries, repair previews and detailed errors require read access.
+  - **Both scopes** give all tools and their complete responses. Direct
+    bearer keys always have both. Omitted OAuth scope defaults to both
+    within the registered client limit. Neither scope implies the other.
+    The approval screen describes the effective grant and binds it to the
+    client, callback, state, resource and PKCE challenge.
+- Remote listing and cancellation of pending operations check Google access
+  and retirement even if no snapshot is published. A failed Drive check
+  blocks these tools. Revoking a grant or rotating a key preserves the
+  owner's queue. See [deployment guidance](DEPLOYMENT.md#mcp-permissions-and-upgrades)
+  for token lifetimes, renewal and migration.
 - For a short spoken or typed request, an assistant can call
   `get_entry_context` once for active IDs and suggestions for multiple items.
   This read includes queued purchases. It counts separate visits, so multiple

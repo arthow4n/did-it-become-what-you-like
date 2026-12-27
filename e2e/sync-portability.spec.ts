@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 test.use({ viewport: { width: 1280, height: 800 } });
 
 type PendingDriveFixture = {
+  pulls: number;
   releaseFirstRead?: () => void;
   attemptedBody?: string;
   uploadedBody?: string;
@@ -36,7 +37,7 @@ async function installFakeDrive(
     let conflictReturned = false;
     let firstRead = true;
     let firstWrite = true;
-    const testFixture: PendingDriveFixture = {};
+    const testFixture: PendingDriveFixture = { pulls: 0 };
     const files = new Map<string, {
       readonly id: string;
       readonly name: string;
@@ -83,7 +84,10 @@ async function installFakeDrive(
       source: "manual",
     };
     const causal = {
-      read: () => Promise.resolve(emptySnapshot()),
+      read: () => {
+        testFixture.pulls += 1;
+        return Promise.resolve(emptySnapshot());
+      },
       exportPacket: () =>
         Promise.resolve({ generation: 0, heads: [], changes: [] }),
       applyPacket: (packet: {
@@ -180,7 +184,7 @@ async function installFakeDrive(
     };
     const globals = globalThis as unknown as Record<string, unknown>;
     globals[boundaryKey] = pauseAndFail ? { drive } : { drive, causal };
-    if (pauseAndFail) globals[fixtureKey] = testFixture;
+    globals[fixtureKey] = testFixture;
   }, config);
 }
 
@@ -200,11 +204,21 @@ test("drive-reconnect routes authorization, account switching, sync, and reconne
   await createProject(page, "Drive journey project");
   await page.goto("/#/settings/sync");
 
+  const pulls = () =>
+    page.evaluate(
+      (key) =>
+        (globalThis as unknown as Record<string, PendingDriveFixture>)[key]
+          .pulls,
+      fixtureKey,
+    );
   await page.getByRole("button", { name: "Connect Google Drive" }).click();
   await expect(page.getByText("first@example.com")).toBeVisible();
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+  // The pending project was already included in the initial exchange.
+  expect(await pulls()).toBe(1);
   await page.getByRole("button", { name: "Sync now" }).click();
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  expect(await pulls()).toBe(2);
 
   const account = page.getByRole("button", { name: "Connection and account" });
   await account.click();

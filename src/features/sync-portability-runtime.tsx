@@ -1037,9 +1037,13 @@ export function SyncPortabilityRuntime({
       : null;
   }, [localCommitVersion, syncSnapshot]);
 
-  // Import/destruction own their exchange boundaries. A save during an exchange
-  // remains pending until idle; reconciliation writes do not emit local commits.
+  // The actor becomes idle a render before the effect above accounts for
+  // its success. Scheduling from the old pending flag would pull Drive twice.
+  // Wait for that exchange's cooldown and any genuinely concurrent local edits.
   const automaticSyncAllowed = syncSnapshot.matches("idle") &&
+    (syncSnapshot.context.lastSyncedAt === null ||
+      syncSnapshot.context.lastSyncedAt ===
+        automaticSyncState.lastSuccessfulSyncAt) &&
     screen !== "import-export" && screen !== "privacy" &&
     driveAdapter?.status() === "authorized";
 

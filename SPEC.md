@@ -458,10 +458,11 @@ and multi-device synchronization according to the agreed sync design.
 - Local changes must be saved to IndexedDB first and remain successful even when
   Drive is unavailable. Synchronization must then be attempted after changes, on
   app launch, when connectivity returns, and through a manual sync action.
-- Automatic sync coalesces local record commits for 300 ms, checks remote
-  changes every 30 seconds while visible and idle, and refreshes on returning to
-  the app. Import and destructive workflows retain their own sync boundaries.
-  Remote reconciliation must not trigger another local-save sync.
+- Automatic Drive sync observes a one-hour cooldown after success. Pending
+  local edits made during an exchange remain eligible after that cooldown.
+  A successful exchange must not immediately repeat for edits it already
+  included. Manual sync and the first pull into an empty device can bypass
+  the cooldown. Import and destructive workflows retain their own boundaries.
 - Unchanged syncs must avoid uploads and record rewrites. Device last-seen
   updates are limited to once per minute and included in that exchange.
 - Internal sync storage uses version-2 JSON: a table of distinct record values,

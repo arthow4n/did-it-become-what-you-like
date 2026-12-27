@@ -26,6 +26,7 @@ import {
   Text,
   TextField,
 } from "../../design-system/index.ts";
+import { useSyncStatus } from "../sync-ui/sync-status-context.tsx";
 import { AiActivityEntryRow } from "./ai-activity-banner.tsx";
 import "./mcp-ui.css";
 
@@ -79,6 +80,9 @@ export function McpSettingsScreen({
   onMarkAllRead,
   onNotice,
 }: McpSettingsScreenProps) {
+  const sync = useSyncStatus();
+  const reconnect = sync?.view.mode === "configured" &&
+    sync.view.sync === "authorization-error" && sync.view.network === "online";
   const [rotateOpen, setRotateOpen] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
 
@@ -138,7 +142,7 @@ export function McpSettingsScreen({
                   {keyStatus?.configured
                     ? (
                       <div className="mcp-ui-toolbar">
-                        <StatusDot tone="positive">Active</StatusDot>
+                        <StatusDot tone="positive">Key active</StatusDot>
                         <Text tone="secondary" size="caption">
                           Last used {formatTimestamp(keyStatus.lastUsedAt)}
                         </Text>
@@ -207,7 +211,12 @@ export function McpSettingsScreen({
                     )
                     : null}
 
-                  {keyStatus && keyStatus.pendingInboxCount > 0
+                  {reconnect && (
+                    <Button onPress={sync.onReconnect}>
+                      Reconnect Google Drive
+                    </Button>
+                  )}
+                  {!reconnect && keyStatus && keyStatus.pendingInboxCount > 0
                     ? (
                       <div className="mcp-ui-toolbar">
                         <Text>{keyStatus.pendingInboxCount} pending</Text>
@@ -223,13 +232,6 @@ export function McpSettingsScreen({
                       </div>
                     )
                     : null}
-                  {keyStatus?.configured && (
-                    <Text tone="secondary" size="label">
-                      Try “Hemköp 89,50” in a bookkeeping chat. Your assistant
-                      can use past purchases to suggest the category. Check the
-                      result in AI inbox.
-                    </Text>
-                  )}
                   <Disclosure
                     key={keyStatus?.configured ? "active" : "setup"}
                     title={keyStatus?.configured
@@ -344,6 +346,11 @@ export function McpSettingsScreen({
                     </Stack>
                   </Disclosure>{" "}
                   <Disclosure title="How to connect">
+                    <Text tone="secondary" size="label">
+                      In a bookkeeping chat, send a receipt photo or a short
+                      purchase like “coffee 35”. Review and correct purchases in
+                      AI inbox after sync.
+                    </Text>
                     <ol className="mcp-ui-guide-list">
                       <li>
                         <strong>Gemini web/mobile:</strong>{" "}
@@ -381,7 +388,7 @@ export function McpSettingsScreen({
               {unreadCount > 0
                 ? (
                   <Button variant="secondary" onPress={onMarkAllRead}>
-                    Mark all read
+                    Mark all reviewed
                   </Button>
                 )
                 : null}

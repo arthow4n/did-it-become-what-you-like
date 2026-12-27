@@ -295,7 +295,9 @@ test("McpSettingsScreen covers disconnected gate, key generation, rotate/revoke 
         fireEvent.click(view.getByRole("button", { name: "Sync now" }));
         expect(onSyncNow).toHaveBeenCalledTimes(1);
 
-        fireEvent.click(view.getByRole("button", { name: "Mark all read" }));
+        fireEvent.click(
+          view.getByRole("button", { name: "Mark all reviewed" }),
+        );
         expect(onMarkAllRead).toHaveBeenCalledTimes(1);
 
         fireEvent.click(view.getByRole("button", { name: /Open receipt/ }));

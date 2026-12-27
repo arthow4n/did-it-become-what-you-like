@@ -225,7 +225,7 @@ export function AiActivityBanner(props: AiActivityBannerProps) {
           <span className="mcp-ui-row__details">
             {entryCategory(latest)}
             {latest.projectId !== props.currentProjectId && (
-              <>· {latest.projectName}</>
+              <>{" · "}{latest.projectName}</>
             )}
           </span>
         )}
@@ -258,6 +258,13 @@ function InboxToolbar(
   const disconnected = offline || view?.network === "offline";
   const needsAttention = view && !syncing && !disconnected &&
     (!canSyncNow(view) || view.sync === "conflict");
+  // A device can lose its Drive session while the assistant key is still
+  // active. Offer the same recovery as Expenses, even before onCheck exists.
+  const reconnect = !disconnected && view?.sync === "authorization-error";
+  const checkAccount = sync?.view.mode === "account-switch-confirmation";
+  const connecting = sync?.view.mode === "connecting";
+  const restoreDrive = sync?.view.mode === "disconnected" &&
+    Boolean(activity?.entries.length);
   const push = Boolean(activity?.onSyncNow && queued);
   const retry = activity?.chatUpdate === "failed";
   const checkedAt = activity?.checkedAt?.toLocaleTimeString(undefined, {
@@ -266,6 +273,14 @@ function InboxToolbar(
   });
   const label = disconnected
     ? queued ? "Offline · saved here" : "Offline · saved entries"
+    : reconnect
+    ? "Drive sign-in needed"
+    : checkAccount
+    ? "Check Drive account"
+    : connecting
+    ? "Connecting to Drive…"
+    : restoreDrive
+    ? "Drive disconnected"
     : needsAttention
     ? syncStatusCopy(view).label
     : syncing
@@ -282,51 +297,79 @@ function InboxToolbar(
       : `Checked at ${checkedAt}`
     : "ChatGPT and other assistants";
   const connected = activity?.onCheck && activity.configured !== false;
+  const needsSetup = !connected && !needsAttention && !syncing && !connecting &&
+    !checkAccount && !restoreDrive && !disconnected;
+  const hasEntries = Boolean(activity?.entries.length);
   return (
-    <header className="mcp-ui-toolbar mcp-ui-sync">
-      <div>
-        <Heading level={1}>AI inbox</Heading>
-        {connected && (
-          <div role="status">
-            <Text tone="secondary" size="caption">{label}</Text>
-          </div>
-        )}
-      </div>
-      {connected && (needsAttention || push || retry
-        ? (
-          <Button
-            variant={needsAttention ? "secondary" : "primary"}
-            isDisabled={disconnected || busy}
-            pending={busy}
-            onPress={needsAttention
-              ? sync?.onOpenSync
-              : push
-              ? activity.onSyncNow
-              : activity.onCheck}
-          >
-            {needsAttention
-              ? "Sync details"
-              : push
-              ? "Sync now"
-              : "Retry update"}
-          </Button>
-        )
-        : (
-          <IconButton
-            aria-label="Check inbox"
-            title="Check inbox"
-            isDisabled={disconnected || busy}
-            pending={busy}
-            icon={<RefreshCw />}
-            onPress={activity.onCheck}
-          />
-        ))}
-      <IconButton
-        aria-label="Inbox settings"
-        icon={<Settings2 />}
-        onPress={onSettings}
-      />
-    </header>
+    <>
+      <header className="mcp-ui-toolbar mcp-ui-sync">
+        <div>
+          <Heading level={1}>AI inbox</Heading>
+          {!needsSetup && (
+            <div role="status">
+              <Text tone="secondary" size="caption">{label}</Text>
+            </div>
+          )}
+        </div>
+        {reconnect
+          ? (
+            <Button
+              aria-label="Reconnect Google Drive"
+              onPress={sync?.onReconnect}
+            >
+              Reconnect
+            </Button>
+          )
+          : !disconnected && (needsAttention || checkAccount || restoreDrive)
+          ? (
+            <Button variant="secondary" onPress={sync?.onOpenSync}>
+              {restoreDrive ? "Connect Drive" : "Sync details"}
+            </Button>
+          )
+          : connected && (push || retry
+            ? (
+              <Button
+                isDisabled={disconnected || busy}
+                pending={busy}
+                onPress={push ? activity.onSyncNow : activity.onCheck}
+              >
+                {push ? "Sync now" : "Retry update"}
+              </Button>
+            )
+            : (
+              <IconButton
+                aria-label="Check inbox"
+                title="Check inbox"
+                isDisabled={disconnected || busy}
+                pending={busy}
+                icon={<RefreshCw />}
+                onPress={activity.onCheck}
+              />
+            ))}
+        <IconButton
+          aria-label="Inbox settings"
+          icon={<Settings2 />}
+          onPress={onSettings}
+        />
+      </header>
+      {needsSetup && (
+        <InlineNotice
+          title={hasEntries
+            ? "Connect an assistant"
+            : "Record expenses from chat"}
+          tone="info"
+          action={
+            <Button variant="secondary" onPress={onSettings}>
+              AI assistant settings
+            </Button>
+          }
+        >
+          {hasEntries
+            ? "Your saved purchases are here. Check the assistant connection to receive new ones."
+            : "Connect ChatGPT or another assistant. Purchases you log there will appear here."}
+        </InlineNotice>
+      )}
+    </>
   );
 }
 
@@ -351,7 +394,7 @@ export function AiInboxScreen(
 
   const entries = activity?.entries ?? [];
   const unread = activity?.unreadEntries ?? [];
-  const needsSetup = !activity?.onCheck || activity.configured === false;
+  const canCheck = activity?.onCheck && activity.configured !== false;
   return (
     <ContentContainer size="readable">
       <Stack gap={3}>
@@ -360,25 +403,6 @@ export function AiInboxScreen(
           activity={activity}
           onSettings={props.onSettings}
         />
-        {needsSetup
-          ? (
-            <InlineNotice
-              title={entries.length
-                ? "Inbox disconnected"
-                : "Record expenses from chat"}
-              tone="info"
-              action={
-                <Button variant="secondary" onPress={props.onSettings}>
-                  AI assistant settings
-                </Button>
-              }
-            >
-              {entries.length
-                ? "Your previous entries are still here. Reconnect to check for new ones."
-                : "Connect ChatGPT or another assistant. Purchases you log there will appear here."}
-            </InlineNotice>
-          )
-          : null}
         {activity?.error && !props.offline && (
           <InlineNotice
             tone="danger"
@@ -466,7 +490,7 @@ export function AiInboxScreen(
               </Text>
             </>
           )
-          : !needsSetup && !activity.checking && !activity.error
+          : canCheck && !activity.checking && !activity.error
           ? (
             <EmptyState title="No AI entries yet">
               Purchases you log in ChatGPT or another connected assistant appear

@@ -122,6 +122,25 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   await expect(rows).toContainText("SEK -45.50");
   await expect(row).toContainText("Coffee 咖啡");
   await expect(button("Mark all reviewed")).toHaveCount(0);
+
+  // The key outlives the device Drive session in this profile. Recover from
+  // the inbox itself, keeping the six local entries visible the whole time.
+  const reconnect = button("Reconnect Google Drive");
+  await expect(reconnect).toBeInViewport();
+  await expect(button("AI assistant settings")).toHaveCount(0);
+  await isolatedContext.setOffline(true);
+  await expect(page.getByText(/Offline · saved/)).toBeVisible();
+  await expect(reconnect).toHaveCount(0);
+  await expect(rows.getByRole("listitem")).toHaveCount(6);
+  await isolatedContext.setOffline(false);
+  await reconnect.tap();
+  await expect(button("Check inbox")).toBeEnabled();
+  await expect.poll(() =>
+    page.evaluate(() => Reflect.get(window, "inboxReads"))
+  ).toBeGreaterThan(0);
+  await expect(heading("AI inbox")).toBeVisible();
+  await expect(rows.getByRole("listitem")).toHaveCount(6);
+  await expect(row).toContainText("Coffee 咖啡");
 });
 
 test("the chat receipt, inbox and ledger agree after changing an item and adding a discount", async ({ isolatedContext }) => {

@@ -125,3 +125,49 @@ test.describe("Finding a purchase by memory", () => {
     await expect(page.getByRole("radio", { name: "Day" })).toBeChecked();
   });
 });
+
+test("returning to an open app follows today while keeping searches and deliberate dates", async ({ isolatedContext }) => {
+  const page = await isolatedContext.newPage();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const calendar = page.getByLabel("Custom calendar date");
+  const period = page.getByRole("radiogroup", { name: "Period" });
+  const find = page.getByRole("searchbox", { name: "Find" });
+  const resume = async (date: Date) => {
+    await page.clock.setFixedTime(date);
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange"))
+    );
+  };
+  await page.clock.setFixedTime(new Date(2026, 11, 30, 12));
+  await page.goto("/");
+  await button("Create first project").click();
+  await page.getByRole("textbox", { name: "Project name" }).fill("Sweden");
+  await button("Save project").click();
+  await button("Add").click();
+  await page.getByRole("textbox", { name: "Amount", exact: true }).fill(
+    "59.90",
+  );
+  await page.getByRole("searchbox", { name: "Merchant" }).fill("Konditori");
+  await button("Save expense").click();
+  await find.fill("Konditori");
+  const totals = page.getByRole("group", { name: "Money summary" });
+  await expect(totals).toContainText("SEK -59.90");
+  await resume(new Date(2026, 11, 31, 12));
+  await expect(calendar).toHaveValue("2026-12-31");
+  await expect(find).toHaveValue("Konditori");
+  await expect(totals).toContainText("SEK 0");
+  await button("Previous day").click();
+  await resume(new Date(2027, 0, 1, 12));
+  await expect(calendar).toHaveValue("2026-12-30");
+  await expect(totals).toContainText("SEK -59.90");
+  await period.getByText("Month", { exact: true }).click();
+  await button("This month").click();
+  await expect(calendar).toHaveValue("2027-01-01");
+  await period.getByText("All", { exact: true }).click();
+  await resume(new Date(2027, 1, 1, 12));
+  await expect(totals).toContainText("SEK -59.90");
+  await period.getByText("Month", { exact: true }).click();
+  await expect(calendar).toHaveValue("2027-02-01");
+  await expect(button("This month")).toBeDisabled();
+});

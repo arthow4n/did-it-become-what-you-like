@@ -53,6 +53,31 @@ function localCalendarDate(now = new Date()): string {
   const day = String(now.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
+// Browsing follows the local calendar. The bookkeeping cutoff only affects entry.
+function useCalendarToday() {
+  const [today, setToday] = useState(localCalendarDate);
+  useEffect(() => {
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      const now = new Date();
+      setToday(localCalendarDate(now));
+      const midnight = new Date(now);
+      midnight.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(refresh, midnight.getTime() - now.getTime());
+    }
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  return today;
+}
 function periodUnitForValue(value: string): CustomPeriodKind {
   return value === "month" || value === "year" ? value : "day";
 }
@@ -191,7 +216,8 @@ function compareExpenseFeedEntries(
 const PAGE_SIZE = 60;
 export type ExpenseView = {
   period: string;
-  date: string;
+  /** Absent while following today, including when returning from another screen. */
+  date?: string;
   filters: ExpenseFilters;
   search: string;
   breakdown: boolean;
@@ -230,10 +256,16 @@ export function ExpensesScreen({
     state.projects.find((project) => project.id === state.selectedProjectId) ??
       state.projects.find((project) => !project.archived);
   const [period, setPeriod] = useState(initialView?.period ?? "today");
-  const [customPeriodDate, setCustomPeriodDate] = useState(() =>
-    initialView?.date ?? CalendarDateSchema.safeParse(initialDate).data ??
-      localCalendarDate()
-  );
+  const currentCalendarDate = useCalendarToday();
+  const [pinnedDate, setPinnedDate] = useState(() => {
+    if (initialView) return initialView.date;
+    const savedDate = CalendarDateSchema.safeParse(initialDate).data;
+    return savedDate === currentCalendarDate ? undefined : savedDate;
+  });
+  const customPeriodDate = pinnedDate ?? currentCalendarDate;
+  const chooseDate = (date: string) => {
+    setPinnedDate(date === currentCalendarDate ? undefined : date);
+  };
   const [filters, setFilters] = useState(
     initialView?.filters ?? defaultFilters,
   );
@@ -245,7 +277,7 @@ export function ExpensesScreen({
   useEffect(() => {
     onViewChange?.({
       period,
-      date: customPeriodDate,
+      date: pinnedDate,
       filters,
       search,
       breakdown,
@@ -253,7 +285,7 @@ export function ExpensesScreen({
     });
   }, [
     period,
-    customPeriodDate,
+    pinnedDate,
     filters,
     search,
     breakdown,
@@ -380,7 +412,6 @@ export function ExpensesScreen({
     setSearch("");
     setFilters(defaultFilters);
   };
-  const currentCalendarDate = localCalendarDate();
   const activePeriodUnit = periodUnitForValue(period);
   const isCurrentPeriod = !allDates && isSamePeriod(
     customPeriodDate,
@@ -388,12 +419,10 @@ export function ExpensesScreen({
     activePeriodUnit,
   );
   const navigatePeriod = (amount: -1 | 1) => {
-    setCustomPeriodDate((date) =>
-      shiftCalendarPeriod(date, activePeriodUnit, amount)
-    );
+    chooseDate(shiftCalendarPeriod(customPeriodDate, activePeriodUnit, amount));
   };
   const returnToCurrentPeriod = () => {
-    setCustomPeriodDate(currentCalendarDate);
+    setPinnedDate(undefined);
     setPeriod(activePeriodUnit === "day" ? "today" : activePeriodUnit);
   };
   return (
@@ -443,7 +472,7 @@ export function ExpensesScreen({
                 onCustomDateChange={(date) => {
                   if (
                     CalendarDateSchema.safeParse(date).success
-                  ) setCustomPeriodDate(date);
+                  ) chooseDate(date);
                 }}
                 periodLabel={formatPeriodLabel(
                   customPeriodDate,
@@ -463,7 +492,7 @@ export function ExpensesScreen({
                   : returnToCurrentPeriod}
                 returnToCurrentLabel={activePeriodUnit === "day"
                   ? "Today"
-                  : `Current ${activePeriodUnit}`}
+                  : `This ${activePeriodUnit}`}
               />
               <div className="local-ui-spending">
                 <div

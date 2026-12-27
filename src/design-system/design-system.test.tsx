@@ -1251,7 +1251,7 @@ test("design-system category totals preserve long identity and signed money", as
       const view = within(document.body);
       const list = view.getByRole("list", { name: "Category totals" });
       const categoryButton = within(list).getByRole("button", {
-        name: categoryName,
+        name: categoryName + " SEK -999,999,999,999,999,999,999.99",
       });
       assert(view.getByText("SEK -999,999,999,999,999,999,999.99"));
       fireEvent.click(categoryButton);

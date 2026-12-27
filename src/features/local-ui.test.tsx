@@ -1193,10 +1193,9 @@ test("history totals include the entire date across the page boundary and rank s
     const categories = within(
       view.getByRole("list", { name: "Category totals" }),
     ).getAllByRole("button");
-    assertEquals(
-      categories.map((button) => button.getAttribute("aria-label")),
-      ["Food", "Uncategorized"],
-    );
+    assertEquals(categories.length, 2);
+    assert(within(categories[0]).getByText("Food"));
+    assert(within(categories[1]).getByText("Uncategorized"));
     assert(categories[0].textContent?.includes("SEK -6.10"));
     assert(categories[1].textContent?.includes("SEK +1.05"));
     fireEvent.click(view.getByRole("button", { name: /Show 2 more/ }));

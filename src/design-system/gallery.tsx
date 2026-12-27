@@ -292,7 +292,7 @@ export function DesignSystemGallery() {
                 onPrevious={() => undefined}
                 onNext={() => undefined}
                 onReturnToCurrent={() => undefined}
-                returnToCurrentLabel="Current month"
+                returnToCurrentLabel="This month"
               />
             </section>
           </ResponsiveGrid>

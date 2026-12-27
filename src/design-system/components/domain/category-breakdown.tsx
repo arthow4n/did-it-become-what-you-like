@@ -1,4 +1,3 @@
-import { useId } from "react";
 import { Button, Heading, Inline, List, MoneyText } from "../primitives.tsx";
 
 export type CategoryTotal = {
@@ -21,7 +20,6 @@ export type CategoryBreakdownProps = {
 export function CategoryBreakdown(
   { categories, currencyLabel, onSelect, onViewAll }: CategoryBreakdownProps,
 ) {
-  const id = useId();
   return (
     <div className="ds-breakdown">
       <Inline justify="space-between">
@@ -37,13 +35,11 @@ export function CategoryBreakdown(
           ? `${currencyLabel} category totals`
           : "Category totals"}
       >
-        {categories.map((category, index) => (
+        {categories.map((category) => (
           <li key={category.id + "-" + category.currency}>
             <button
               type="button"
               className="ds-breakdown__row"
-              aria-label={category.name}
-              aria-describedby={`${id}-${index}`}
               disabled={!onSelect}
               onClick={() =>
                 onSelect?.(category.id)}
@@ -57,7 +53,7 @@ export function CategoryBreakdown(
                 )}
                 {category.name}
               </span>
-              <span id={`${id}-${index}`} className="ds-breakdown__value">
+              <span className="ds-breakdown__value">
                 <MoneyText
                   amount={category.amount}
                   currency={category.currency}

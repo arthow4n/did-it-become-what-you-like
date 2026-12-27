@@ -65,16 +65,11 @@ export function PeriodPicker({
         />
         {returnToCurrentLabel && (
           <Button
-            aria-label={returnToCurrentLabel}
             variant="quiet"
             isDisabled={!onReturnToCurrent}
             onPress={onReturnToCurrent}
           >
-            {value === "month"
-              ? "This month"
-              : value === "year"
-              ? "This year"
-              : "Today"}
+            {returnToCurrentLabel}
           </Button>
         )}
       </div>

@@ -76,7 +76,13 @@ export const SearchField = memo(function SearchField(
         size="input-sm"
         className="ds-search-field__clear"
         aria-label="Clear search"
-        onClick={() => handleValueChange("")}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          event.currentTarget.closest(".ds-search-field")?.querySelector(
+            "input",
+          )?.focus();
+          handleValueChange("");
+        }}
       >
         <Icon>
           <X />
@@ -103,7 +109,7 @@ export const SearchField = memo(function SearchField(
       slot={slot ?? undefined}
       onChange={(event) => handleValueChange(event.currentTarget.value)}
       rightSectionPointerEvents="all"
-      rightSection={rightSectionNode}
+      rightSection={currentValue ? rightSectionNode : undefined}
     />
   );
 });

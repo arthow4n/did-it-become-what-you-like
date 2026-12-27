@@ -91,7 +91,7 @@ import {
 } from "./types.ts";
 import { DirtyExitGuard, FirstUseScreen } from "./navigation.tsx";
 import { Startup } from "./startup.tsx";
-import { ExpensesScreen } from "./expenses-screen.tsx";
+import { ExpensesScreen, type ExpenseView } from "./expenses-screen.tsx";
 import { OrganizeScreen } from "./organize-screen.tsx";
 import { SettingsScreen } from "./settings-screen.tsx";
 import { createManualExpenseCommitter } from "./manual-save.ts";
@@ -148,6 +148,12 @@ export function LocalUiRuntime(
   const [projectEditorOpen, setProjectEditorOpen] = useState(false);
   const [categoryEditorOpen, setCategoryEditorOpen] = useState(false);
   const [appNotice, setAppNotice] = useState<string | null>(null);
+  // Keep the browse context while a child editor or a different tab is open.
+  // Search text stays in memory. Persisting it in the URL leaks merchant names.
+  const expenseView = useRef<ExpenseView | undefined>(undefined);
+  const rememberExpenseView = useCallback((view: ExpenseView) => {
+    expenseView.current = view;
+  }, []);
   const [expensesInitialDate, setExpensesInitialDate] = useState<string>();
   const [usefulActionVersion, setUsefulActionVersion] = useState(0);
   const [dirtyPath, setDirtyPath] = useState<string | null>(null);
@@ -160,8 +166,17 @@ export function LocalUiRuntime(
   );
   const currentHistoryRef = useRef<LocalUiHistoryEntry | null>(null);
   const historyTransitionRef = useRef<LocalUiHistoryTransition | null>(null);
-  const receiptReturnFocusRef = useRef<
-    | { readonly kind: "receipt"; readonly receiptId: string }
+  const expenseReturnFocusRef = useRef<
+    | {
+      readonly kind: "receipt";
+      readonly receiptId: string;
+      readonly scroll?: number;
+    }
+    | {
+      readonly kind: "expense";
+      readonly expenseId: string;
+      readonly scroll?: number;
+    }
     | { readonly kind: "expenses" }
     | { readonly kind: "expenses-add" }
     | null
@@ -341,32 +356,43 @@ export function LocalUiRuntime(
   }, [path, sendShell, shellReady]);
   useEffect(() => {
     if (path !== "/expenses") return;
-    const request = receiptReturnFocusRef.current;
+    const request = expenseReturnFocusRef.current;
     if (!request) return;
-    const receiptGroup = request.kind === "receipt"
+    const parent = request.kind === "receipt"
       ? Array.from(
         document.querySelectorAll<HTMLElement>("[data-receipt-group-id]"),
       ).find((element) => element.dataset.receiptGroupId === request.receiptId)
+      : request.kind === "expense"
+      ? Array.from(document.querySelectorAll<HTMLElement>("[data-expense-id]"))
+        .find((element) => element.dataset.expenseId === request.expenseId)
       : undefined;
-    const target = request.kind === "expenses-add"
-      ? document.querySelector<HTMLElement>("[data-expenses-add]") ??
-        document.querySelector<HTMLElement>("[data-expenses-list-heading]")
-      : request.kind === "expenses"
-      ? document.querySelector<HTMLElement>("[data-expenses-list-heading]") ??
-        document.querySelector<HTMLElement>("[data-expenses-add]")
-      : receiptGroup?.querySelector<HTMLElement>("button") ??
-        document.querySelector<HTMLElement>("[data-expenses-list-heading]") ??
-        document.querySelector<HTMLElement>("[data-expenses-add]");
+    const add = document.querySelector<HTMLElement>(
+      "[data-expenses-add], [data-expenses-clear]",
+    );
+    const heading = document.querySelector<HTMLElement>(
+      "[data-expenses-list-heading]",
+    );
+    const target = parent?.querySelector<HTMLElement>("button") ??
+      (request.kind === "expenses-add" ? add ?? heading : heading ?? add);
     if (!target) return;
-    receiptReturnFocusRef.current = null;
+    expenseReturnFocusRef.current = null;
     queueMicrotask(() => {
-      if (target.isConnected) target.focus();
+      if (!target.isConnected) return;
+      if ("scroll" in request && request.scroll !== undefined) {
+        globalThis.scrollTo?.({ top: request.scroll, behavior: "instant" });
+      }
+      target.focus({ preventScroll: true });
+      const rect = target.getBoundingClientRect();
+      if (rect.top < 0 || rect.bottom > globalThis.innerHeight - 72) {
+        target.scrollIntoView?.({ block: "center", behavior: "instant" });
+      }
     });
   }, [path, state]);
   const navigate = (nextPath: LocalUiPath) => {
     const current = currentHistoryRef.current;
     if (!current) return;
     if (nextPath !== activePathRef.current) {
+      if (nextPath !== "/expenses") setAppNotice(null);
       activePathRef.current = nextPath;
       setDirtyPath(null);
       setDirtyExitOpen(false);
@@ -614,6 +640,9 @@ export function LocalUiRuntime(
     input: Parameters<typeof manualCommitter.commit>[0],
   ) => {
     const saved = await manualCommitter.commit(input);
+    expenseView.current = undefined;
+    setExpensesInitialDate(saved.expense.date);
+    expenseReturnFocusRef.current = null;
     applyManualSave(saved.expense, saved.recordsChange);
     return saved;
   }, [manualCommitter, applyManualSave]);
@@ -667,7 +696,7 @@ export function LocalUiRuntime(
   }) => {
     setDirtyPath(null);
     if (output.status === "deleted") {
-      receiptReturnFocusRef.current = { kind: "expenses-add" };
+      expenseReturnFocusRef.current = { kind: "expenses-add" };
       void organization.getState().then(setState);
       setAppNotice(
         output.deletedLineId === undefined
@@ -678,8 +707,11 @@ export function LocalUiRuntime(
       return;
     }
     if (output.status === "navigated" || output.status === "discarded") {
-      if (output.destination === "/expenses" && receiptDetail !== undefined) {
-        receiptReturnFocusRef.current = {
+      if (
+        output.destination === "/expenses" && receiptDetail !== undefined &&
+        expenseReturnFocusRef.current?.kind !== "receipt"
+      ) {
+        expenseReturnFocusRef.current = {
           kind: "receipt",
           receiptId: receiptDetail.receiptId,
         };
@@ -691,8 +723,9 @@ export function LocalUiRuntime(
   const handleReceiptSaved = (result: ReceiptCommitResult) => {
     setDirtyPath(null);
     setUsefulActionVersion((value) => value + 1);
+    expenseView.current = undefined;
     setExpensesInitialDate(result.receipt.date);
-    receiptReturnFocusRef.current = {
+    expenseReturnFocusRef.current = {
       kind: "receipt",
       receiptId: result.receipt.id,
     };
@@ -775,13 +808,23 @@ export function LocalUiRuntime(
                 expenseDayBoundary={expenseDayBoundary}
                 offline={shellView.offline}
                 initialDate={expensesInitialDate}
+                initialView={expenseView.current}
+                onViewChange={rememberExpenseView}
                 onCheckConnection={handleCheckConnection}
                 onAdd={() => navigate("/expense/new")}
-                onEdit={(expense) => navigate(`/expense/edit/${expense.id}`)}
+                onEdit={(expense) => {
+                  expenseReturnFocusRef.current = {
+                    kind: "expense",
+                    expenseId: expense.id,
+                    scroll: globalThis.scrollY,
+                  };
+                  navigate(`/expense/edit/${expense.id}`);
+                }}
                 onViewReceipt={(receiptId, focusedLineId) => {
-                  receiptReturnFocusRef.current = {
+                  expenseReturnFocusRef.current = {
                     kind: "receipt",
                     receiptId,
+                    scroll: globalThis.scrollY,
                   };
                   navigate(
                     `/receipt/detail/${receiptId}${
@@ -805,7 +848,7 @@ export function LocalUiRuntime(
                 onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
                 onDirtyDiscarded={() => finishDirtyNavigation("/expenses")}
                 onBack={() => {
-                  receiptReturnFocusRef.current = {
+                  expenseReturnFocusRef.current = {
                     kind: "receipt",
                     receiptId: receiptDetail.receiptId,
                   };

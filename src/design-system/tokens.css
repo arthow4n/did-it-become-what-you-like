@@ -118,7 +118,7 @@
     --readable-max: 760px;
     --review-max: 960px;
     --nav-bar-height-mobile: calc(
-      var(--control-height) +
+      var(--control-height) + var(--space-2) +
       max(var(--space-2), env(safe-area-inset-bottom, 0px)) + 1px
     );
     --sticky-bar-clearance-mobile: calc(
@@ -175,7 +175,12 @@
   .ds-app-frame__main {
     min-width: 0;
     padding: var(--space-4);
-    padding-bottom: var(--sticky-bar-clearance-mobile);
+    padding-bottom: calc(var(--nav-bar-height-mobile) + var(--space-5));
+  }
+
+  /* AppFrame owns the page gutters. Mantine Container adds a second inset. */
+  .ds-app-frame__main .ds-content-container {
+    padding-inline: 0;
   }
 
   .ds-content-container {
@@ -583,8 +588,8 @@
     background: var(--color-surface-3);
   }
 
-  .ds-search-field input[data-empty="true"] ~ .mantine-Input-section .ds-search-field__clear {
-    display: none;
+  .ds-search-field[data-empty="true"] .ds-search-field__input {
+    padding-inline-end: var(--space-3);
   }
 
   .ds-secret-field__input {
@@ -626,66 +631,53 @@
 
   .ds-segmented-control {
     display: inline-flex;
-    align-self: start;
-    min-height: var(--target-min);
-    height: var(--control-height);
     max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    padding: var(--space-1);
-    border: 1px solid var(--color-border-subtle);
-    border-radius: var(--radius-pill);
+    padding: 2px;
     background: var(--color-surface-2);
-  }
-
-  .ds-segmented-control .mantine-SegmentedControl-root {
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
+    border-radius: var(--radius-card);
+    align-self: start;
   }
 
   .ds-segmented-control[data-full-width="true"] {
-    display: flex;
     width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
+    display: flex;
   }
 
-  .ds-segmented-control[data-full-width="true"] > * {
+  .ds-segmented-control .mantine-SegmentedControl-control {
     flex: 1 1 0;
-    text-align: center;
-    justify-content: center;
+    min-width: 0;
   }
 
-  .ds-segmented-control .mantine-SegmentedControl-control,
-  .ds-segmented-control > * {
-    min-height: var(--target-min);
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: transparent;
-    color: var(--color-text-secondary);
-    padding: var(--space-2) var(--space-3);
-    white-space: nowrap;
-    flex-shrink: 0;
+  .ds-segmented-control .mantine-SegmentedControl-control::before,
+  .ds-segmented-control .mantine-SegmentedControl-indicator {
+    display: none;
   }
 
   .ds-segmented-control .mantine-SegmentedControl-label {
-    white-space: nowrap;
+    display: flex;
+    height: 100%;
+    min-height: var(--target-min);
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-control);
+    padding: var(--space-1) var(--space-2);
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-label);
+    line-height: var(--line-height-tight);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    transition: none;
   }
 
-  .ds-segmented-control > *[data-selected] {
-    background: var(--color-surface-3);
-    color: var(--color-text-primary);
-    box-shadow: inset 0 0 0 1px var(--color-border-strong);
+  .ds-segmented-control .mantine-SegmentedControl-label[data-active] {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+    font-weight: 700;
   }
 
-  .ds-segmented-control,
-  .ds-segmented-control *,
-  .ds-segmented-control::before,
-  .ds-segmented-control::after {
-    transition: none !important;
+  .ds-segmented-control input:focus-visible + label {
+    outline: var(--focus-ring-width) solid var(--color-focus-ring);
+    outline-offset: -2px;
   }
 
   /* Native scrolling avoids measuring custom scrollbar tracks on every
@@ -818,6 +810,142 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  .ds-expense-row,
+  .ds-breakdown,
+  .ds-receipt-group {
+    min-width: 0;
+  }
+
+  .ds-expense-row__trigger,
+  .ds-receipt-group__summary,
+  .ds-breakdown__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(54%);
+    align-items: start;
+    gap: var(--space-3);
+    width: 100%;
+    padding: var(--space-3) 0;
+    background: transparent;
+    color: var(--color-text-primary);
+    line-height: var(--line-height-tight);
+    border: none;
+    text-align: start;
+    font-size: var(--font-size-body);
+  }
+
+  button.ds-expense-row__trigger,
+  button.ds-breakdown__row:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button.ds-expense-row__trigger:is(:hover, :active),
+  button.ds-breakdown__row:is(:hover, :active),
+  .ds-receipt-group .ds-disclosure__trigger:is(:hover, :active) {
+    background: var(--color-surface-2);
+  }
+
+  .ds-expense-row__identity,
+  .ds-expense-row__value {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    gap: var(--space-1);
+    overflow-wrap: anywhere;
+  }
+
+  .ds-expense-row__identity strong {
+    font-weight: 600;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .ds-expense-row__details {
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-label);
+    font-weight: 400;
+    line-height: 1.35;
+  }
+
+  .ds-expense-row__value {
+    text-align: end;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ds-expense-row__value .ds-money,
+  .ds-breakdown__row .ds-money {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: end;
+  }
+
+  .ds-expense-row__value .ds-money[data-tone="negative"] {
+    color: var(--color-text-primary);
+  }
+
+  .ds-receipt-group .mantine-Accordion-item {
+    border: 0;
+  }
+
+  .ds-receipt-group .mantine-Accordion-label {
+    min-width: 0;
+    padding: 0;
+  }
+
+  .ds-receipt-group__summary {
+    padding: 0;
+  }
+
+  .ds-receipt-group__summary strong svg {
+    margin-inline-end: var(--space-1);
+    vertical-align: -0.15em;
+    color: var(--color-accent);
+  }
+
+  .ds-receipt-group .ds-disclosure__trigger {
+    padding: var(--space-3) 0;
+    gap: var(--space-1);
+  }
+
+  .ds-disclosure__trigger[aria-expanded="true"] .mantine-Accordion-chevron {
+    transform: rotate(90deg);
+  }
+
+  .ds-receipt-group .mantine-Accordion-content {
+    padding: 0 0 0 var(--space-3);
+    margin-block-end: var(--space-2);
+    border-inline-start: 2px solid var(--color-border-subtle);
+  }
+
+  .ds-receipt-group .ds-expense-row__trigger{
+    padding: var(--space-2) 0;
+  }
+
+  .ds-receipt-group .ds-list,
+  .ds-breakdown .ds-list {
+    gap: 0;
+  }
+
+  .ds-breakdown__row {
+    align-items: center;
+    min-height: var(--target-min);
+    overflow-wrap: anywhere;
+    font-size: var(--font-size-label);
+    font-weight: 500;
+  }
+
+  .ds-category-swatch {
+    display: inline-block;
+    width: .6em;
+    height: .6em;
+    border-radius: 50%;
+    margin-inline-end: var(--space-1);
+    box-shadow: 0 0 0 1px var(--color-border-subtle);
   }
 
   .ds-list-row {
@@ -1348,45 +1476,75 @@
     -webkit-overflow-scrolling: touch;
   }
 
+  .ds-period-picker {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .ds-period-picker__mode {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .ds-period-picker__mode > .ds-button {
+    padding-inline: var(--space-2);
+    font-size: var(--font-size-label);
+    min-width: 4.5rem;
+  }
+
+  .ds-period-picker__mode > .ds-button:disabled {
+    color: var(--color-text-muted);
+    opacity: 1;
+    background: none;
+  }
+
   .ds-period-picker__navigator {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    gap: var(--space-2);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     width: 100%;
   }
 
-  .ds-period-picker__mode {
-    grid-column: 1 / -1;
+  .ds-period-picker__date {
+    position: relative;
+    display: grid;
     min-width: 0;
   }
 
-  .ds-period-picker__label {
-    display: flex;
+  .ds-period-picker__date .ds-period-picker__input {
+    position: absolute;
+    inset-inline-start: 50%;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .ds-period-picker__navigator .ds-period-picker__label {
     min-width: 0;
-    min-height: var(--control-height);
-    align-self: center;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    padding-inline: var(--space-1);
-    text-align: center;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    height: auto;
+    padding-inline: 0;
+    color: var(--color-text-primary);
     font-variant-numeric: tabular-nums;
   }
 
-  .ds-period-picker__navigator > .ds-icon-button {
-    align-self: center;
+  .ds-period-picker__label .mantine-Button-label {
+    white-space: normal;
+    line-height: var(--line-height-tight);
   }
 
-  @media (max-width: 719px) {
-    .ds-period-picker__label {
-      overflow: visible;
-      line-height: var(--line-height-tight);
-      text-overflow: clip;
-      white-space: normal;
-    }
+  .ds-period-picker__label svg{
+    flex: none;
+    color: var(--color-accent);
+  }
+
+  .ds-period-picker__navigator .ds-icon-button {
+    background: var(--color-surface-1);
+    color: var(--color-text-primary);
   }
 
   .ds-form-layout {
@@ -1631,6 +1789,29 @@
     }
   }
 
+  @media (min-width: 720px) and (max-width: 1023px) {
+    .ds-app-frame {
+      --sidebar-width: 88px;
+    }
+    .ds-navigation {
+      width: var(--sidebar-width);
+      min-height: 0;
+      height: 100dvh;
+      overflow-y: auto;
+      padding: var(--space-3) var(--space-1);
+    }
+    .ds-navigation__item {
+      flex-direction: column;
+      justify-content: center;
+      padding: var(--space-2) var(--space-1);
+      font-size: var(--font-size-caption);
+      gap: var(--space-1);
+    }
+    .ds-app-frame__main {
+      padding: var(--space-4);
+    }
+  }
+
   @media (min-width: 1024px) {
     .ds-responsive-grid[data-columns="3"] {
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1683,7 +1864,7 @@
     }
 
     .ds-navigation__item[data-selected],
-    .ds-segmented-control > *[data-selected] {
+    .ds-segmented-control .mantine-SegmentedControl-label[data-active] {
       outline: 2px solid Highlight;
     }
   }

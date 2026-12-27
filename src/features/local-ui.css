@@ -185,30 +185,41 @@
 
   .local-ui-expenses-toolbar {
     display: flex;
-    min-width: 0;
-    align-items: flex-end;
-    gap: var(--space-2);
+    align-items: center;
+    gap: var(--space-3);
   }
 
   .local-ui-expenses-project-picker {
-    width: min(100%, 360px);
     min-width: 0;
+    width: min(100%,360px);
+  }
+
+  .local-ui-expenses-project-picker .ds-select-trigger {
+    color: var(--color-text-primary);
+    font-size: var(--font-size-title);
+    font-weight: 700;
+    text-overflow: ellipsis;
+    padding-inline-start: 0;
+    border-color: transparent;
+    background: transparent;
   }
 
   .local-ui-expenses-toolbar .sync-ui-status-indicator {
-    margin-left: auto;
-    flex: 0 0 8.5rem;
-    width: 8.5rem;
-    min-width: 8.5rem;
-    max-width: 8.5rem;
+    margin-inline-start: auto;
+    min-width: 0;
+    width: auto;
+    max-width: 48%;
     padding: 0;
-    justify-content: center;
   }
 
   .local-ui-expenses-toolbar .sync-ui-status-indicator .ds-status-dot {
-    width: 100%;
-    min-width: 8.5rem;
-    max-width: 8.5rem;
+    min-width: 0;
+    width: auto;
+    text-transform: none;
+    letter-spacing: 0;
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--font-size-label);
+    font-weight: 550;
     justify-content: center;
   }
 
@@ -223,66 +234,118 @@
     align-items: start;
   }
 
-  .local-ui-expenses-filter-bar {
-    display: flex;
-    flex-wrap: wrap;
+  .ds-filter-bar.local-ui-expenses-filter-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
-    align-items: flex-end;
-    overflow-x: visible;
-  }
-
-  .local-ui-expenses-filter-bar .ds-segmented-control {
-    flex: 0 0 auto;
-  }
-
-  .local-ui-expenses-filter-bar .ds-field {
-    flex: 1 1 200px;
-    min-width: 160px;
-  }
-
-  .local-ui-expenses-filter-bar > .ds-button {
-    flex: 0 0 auto;
-    height: var(--control-height);
+    padding: 0;
   }
 
   .local-ui-expenses-filter-bar__search-row {
-    display: contents;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2);
+    align-items: center;
   }
 
-  @media (max-width: 719px) {
-    .local-ui-expenses-filter-bar {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: var(--space-2);
-    }
+  .local-ui-expenses-filter-bar__search-row > * {
+    min-width: 0;
+  }
 
-    .local-ui-expenses-filter-bar .ds-segmented-control {
-      width: 100%;
-      overflow-x: auto;
-      scrollbar-width: none;
-      -webkit-overflow-scrolling: touch;
-    }
+  .local-ui-expenses-filter-bar__trigger {
+    height: var(--control-height);
+    padding-inline: var(--space-3);
+  }
 
-    .local-ui-expenses-filter-bar .ds-field {
-      width: 100%;
-    }
+  .local-ui-spending {
+    padding: var(--space-3) var(--space-4);
+    background: var(--color-surface-1);
+    border-radius: var(--radius-card);
+  }
 
-    .local-ui-expenses-filter-bar__search-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: var(--space-2);
-      align-items: end;
-      width: 100%;
-    }
+  .local-ui-spending__summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-3);
+    flex-wrap: wrap;
+  }
 
-    .local-ui-expenses-filter-bar__search-row > * {
-      min-width: 0;
-    }
+  .local-ui-spending__amounts {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
 
-    .local-ui-expenses-filter-bar__trigger {
-      height: var(--control-height);
-      white-space: nowrap;
-    }
+  .local-ui-spending__title {
+    font-size: var(--font-size-label);
+    color: var(--color-text-secondary);
+    font-weight: 500;
+  }
+
+  .local-ui-spending__amounts .ds-money {
+    font-size: clamp(1.375rem, 6vw, 1.625rem);
+    font-weight: 700;
+    letter-spacing: -.02em;
+    line-height: var(--line-height-tight);
+  }
+
+  .local-ui-spending .ds-money {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .local-ui-spending__amounts .ds-money[data-tone="negative"] {
+    color: var(--color-text-primary);
+  }
+
+  .local-ui-spending__summary .local-ui-spending__toggle {
+    padding: var(--space-1) 0;
+    font-size: var(--font-size-label);
+    margin-inline-start: auto;
+    min-height: var(--target-min);
+  }
+
+  .local-ui-spending__toggle[aria-expanded="true"] svg:last-child {
+    transform: rotate(180deg);
+  }
+
+  .local-ui-spending__details {
+    padding-top: var(--space-3);
+    margin-top: var(--space-3);
+    border-top: 1px solid var(--color-border-subtle);
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .local-ui-spending__details .ds-money-summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .local-ui-feed-heading .ds-heading {
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-label);
+    font-weight: 550;
+  }
+
+  .ds-stack.local-ui-expenses-feed {
+    gap: var(--space-1);
+  }
+
+  [data-expenses-feed] > .ds-list {
+    gap: 0;
+  }
+
+  [data-expenses-feed] > .ds-list > li + li {
+    border-top: 1px solid var(--color-surface-3);
+  }
+
+  [data-expenses-feed] > .ds-list > li {
+    scroll-margin: var(--space-4);
+    scroll-margin-bottom: calc(var(--nav-bar-height-mobile) + var(--space-4));
   }
 
   .local-ui-form-row {
@@ -577,28 +640,12 @@
   }
 
   @media (max-width: 359px) {
-    .local-ui-expenses-filter-bar {
-      align-items: stretch;
-      flex-direction: column;
-      overflow: visible;
+    .local-ui-spending {
+      padding-inline: var(--space-3);
     }
 
-    .local-ui-expenses-filter-bar > * {
-      width: 100%;
-    }
-
-    .local-ui-expenses-filter-bar .ds-segmented-control {
-      display: flex;
-      width: 100%;
-      overflow-x: auto;
-      scrollbar-width: none;
-      -webkit-overflow-scrolling: touch;
-    }
-
-    .local-ui-expenses-filter-bar .ds-segmented-control > * {
-      flex: 0 0 auto;
-      min-width: 0;
-      white-space: nowrap;
+    .local-ui-spending__amounts .ds-money {
+      font-size: var(--font-size-title);
     }
 
     .local-ui-delete-actions {
@@ -618,7 +665,7 @@
 
   @media (min-width: 720px) {
     .ds-responsive-grid.local-ui-expenses-layout {
-      grid-template-columns: minmax(0, 1.45fr) minmax(16rem, 0.75fr);
+      grid-template-columns: minmax(0, 1fr) minmax(20rem, 36%);
     }
 
     .local-ui-expenses-feed {
@@ -629,6 +676,22 @@
     .local-ui-expenses-context {
       grid-column: 2;
       grid-row: 1;
+    }
+  }
+
+  @media (min-width: 720px) and (max-width: 1023px) {
+    .local-ui-spending__amounts .ds-money {
+      font-size: var(--font-size-title);
+    }
+
+    .ds-responsive-grid.local-ui-expenses-layout {
+      grid-template-columns: minmax(0, 1fr) minmax(18.5rem, 42%);
+    }
+  }
+
+  @media (max-width: 379px), (min-width: 720px) and (max-width: 1023px) {
+    .local-ui-spending__toggle svg:first-of-type {
+      display: none;
     }
   }
 

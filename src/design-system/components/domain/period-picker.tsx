@@ -1,13 +1,12 @@
-import { CalendarClock, ChevronLeft, ChevronRight } from "lucide-react";
-import { IconButton, Inline, Stack, Text } from "../primitives.tsx";
-import { NativeDateField, SegmentedControl } from "../fields.tsx";
+import { useRef, useState } from "react";
+import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { Button, IconButton } from "../primitives.tsx";
+import { SegmentedControl } from "../fields.tsx";
 
 export type PeriodPickerProps = {
   value?: string;
   onValueChange?: (value: string) => void;
-  customKind?: "day" | "month" | "year";
   customDate?: string;
-  onCustomKindChange?: (value: "day" | "month" | "year") => void;
   onCustomDateChange?: (value: string) => void;
   periodLabel?: string;
   previousLabel?: string;
@@ -19,12 +18,16 @@ export type PeriodPickerProps = {
   isNextDisabled?: boolean;
 };
 
+const units = [
+  { id: "today", label: "Day" },
+  { id: "month", label: "Month" },
+  { id: "year", label: "Year" },
+];
+
 export function PeriodPicker({
   value,
   onValueChange,
-  customKind = "day",
-  customDate = "",
-  onCustomKindChange,
+  customDate,
   onCustomDateChange,
   periodLabel,
   previousLabel,
@@ -35,92 +38,91 @@ export function PeriodPicker({
   returnToCurrentLabel,
   isNextDisabled = false,
 }: PeriodPickerProps) {
-  const showsNavigator = Boolean(
-    periodLabel && previousLabel && nextLabel && onPrevious && onNext,
-  );
+  const input = useRef<HTMLInputElement>(null);
+  const [manualDate, setManualDate] = useState(false);
+  const chooseDate = () => {
+    if (input.current?.showPicker) {
+      try {
+        input.current.showPicker();
+        return;
+      } catch {
+        // Some embedded browsers expose showPicker but disallow its use.
+      }
+    }
+    setManualDate(true);
+    requestAnimationFrame(() => input.current?.focus());
+  };
   return (
-    <Stack gap={2} className="ds-period-picker">
-      {showsNavigator
-        ? (
-          <div className="ds-period-picker__navigator">
-            <SegmentedControl
-              className="ds-period-picker__mode"
-              label="Period"
-              value={value}
-              onChange={(next) => onValueChange?.(next)}
-              fullWidth
-              options={[
-                { id: "today", label: "Day" },
-                { id: "month", label: "Month" },
-                { id: "year", label: "Year" },
-                { id: "custom", label: "Custom" },
-              ]}
-            />
-            <IconButton
-              icon={<ChevronLeft />}
-              aria-label={previousLabel!}
-              variant="secondary"
-              onPress={onPrevious}
-            />
-            <Text className="ds-period-picker__label">{periodLabel}</Text>
-            {returnToCurrentLabel
-              ? (
-                <IconButton
-                  icon={<CalendarClock size={18} />}
-                  aria-label={returnToCurrentLabel}
-                  title={returnToCurrentLabel}
-                  variant="quiet"
-                  isDisabled={!onReturnToCurrent}
-                  onPress={onReturnToCurrent}
-                />
-              )
-              : null}
-            <IconButton
-              icon={<ChevronRight />}
-              aria-label={nextLabel!}
-              variant="secondary"
-              isDisabled={isNextDisabled}
-              onPress={onNext}
+    <div className="ds-period-picker">
+      <div className="ds-period-picker__mode">
+        <SegmentedControl
+          label="Period"
+          value={value}
+          onChange={onValueChange}
+          fullWidth
+          options={units}
+        />
+        {returnToCurrentLabel && (
+          <Button
+            aria-label={returnToCurrentLabel}
+            variant="quiet"
+            isDisabled={!onReturnToCurrent}
+            onPress={onReturnToCurrent}
+          >
+            {value === "month"
+              ? "This month"
+              : value === "year"
+              ? "This year"
+              : "Today"}
+          </Button>
+        )}
+      </div>
+      {periodLabel && previousLabel && nextLabel && onPrevious && onNext && (
+        <div className="ds-period-picker__navigator">
+          <IconButton
+            icon={<ChevronLeft />}
+            aria-label={previousLabel}
+            variant="quiet"
+            onPress={onPrevious}
+          />
+          <div className="ds-period-picker__date">
+            {manualDate ? null : (
+              <Button
+                variant="quiet"
+                className="ds-period-picker__label"
+                onPress={chooseDate}
+                aria-label={`Choose date, ${periodLabel}`}
+              >
+                <CalendarDays size={18} aria-hidden="true" />
+                <span>{periodLabel}</span>
+              </Button>
+            )}
+            <input
+              ref={input}
+              type="date"
+              aria-label="Custom calendar date"
+              className={manualDate
+                ? "ds-field-control"
+                : "ds-period-picker__input"}
+              tabIndex={manualDate ? 0 : -1}
+              value={customDate}
+              onChange={(event) => {
+                if (event.target.value) {
+                  onCustomDateChange?.(event.target.value);
+                }
+              }}
+              onBlur={() => setManualDate(false)}
             />
           </div>
-        )
-        : (
-          <SegmentedControl
-            className="ds-period-picker__mode"
-            label="Period"
-            value={value}
-            onChange={(next) => onValueChange?.(next)}
-            fullWidth
-            options={[
-              { id: "today", label: "Day" },
-              { id: "month", label: "Month" },
-              { id: "year", label: "Year" },
-              { id: "custom", label: "Custom" },
-            ]}
+          <IconButton
+            icon={<ChevronRight />}
+            aria-label={nextLabel}
+            variant="quiet"
+            isDisabled={isNextDisabled}
+            onPress={onNext}
           />
-        )}
-      {value === "custom"
-        ? (
-          <Inline gap={2}>
-            <SegmentedControl
-              label="Custom period type"
-              options={[
-                { id: "day", label: "Day" },
-                { id: "month", label: "Month" },
-                { id: "year", label: "Year" },
-              ]}
-              value={customKind}
-              onChange={(next) =>
-                onCustomKindChange?.(next as "day" | "month" | "year")}
-            />
-            <NativeDateField
-              label="Custom calendar date"
-              value={customDate}
-              onChange={(event) => onCustomDateChange?.(event.target.value)}
-            />
-          </Inline>
-        )
-        : null}
-    </Stack>
+        </div>
+      )}
+    </div>
   );
 }

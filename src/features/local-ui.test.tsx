@@ -1119,7 +1119,7 @@ test("local UI expenses interleaves receipt groups and shows every category", as
       (dayRadio as HTMLInputElement).checked,
       "the expenses screen should initially filter to the current day",
     );
-    fireEvent.click(within(periodGroup).getByRole("radio", { name: "Custom" }));
+    assert(view.getByRole("button", { name: /Choose date/ }));
     const customDate = view.getByLabelText("Custom calendar date");
     fireEvent.change(customDate, { target: { value: "2026-08-30" } });
     await waitFor(() =>
@@ -1152,7 +1152,10 @@ test("local UI expenses interleaves receipt groups and shows every category", as
         feedText.indexOf("Manual before receipt"),
       "receipt groups and standalone expenses should share chronological order",
     );
-    const categoryTotals = view.getByRole("list", { name: "Category totals" });
+    fireEvent.click(view.getByRole("button", { name: "Breakdown" }));
+    const categoryTotals = await waitFor(() =>
+      view.getByRole("list", { name: "Category totals" })
+    );
     assert(
       within(categoryTotals).getAllByRole("button").length === 4,
       "category breakdown should show every category with spending",

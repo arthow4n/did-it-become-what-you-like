@@ -18,6 +18,7 @@ const SELECT_CLASS_NAMES = {
 } as const;
 
 export type SelectFieldProps = {
+  "aria-label"?: string;
   label: ReactNode;
   options: SelectOption[];
   value?: string;

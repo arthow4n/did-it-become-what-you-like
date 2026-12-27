@@ -54,18 +54,25 @@ export function syncIndicatorCopy(
   if (view.mode === "configured" && view.network !== "online") {
     return { label: "Local only", tone: "warning", action: "details" };
   }
-  if (
-    view.mode === "disconnected" ||
-    (view.mode === "configured" && view.sync === "authorization-error")
-  ) {
+  if (view.mode === "disconnected") {
+    return { label: "Local only", tone: "info", action: "reconnect" };
+  }
+  if (view.mode === "configured" && view.sync === "authorization-error") {
     return {
-      label: view.mode === "disconnected" ? "Connect" : "Reconnect",
+      label: "Reconnect",
       tone: "warning",
       action: "reconnect",
     };
   }
   const { label, tone } = syncStatusCopy(view);
-  return { label, tone, action: "details" };
+  const shortLabel = view.mode === "account-switch-confirmation"
+    ? "Check account"
+    : view.mode === "configured" && view.sync === "conflict"
+    ? "Conflicts"
+    : view.mode === "configured" && view.sync === "retryable-error"
+    ? "Check sync"
+    : label;
+  return { label: shortLabel, tone, action: "details" };
 }
 
 export function SyncStatusIndicator({
@@ -90,6 +97,7 @@ export function SyncStatusIndicator({
       onPress={copy.action === "reconnect" ? onReconnect : onOpenSync}
       aria-label={actionLabel}
       title={actionLabel}
+      aria-description={copy.label}
     >
       <StatusDot tone={copy.tone}>{copy.label}</StatusDot>
     </Button>

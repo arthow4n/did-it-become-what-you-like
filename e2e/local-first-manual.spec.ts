@@ -312,7 +312,7 @@ test.describe("manual worker failures", () => {
         1,
       );
       await expect(page.getByLabel("Money summary")).toContainText(
-        /Net spent · SEK\s*SEK -12\.50/,
+        /Net spent\s*SEK -12\.50/,
       );
       await page.reload();
       await expect(page.getByText("Retry market", { exact: true })).toHaveCount(

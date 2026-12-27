@@ -315,12 +315,12 @@ test("background sync retries a failed Drive upload and retains a concurrent loc
   await expect(synced.getByText("Concurrent market", { exact: true }))
     .toHaveCount(1);
   await expect(synced.getByLabel("Money summary")).toContainText(
-    /Net spent · SEK\s*SEK -12\.50/,
+    /Net spent\s*SEK -12\.50/,
   );
   await synced.reload();
   await expect(synced.getByText("Concurrent market", { exact: true }))
     .toHaveCount(1);
   await expect(synced.getByLabel("Money summary")).toContainText(
-    /Net spent · SEK\s*SEK -12\.50/,
+    /Net spent\s*SEK -12\.50/,
   );
 });

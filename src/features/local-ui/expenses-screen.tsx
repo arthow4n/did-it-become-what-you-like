@@ -1,5 +1,10 @@
-import { memo, useEffect, useMemo, useState } from "react";
-import { defaultFilters, ExpenseFilterSheet } from "./expense-filters.tsx";
+import { memo, useEffect, useId, useMemo, useState } from "react";
+import { ChartNoAxesColumn, ChevronDown } from "lucide-react";
+import {
+  defaultFilters,
+  type ExpenseFilters,
+  ExpenseFilterSheet,
+} from "./expense-filters.tsx";
 import {
   compareExpenseTimelineEntries,
   type ExpensePeriod,
@@ -11,7 +16,6 @@ import type { ProjectCategoryState } from "../../domain/organization.ts";
 import {
   ActiveFilterChips,
   Button,
-  Card,
   CategoryBreakdown,
   ContentContainer,
   EmptyState,
@@ -20,12 +24,12 @@ import {
   Heading,
   List,
   MoneySummary,
+  MoneyText,
   PeriodPicker,
   ProjectPicker,
   ReceiptGroup,
   ResponsiveGrid,
   SearchField,
-  SelectField,
   Stack,
 } from "../../design-system/index.ts";
 import {
@@ -41,13 +45,8 @@ function localCalendarDate(now = new Date()): string {
   const day = String(now.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
-function periodUnitForValue(
-  value: string,
-  customKind: CustomPeriodKind,
-): CustomPeriodKind {
-  if (value === "today") return "day";
-  if (value === "month" || value === "year") return value;
-  return customKind;
+function periodUnitForValue(value: string): CustomPeriodKind {
+  return value === "month" || value === "year" ? value : "day";
 }
 function shiftCalendarPeriod(
   date: string,
@@ -120,12 +119,11 @@ function isPeriodAtOrAfter(
 }
 function periodForValue(
   value: string,
-  customKind: CustomPeriodKind,
   customDate: string,
 ): ExpensePeriod {
   const parsedDate = CalendarDateSchema.safeParse(customDate);
   const date = parsedDate.success ? parsedDate.data : localCalendarDate();
-  const unit = periodUnitForValue(value, customKind);
+  const unit = periodUnitForValue(value);
   if (unit === "day") return { kind: "day", date };
   const [year, month] = date.split("-").map(Number);
   return unit === "month"
@@ -182,11 +180,22 @@ function compareExpenseFeedEntries(
     order,
   );
 }
+const PAGE_SIZE = 60;
+export type ExpenseView = {
+  period: string;
+  date: string;
+  filters: ExpenseFilters;
+  search: string;
+  breakdown: boolean;
+  limit: number;
+};
 export function ExpensesScreen({
   state,
   expenseDayBoundary,
   offline,
   initialDate,
+  initialView,
+  onViewChange,
   onCheckConnection,
   onAdd,
   onEdit,
@@ -197,6 +206,8 @@ export function ExpensesScreen({
   expenseDayBoundary: string;
   offline: boolean;
   initialDate?: string;
+  initialView?: ExpenseView;
+  onViewChange?: (view: ExpenseView) => void;
   onCheckConnection?: () => void;
   onAdd: () => void;
   onEdit: (expense: Expense) => void;
@@ -206,28 +217,37 @@ export function ExpensesScreen({
   const currentProject =
     state.projects.find((project) => project.id === state.selectedProjectId) ??
       state.projects.find((project) => !project.archived);
-  const [period, setPeriod] = useState("today");
-  const [customPeriodKind, setCustomPeriodKind] = useState<CustomPeriodKind>(
-    "day",
+  const [period, setPeriod] = useState(initialView?.period ?? "today");
+  const [customPeriodDate, setCustomPeriodDate] = useState(() =>
+    initialView?.date ?? CalendarDateSchema.safeParse(initialDate).data ??
+      localCalendarDate()
   );
-  const [customPeriodDate, setCustomPeriodDate] = useState(() => {
-    const parsed = initialDate
-      ? CalendarDateSchema.safeParse(initialDate)
-      : undefined;
-    return parsed?.success ? parsed.data : localCalendarDate();
-  });
+  const [filters, setFilters] = useState(
+    initialView?.filters ?? defaultFilters,
+  );
+  const { categoryId, currency, minimum, maximum, sort } = filters;
+  const [search, setSearch] = useState(initialView?.search ?? "");
+  const [breakdown, setBreakdown] = useState(initialView?.breakdown ?? false);
+  const [limit, setLimit] = useState(initialView?.limit ?? PAGE_SIZE);
+  const detailsId = useId();
   useEffect(() => {
-    if (!initialDate) return;
-    const parsed = CalendarDateSchema.safeParse(initialDate);
-    if (parsed.success) {
-      setCustomPeriodDate(parsed.data);
-      setPeriod("today");
-    }
-  }, [initialDate]);
-  const [categoryId, setCategoryId] = useState<string>("");
-  const [filters, setFilters] = useState(defaultFilters);
-  const { currency, minimum, maximum, sort } = filters;
-  const [search, setSearch] = useState("");
+    onViewChange?.({
+      period,
+      date: customPeriodDate,
+      filters,
+      search,
+      breakdown,
+      limit,
+    });
+  }, [
+    period,
+    customPeriodDate,
+    filters,
+    search,
+    breakdown,
+    limit,
+    onViewChange,
+  ]);
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
     if (search === "") {
@@ -240,8 +260,8 @@ export function ExpensesScreen({
     return () => clearTimeout(timer);
   }, [search]);
   const queryPeriod = useMemo(
-    () => periodForValue(period, customPeriodKind, customPeriodDate),
-    [period, customPeriodKind, customPeriodDate],
+    () => periodForValue(period, customPeriodDate),
+    [period, customPeriodDate],
   );
   const amountRange = useMemo(() => {
     if (!minimum && !maximum) return undefined;
@@ -297,8 +317,7 @@ export function ExpensesScreen({
     amountRange,
   ]);
   const categoryById = useMemo(
-    () =>
-      new Map(state.categories.map((category) => [category.id, category.name])),
+    () => new Map(state.categories.map((category) => [category.id, category])),
     [state.categories],
   );
   const projectOptions = useMemo(
@@ -312,51 +331,28 @@ export function ExpensesScreen({
   const activeCategories = useMemo(
     () =>
       state.categories.filter((category) =>
-        !category.archived || category.id === categoryId
+        !category.archived || category.id === categoryId ||
+        result.categoryBreakdown.some((row) => row.categoryId === category.id)
       ),
-    [state.categories, categoryId],
+    [state.categories, categoryId, result.categoryBreakdown],
   );
   const categories = useMemo(
     () =>
       result.categoryBreakdown.map((category) => ({
         id: category.categoryId,
         name: category.categoryName,
+        color: categoryById.get(category.categoryId)?.color,
         amount: category.amount,
         currency: category.currency,
       })),
-    [result.categoryBreakdown],
+    [result.categoryBreakdown, categoryById],
   );
-  const totals = useMemo(
-    () =>
-      result.totals.length
-        ? result.totals.flatMap((total) => [
-          {
-            label: `Net spent · ${total.currency}`,
-            amount: total.net,
-            currency: total.currency,
-            tone: "negative" as const,
-          },
-          {
-            label: `Outflows · ${total.currency}`,
-            amount: total.outflow,
-            currency: total.currency,
-            tone: "negative" as const,
-          },
-          {
-            label: `Money back · ${total.currency}`,
-            amount: total.moneyBack,
-            currency: total.currency,
-            tone: "positive" as const,
-          },
-        ])
-        : [{
-          label: "Net spent",
-          amount: "0",
-          currency: currentProject?.defaultCurrency ?? "SEK",
-          tone: "neutral" as const,
-        }],
-    [result.totals, currentProject?.defaultCurrency],
-  );
+  const totals = result.totals.length ? result.totals : [{
+    currency: currentProject?.defaultCurrency ?? "SEK",
+    net: "0",
+    outflow: "0",
+    moneyBack: "0",
+  }];
   const expenseFeed: readonly ExpenseFeedEntry[] = useMemo(
     () =>
       [
@@ -373,19 +369,17 @@ export function ExpensesScreen({
       ].sort((left, right) => compareExpenseFeedEntries(left, right, sort)),
     [result.expenses, result.receiptGroups, sort],
   );
-  const removeCategory = () => setCategoryId("");
+  const removeCategory = () => setFilters({ ...filters, categoryId: "" });
   const removeCurrency = () => setFilters({ ...filters, currency: "" });
   const hasFilters = Boolean(
-    search || categoryId || currency || minimum || maximum,
+    debouncedSearch || categoryId || currency || minimum || maximum,
   );
   const clearFilters = () => {
-    removeCategory();
     setSearch("");
     setFilters(defaultFilters);
   };
-  const removeSearch = () => setSearch("");
   const currentCalendarDate = localCalendarDate();
-  const activePeriodUnit = periodUnitForValue(period, customPeriodKind);
+  const activePeriodUnit = periodUnitForValue(period);
   const isCurrentPeriod = isSamePeriod(
     customPeriodDate,
     currentCalendarDate,
@@ -402,7 +396,7 @@ export function ExpensesScreen({
   };
   return (
     <ContentContainer>
-      <Stack gap={4}>
+      <Stack gap={3}>
         <Heading
           level={1}
           className="local-ui-screen-reader-heading"
@@ -422,6 +416,7 @@ export function ExpensesScreen({
         <div className="local-ui-expenses-toolbar">
           <ProjectPicker
             className="local-ui-expenses-project-picker"
+            hideLabel
             value={currentProject?.id}
             options={projectOptions}
             onValueChange={onProjectChange}
@@ -433,20 +428,17 @@ export function ExpensesScreen({
           gap={5}
           className="local-ui-expenses-layout"
         >
-          <Stack gap={4} className="local-ui-expenses-context">
+          <Stack gap={2} className="local-ui-expenses-context">
             <FilterBar className="local-ui-expenses-filter-bar">
               <PeriodPicker
                 value={period}
-                onValueChange={(value) => {
-                  setPeriod(value);
-                  if (value === "custom") {
-                    setCustomPeriodKind(activePeriodUnit);
-                  }
-                }}
-                customKind={customPeriodKind}
+                onValueChange={setPeriod}
                 customDate={customPeriodDate}
-                onCustomKindChange={setCustomPeriodKind}
-                onCustomDateChange={setCustomPeriodDate}
+                onCustomDateChange={(date) => {
+                  if (
+                    CalendarDateSchema.safeParse(date).success
+                  ) setCustomPeriodDate(date);
+                }}
                 periodLabel={formatPeriodLabel(
                   customPeriodDate,
                   activePeriodUnit,
@@ -467,28 +459,80 @@ export function ExpensesScreen({
                   ? "Today"
                   : `Current ${activePeriodUnit}`}
               />
-              <SelectField
-                label=""
-                options={[
-                  { id: "all", label: "All categories" },
-                  ...activeCategories.map((category) => ({
-                    id: category.id,
-                    label: category.name,
-                  })),
-                ]}
-                value={categoryId || "all"}
-                onValueChange={(value) =>
-                  setCategoryId(value === "all" ? "" : value)}
-              />
+              <div className="local-ui-spending">
+                <div
+                  role="group"
+                  aria-label="Money summary"
+                  className="local-ui-spending__summary"
+                >
+                  <div className="local-ui-spending__amounts">
+                    <span className="local-ui-spending__title">
+                      {hasFilters ? "Filtered net" : "Net spent"}
+                    </span>
+                    {totals.map((total) => (
+                      <MoneyText
+                        key={total.currency}
+                        amount={total.net}
+                        currency={total.currency}
+                      />
+                    ))}
+                  </div>
+                  {expenseFeed.length > 0 && (
+                    <Button
+                      variant="quiet"
+                      className="local-ui-spending__toggle"
+                      aria-expanded={breakdown}
+                      aria-controls={detailsId}
+                      onPress={() => setBreakdown(!breakdown)}
+                    >
+                      <ChartNoAxesColumn size={18} aria-hidden="true" />
+                      Breakdown
+                      <ChevronDown size={16} aria-hidden="true" />
+                    </Button>
+                  )}
+                </div>
+                {breakdown && expenseFeed.length > 0 && (
+                  <div className="local-ui-spending__details" id={detailsId}>
+                    {totals.map((total) => (
+                      <MoneySummary
+                        key={total.currency}
+                        items={[
+                          {
+                            label: "Outflows",
+                            amount: total.outflow,
+                            currency: total.currency,
+                          },
+                          {
+                            label: "Money back",
+                            amount: total.moneyBack,
+                            currency: total.currency,
+                          },
+                        ]}
+                      />
+                    ))}
+                    <CategoryBreakdown
+                      categories={categories}
+                      onSelect={(categoryId) => {
+                        setFilters({ ...filters, categoryId });
+                        setBreakdown(false);
+                      }}
+                      onViewAll={categoryId ? removeCategory : undefined}
+                    />
+                  </div>
+                )}
+              </div>
               <div className="local-ui-expenses-filter-bar__search-row">
                 <SearchField
-                  label="Find"
-                  placeholder="Merchant or description"
+                  label={null}
+                  aria-label="Find"
+                  enterKeyHint="search"
+                  placeholder="Search expenses"
                   value={search}
                   onValueChange={setSearch}
                 />
                 <ExpenseFilterSheet
                   value={filters}
+                  categories={activeCategories}
                   onApply={setFilters}
                   onReset={clearFilters}
                 />
@@ -499,7 +543,7 @@ export function ExpensesScreen({
                 ...(categoryId
                   ? [{
                     id: "category",
-                    label: categoryById.get(categoryId) ?? categoryId,
+                    label: categoryById.get(categoryId)?.name ?? categoryId,
                     onRemove: removeCategory,
                   }]
                   : []),
@@ -529,20 +573,7 @@ export function ExpensesScreen({
                     onRemove: () => setFilters({ ...filters, sort: "newest" }),
                   }]
                   : []),
-                ...(search
-                  ? [{
-                    id: "search",
-                    label: `Find: ${search}`,
-                    onRemove: removeSearch,
-                  }]
-                  : []),
               ]}
-            />
-            <MoneySummary items={totals} />
-            <CategoryBreakdown
-              categories={categories}
-              onSelect={setCategoryId}
-              onViewAll={() => setCategoryId("")}
             />
           </Stack>
           <Stack gap={4} className="local-ui-expenses-feed">
@@ -553,7 +584,11 @@ export function ExpensesScreen({
                     ? "No expenses match these filters"
                     : "No expenses in this period"}
                   action={hasFilters
-                    ? <Button onPress={clearFilters}>Clear filters</Button>
+                    ? (
+                      <Button data-expenses-clear="true" onPress={clearFilters}>
+                        Clear filters
+                      </Button>
+                    )
                     : (
                       <Button data-expenses-add="true" onPress={onAdd}>
                         Add an expense
@@ -568,6 +603,10 @@ export function ExpensesScreen({
               : (
                 <ExpenseFeed
                   entries={expenseFeed}
+                  limit={limit}
+                  onMore={setLimit}
+                  showDate={activePeriodUnit !== "day"}
+                  filtered={hasFilters}
                   categoryById={categoryById}
                   expenses={state.expenses}
                   onEdit={onEdit}
@@ -583,39 +622,60 @@ export function ExpensesScreen({
 
 const ExpenseFeed = memo(function ExpenseFeed({
   entries,
+  limit,
+  onMore,
+  showDate,
+  filtered,
   categoryById,
   expenses,
   onEdit,
   onViewReceipt,
 }: {
   entries: readonly ExpenseFeedEntry[];
-  categoryById: ReadonlyMap<string, string>;
+  limit: number;
+  onMore: (limit: number) => void;
+  showDate: boolean;
+  filtered: boolean;
+  categoryById: ReadonlyMap<string, ProjectCategoryState["categories"][number]>;
   expenses: readonly Expense[];
   onEdit: (expense: Expense) => void;
   onViewReceipt: (receiptId: string, focusedLineId?: string) => void;
 }) {
   return (
     <>
-      <div data-expenses-list-heading tabIndex={-1}>
-        <Heading size="sm">Expense list</Heading>
+      <div
+        data-expenses-list-heading
+        tabIndex={-1}
+        className="local-ui-feed-heading"
+      >
+        <Heading size="sm">
+          {entries.length} {filtered
+            ? (entries.length === 1 ? "result" : "results")
+            : (entries.length === 1 ? "transaction" : "transactions")}
+        </Heading>
       </div>
       <div data-expenses-feed="true">
         <List label="Expenses">
-          {entries.map((entry) =>
+          {entries.slice(0, limit).map((entry) =>
             entry.kind === "expense"
               ? (
                 <ExpenseRow
                   key={entry.item.id}
+                  showDate={showDate}
                   expense={{
                     ...expenseViewModel(entry.item),
-                    category: categoryById.get(entry.item.categoryId) ??
+                    categoryColor: categoryById.get(entry.item.categoryId)
+                      ?.color,
+                    category: categoryById.get(entry.item.categoryId)?.name ??
                       entry.item.categoryId,
                   }}
                   onSelect={(id) => {
                     const expense = expenses.find((
                       candidate,
                     ) => candidate.id === id);
-                    if (expense) onEdit(expense);
+                    if (expense) {
+                      onEdit(expense);
+                    }
                   }}
                 />
               )
@@ -624,31 +684,43 @@ const ExpenseFeed = memo(function ExpenseFeed({
                   key={entry.group.id}
                   data-receipt-group-id={entry.group.id}
                 >
-                  <Card as="section">
-                    <ReceiptGroup
-                      merchant={entry.group.receipt.merchant ??
-                        "Receipt"}
-                      date={entry.group.receipt.date}
-                      lines={entry.group.lines.map((item) => ({
-                        ...expenseViewModel(item),
-                        category: categoryById.get(item.categoryId) ??
-                          item.categoryId,
-                      }))}
-                      total={{
-                        amount: entry.group.total,
-                        currency: entry.group.receipt.currency,
-                      }}
-                      defaultExpanded
-                      onViewReceipt={() => onViewReceipt(entry.group.id)}
-                      onSelectLine={(id) => {
-                        onViewReceipt(entry.group.id, id);
-                      }}
-                    />
-                  </Card>
+                  <ReceiptGroup
+                    merchant={entry.group.receipt.merchant ??
+                      "Receipt"}
+                    date={entry.group.receipt.date}
+                    lines={entry.group.lines.map((item) => ({
+                      ...expenseViewModel(item),
+                      categoryColor: categoryById.get(item.categoryId)?.color,
+                      category: categoryById.get(item.categoryId)?.name ??
+                        item.categoryId,
+                    }))}
+                    total={{
+                      amount: entry.group.total,
+                      currency: entry.group.receipt.currency,
+                    }}
+                    defaultExpanded={filtered ||
+                      (showDate === false && entry.group.lines.length <= 5)}
+                    time={entry.group.receipt.time}
+                    filtered={filtered}
+                    onViewReceipt={() => onViewReceipt(entry.group.id)}
+                    onSelectLine={(id) => {
+                      onViewReceipt(entry.group.id, id);
+                    }}
+                  />
                 </li>
               )
           )}
         </List>
+        {limit < entries.length && (
+          <Button
+            variant="secondary"
+            fullWidth
+            onPress={() => onMore(limit + PAGE_SIZE)}
+          >
+            Show {Math.min(entries.length - limit, PAGE_SIZE)} more ·{" "}
+            {entries.length - limit} remaining
+          </Button>
+        )}
       </div>
     </>
   );

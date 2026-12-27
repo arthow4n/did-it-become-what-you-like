@@ -285,7 +285,6 @@ export function DesignSystemGallery() {
               <PeriodPicker
                 value={period}
                 onValueChange={setPeriod}
-                customKind="month"
                 customDate="2026-08-24"
                 periodLabel="August 2026"
                 previousLabel="Previous month"

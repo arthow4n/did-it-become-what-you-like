@@ -1,11 +1,5 @@
 import type { ReactNode } from "react";
-import {
-  ChevronRight,
-  CircleAlert,
-  CircleCheck,
-  Plus,
-  Sparkles,
-} from "lucide-react";
+import { Folders, ListOrdered, Plus, ScanLine, Settings } from "lucide-react";
 import { AppNavigation } from "./app-navigation.tsx";
 
 export type AppNavigationIconSet = {
@@ -31,7 +25,7 @@ export function DefaultNavigation(
         {
           id: "expenses",
           label: "Expenses",
-          icon: icons.expenses ?? <CircleCheck />,
+          icon: icons.expenses ?? <ListOrdered />,
           selected: selected === "expenses",
         },
         {
@@ -43,19 +37,19 @@ export function DefaultNavigation(
         {
           id: "scan",
           label: "Scan",
-          icon: icons.scan ?? <Sparkles />,
+          icon: icons.scan ?? <ScanLine />,
           selected: selected === "scan",
         },
         {
           id: "organize",
           label: "Organize",
-          icon: icons.organize ?? <ChevronRight />,
+          icon: icons.organize ?? <Folders />,
           selected: selected === "organize",
         },
         {
           id: "settings",
           label: "Settings",
-          icon: icons.settings ?? <CircleAlert />,
+          icon: icons.settings ?? <Settings />,
           selected: selected === "settings",
         },
       ]}

@@ -1527,10 +1527,9 @@ test("design-system period picker exposes a controlled custom calendar period", 
       let navigation = "";
       const mounted = render(
         createElement(PeriodPicker, {
-          value: "custom",
-          customKind: kind as "day" | "month" | "year",
+          value: "today",
           customDate: date,
-          onCustomKindChange: (value) => kind = value,
+          onValueChange: (value) => kind = value,
           onCustomDateChange: (value) => date = value,
           periodLabel: "August 24, 2026",
           previousLabel: "Previous day",
@@ -1543,14 +1542,14 @@ test("design-system period picker exposes a controlled custom calendar period", 
       );
       const view = within(document.body);
       const customKindGroup = view.getByRole("radiogroup", {
-        name: "Custom period type",
+        name: "Period",
       });
       const datePicker = view.getByLabelText("Custom calendar date");
       assertEqual((datePicker as HTMLInputElement).value, "2026-08-24");
       assert(view.getByText("August 24, 2026"));
       assert(
-        view.queryByRole("button", { name: "August 24, 2026" }) === null,
-        "the displayed period should remain non-interactive",
+        view.getByRole("button", { name: /Choose date, August 24, 2026/ }),
+        "the displayed period should offer a direct date jump",
       );
       fireEvent.click(view.getByRole("button", { name: "Previous day" }));
       assertEqual(navigation, "previous");

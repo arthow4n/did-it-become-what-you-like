@@ -407,7 +407,7 @@ test("sync status indicator keeps reconnect and detail actions compact", async (
         }),
       );
       const view = within(document.body);
-      assert(view.getByText("Connect"));
+      assert(view.getByText("Local only"));
       fireEvent.click(
         view.getByRole("button", { name: "Connect Google Drive" }),
       );

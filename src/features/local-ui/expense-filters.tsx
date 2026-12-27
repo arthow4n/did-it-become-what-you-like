@@ -8,12 +8,14 @@ import {
   FilterSheet,
   Icon,
   SegmentedControl,
+  SelectField,
   Stack,
   Text,
 } from "../../design-system/index.ts";
 import { CURRENCY_OPTIONS } from "./types.ts";
 
 export type ExpenseFilters = {
+  categoryId: string;
   currency: string;
   sort: "newest" | "oldest";
   minimum: string;
@@ -21,6 +23,7 @@ export type ExpenseFilters = {
 };
 
 export const defaultFilters: ExpenseFilters = {
+  categoryId: "",
   currency: "",
   sort: "newest",
   minimum: "",
@@ -32,7 +35,8 @@ const currencyOptions = [
   ...CURRENCY_OPTIONS.map((code) => ({ id: code, label: code })),
 ];
 
-export function ExpenseFilterSheet({ value, onApply, onReset }: {
+export function ExpenseFilterSheet({ value, onApply, onReset, categories }: {
+  categories: { id: string; name: string }[];
   value: ExpenseFilters;
   onApply: (value: ExpenseFilters) => void;
   onReset: () => void;
@@ -85,6 +89,17 @@ export function ExpenseFilterSheet({ value, onApply, onReset }: {
       }}
     >
       <Stack gap={3}>
+        <SelectField
+          label="Category"
+          value={draft.categoryId || "all"}
+          options={[
+            { id: "all", label: "All categories" },
+            ...categories.map(({ id, name }) => ({ id, label: name })),
+          ]}
+          searchable={categories.length > 10}
+          onValueChange={(id) =>
+            setDraft({ ...draft, categoryId: id === "all" ? "" : id })}
+        />
         <CurrencyPicker
           value={draft.currency || "all"}
           options={currencyOptions}

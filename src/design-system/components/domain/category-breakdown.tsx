@@ -1,16 +1,9 @@
-import {
-  Button,
-  Heading,
-  Inline,
-  List,
-  ListRow,
-  MoneyText,
-  Section,
-} from "../primitives.tsx";
+import { Button, Heading, Inline, List, MoneyText } from "../primitives.tsx";
 
 export type CategoryTotal = {
   id: string;
   name: string;
+  color?: string;
   amount: string;
   currency: string;
 };
@@ -25,7 +18,7 @@ export function CategoryBreakdown(
   { categories, onSelect, onViewAll }: CategoryBreakdownProps,
 ) {
   return (
-    <Section>
+    <div className="ds-breakdown">
       <Inline justify="space-between">
         <Heading size="sm">By category</Heading>
         {onViewAll
@@ -34,24 +27,32 @@ export function CategoryBreakdown(
       </Inline>
       <List label="Category totals">
         {categories.map((category) => (
-          <ListRow
-            key={category.id}
-            trailing={
+          <li key={category.id + "-" + category.currency}>
+            <button
+              type="button"
+              className="ds-breakdown__row"
+              aria-label={category.name}
+              disabled={!onSelect}
+              onClick={() =>
+                onSelect?.(category.id)}
+            >
+              <span>
+                {category.color && (
+                  <span
+                    className="ds-category-swatch"
+                    style={{ backgroundColor: category.color }}
+                  />
+                )}
+                {category.name}
+              </span>
               <MoneyText
                 amount={category.amount}
                 currency={category.currency}
               />
-            }
-          >
-            <Button
-              variant="quiet"
-              onPress={() => onSelect?.(category.id)}
-            >
-              {category.name}
-            </Button>
-          </ListRow>
+            </button>
+          </li>
         ))}
       </List>
-    </Section>
+    </div>
   );
 }

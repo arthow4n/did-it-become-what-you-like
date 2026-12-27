@@ -1,5 +1,4 @@
 import {
-  Card,
   DefinitionList,
   ErrorState,
   Heading,
@@ -28,11 +27,11 @@ export function ImportPreview({ preview }: ImportPreviewProps) {
     },
   ];
   return (
-    <Card as="section" className="conflict-import-preview">
-      <Stack gap={4}>
-        <Stack gap={2}>
+    <section className="conflict-import-preview">
+      <Stack gap={3}>
+        <Stack gap={1}>
           <Heading level={2}>Validated JSON backup</Heading>
-          <Text tone="secondary">
+          <Text size="label" tone="secondary">
             Schema {preview.schemaVersion} · {preview.migration === "required"
               ? "migration required"
               : "no migration needed"}
@@ -58,6 +57,6 @@ export function ImportPreview({ preview }: ImportPreviewProps) {
           )
           : null}
       </Stack>
-    </Card>
+    </section>
   );
 }

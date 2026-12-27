@@ -198,6 +198,8 @@ export type ImportViewModel = {
 };
 
 export type ImportPanelProps = {
+  readonly restoreOnly?: boolean;
+  readonly onViewExpenses?: () => void;
   readonly viewModel: ImportViewModel;
   readonly onFileSelected: (file: File) => void;
   readonly onModeChange: (mode: ImportMode) => void;
@@ -213,6 +215,8 @@ export type ImportPanelProps = {
 };
 
 export type ImportExportScreenProps = {
+  readonly restoreOnly?: boolean;
+  readonly onViewExpenses?: () => void;
   readonly exportModel: ExportViewModel;
   readonly importModel: ImportViewModel;
   readonly onBack: () => void;

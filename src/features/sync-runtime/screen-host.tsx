@@ -86,6 +86,7 @@ export type SyncPortabilityScreenHostProps = {
     confirmation: ReplacementConfirmation,
   ) => void;
   readonly closeImportExport: () => void;
+  readonly restartImport: () => void;
   readonly localEraseView: ComponentProps<
     typeof DataPrivacyScreen
   >["localErase"];
@@ -144,6 +145,7 @@ export function SyncPortabilityScreenHost({
   sendSafetyExport,
   setReplacementConfirmation,
   closeImportExport,
+  restartImport,
   localEraseView,
   deleteEverywhereView,
   deleteEverywhereRevoking,
@@ -251,10 +253,15 @@ export function SyncPortabilityScreenHost({
   }
 
   if (screen === "import-export") {
+    const restoreOnly = !hasProjects && syncView.mode !== "configured";
     return (
       <ImportExportScreen
+        restoreOnly={restoreOnly}
+        onViewExpenses={hasProjects ? () => onNavigate("/expenses") : undefined}
         exportModel={exportView}
-        importModel={importView}
+        importModel={importView.phase === "preview" && importView.mode === null
+          ? { ...importView, mode: "merge" }
+          : importView}
         onBack={closeImportExport}
         onExport={onRequestExport}
         onRetryExport={onRetryExport}
@@ -270,10 +277,15 @@ export function SyncPortabilityScreenHost({
           sendSafetyExport({ type: "export.request", share: false })}
         onSafetyExportRetry={() => sendSafetyExport({ type: "export.retry" })}
         onReplacementConfirmationChange={setReplacementConfirmation}
-        onCommit={() => sendImportEvent({ type: "import.commit" })}
+        onCommit={() => {
+          if (restoreOnly || importView.mode === null) {
+            sendImportEvent({ type: "import.choose-merge" });
+          }
+          sendImportEvent({ type: "import.commit" });
+        }}
         onRetryImport={() => sendImportEvent({ type: "import.retry" })}
         onReviewConflicts={() => onNavigate("/settings/conflicts")}
-        onCancelImport={closeImportExport}
+        onCancelImport={restartImport}
       />
     );
   }

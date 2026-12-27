@@ -362,18 +362,13 @@ export function SyncPortabilityRuntime({
   );
   const [importWorkflowGeneration, setImportWorkflowGeneration] = useState(0);
   const [exportWorkflowGeneration, setExportWorkflowGeneration] = useState(0);
-  const [safetyWorkflowGeneration, setSafetyWorkflowGeneration] = useState(0);
   const importMachine = useMemo(
     () => createImportMachine({ adapter: importAdapter }),
-    [importAdapter, importWorkflowGeneration],
+    [importAdapter],
   );
   const exportMachine = useMemo(
     () => createExportMachine({ adapter: importAdapter }),
-    [exportWorkflowGeneration, importAdapter],
-  );
-  const safetyExportMachine = useMemo(
-    () => createExportMachine({ adapter: importAdapter }),
-    [importAdapter, safetyWorkflowGeneration],
+    [importAdapter],
   );
   const [syncSnapshot, sendSync] = useActor(syncMachine, {
     input: syncDependencies,
@@ -384,9 +379,20 @@ export function SyncPortabilityRuntime({
   const [conflictSnapshot, sendConflict] = useActor(conflictMachine, {
     input: {},
   });
-  const [importSnapshot, sendImport] = useActor(importMachine);
-  const [exportSnapshot, sendExport] = useActor(exportMachine);
-  const [safetySnapshot, sendSafetyExport] = useActor(safetyExportMachine);
+  // useActor carries the previous snapshot (even a final one) to a new
+  // machine. A reopened backup, download or safety copy needs its own actor.
+  const [importSnapshot, sendImport] = useRestartableActor(
+    importMachine,
+    importWorkflowGeneration,
+  );
+  const [exportSnapshot, sendExport] = useRestartableActor(
+    exportMachine,
+    exportWorkflowGeneration,
+  );
+  const [safetySnapshot, sendSafetyExport] = useRestartableActor(
+    exportMachine,
+    importWorkflowGeneration,
+  );
   const storage = useMemo(destructionStorage, []);
   const [localEraseRecovery] = useState(() => {
     if (storage === undefined) return undefined;
@@ -525,9 +531,7 @@ export function SyncPortabilityRuntime({
   >(
     "unconfirmed",
   );
-  const [pendingImportContents, setPendingImportContents] = useState<
-    string | null
-  >(null);
+  const fileRequest = useRef(0);
   const [pendingExportRequest, setPendingExportRequest] = useState<
     ExportEvent | null
   >(null);
@@ -596,32 +600,33 @@ export function SyncPortabilityRuntime({
     };
   }, [sendImport, sendSync]);
 
-  useEffect(() => {
-    const previous = previousScreen.current;
-    if (previous === "import-export" && screen !== "import-export") {
-      sendImport({ type: "import.cancel" });
-      sendExport({ type: "export.cancel" });
-      sendSafetyExport({ type: "export.cancel" });
-      setPendingImportContents(null);
-      setPendingExportRequest(null);
-    }
-    if (screen === "import-export" && previous !== "import-export") {
-      // Terminal XState actors are intentionally replaced at the workflow
-      // boundary. This makes route re-entry deterministic and also clears the
-      // safety-export confirmation tied to the previous selected file.
-      setImportWorkflowGeneration((generation) => generation + 1);
-      setExportWorkflowGeneration((generation) => generation + 1);
-      setSafetyWorkflowGeneration((generation) => generation + 1);
-      setFileName(undefined);
-      setPendingImportContents(null);
-      setPendingExportRequest(null);
-      setReplacementConfirmation("unconfirmed");
-    }
-    previousScreen.current = screen;
-  }, [screen, sendExport, sendImport, sendSafetyExport]);
+  const restartImport = useCallback(() => {
+    fileRequest.current++;
+    sendImport({ type: "import.cancel" });
+    sendSafetyExport({ type: "export.cancel" });
+    setImportWorkflowGeneration((generation) => generation + 1);
+    setFileName(undefined);
+    setReplacementConfirmation("unconfirmed");
+  }, [sendImport, sendSafetyExport]);
 
   useEffect(() => {
-    if (screen === "import-export" && importSnapshot.matches("idle")) {
+    if (
+      previousScreen.current === "import-export" && screen !== "import-export"
+    ) {
+      restartImport();
+      sendExport({ type: "export.cancel" });
+      setExportWorkflowGeneration((generation) => generation + 1);
+      setPendingExportRequest(null);
+    }
+    previousScreen.current = screen;
+  }, [screen, restartImport, sendExport]);
+
+  useEffect(() => {
+    if (
+      screen === "import-export" &&
+      (syncView.mode === "configured" || syncView.mode === "disconnected") &&
+      importSnapshot.matches("idle")
+    ) {
       sendImport({
         type: "import.open",
         driveConfigured: syncView.mode === "configured",
@@ -629,19 +634,6 @@ export function SyncPortabilityRuntime({
       });
     }
   }, [importSnapshot, screen, sendImport, syncView.mode]);
-
-  useEffect(() => {
-    if (
-      pendingImportContents !== null &&
-      importSnapshot.matches("choosing")
-    ) {
-      sendImport({
-        type: "import.file-selected",
-        contents: pendingImportContents,
-      });
-      setPendingImportContents(null);
-    }
-  }, [importSnapshot, pendingImportContents, sendImport]);
 
   useEffect(() => {
     if (pendingExportRequest !== null && exportSnapshot.matches("idle")) {
@@ -1261,27 +1253,20 @@ export function SyncPortabilityRuntime({
   };
 
   const selectImportFile = (file: File) => {
+    const request = ++fileRequest.current;
     setFileName(file.name);
     void file.text().then((contents) => {
-      const terminal = importSnapshot.matches("completed") ||
-        importSnapshot.matches("cancelled") ||
-        importSnapshot.matches("failed");
-      if (terminal) {
-        setImportWorkflowGeneration((generation) => generation + 1);
-        setSafetyWorkflowGeneration((generation) => generation + 1);
-        setReplacementConfirmation("unconfirmed");
-        setPendingImportContents(contents);
-        return;
-      }
+      if (request !== fileRequest.current) return;
       sendImportEvent({ type: "import.file-selected", contents });
-    }).catch(() => onNotice("The selected backup could not be read."));
+    }).catch(() => {
+      if (request !== fileRequest.current) return;
+      setFileName(undefined);
+      onNotice("The selected backup could not be read. Choose another file.");
+    });
   };
 
   const closeImportExport = () => {
-    sendImport({ type: "import.cancel" });
-    sendExport({ type: "export.cancel" });
-    sendSafetyExport({ type: "export.cancel" });
-    onNavigate("/settings");
+    onNavigate(hasProjects ? "/settings" : "/first-use");
   };
 
   const openLocalErase = () => {
@@ -1442,17 +1427,20 @@ export function SyncPortabilityRuntime({
       mcpRuntime.handleDeleteEverywhereCleanup;
   }, [mcpRuntime.handleDeleteEverywhereCleanup]);
 
-  const handledReplaceCleanupGen = useRef<number | null>(null);
+  const handledImportGen = useRef<number | null>(null);
   useEffect(() => {
     if (
-      importSnapshot.matches("completed") &&
-      importSnapshot.context.result?.mode === "replace" &&
-      handledReplaceCleanupGen.current !== importWorkflowGeneration
+      (importSnapshot.matches("completed") ||
+        importSnapshot.matches("conflict")) &&
+      handledImportGen.current !== importWorkflowGeneration
     ) {
-      handledReplaceCleanupGen.current = importWorkflowGeneration;
-      mcpRuntime.handleReplaceImportCompleted();
+      handledImportGen.current = importWorkflowGeneration;
+      if (importSnapshot.context.result?.mode === "replace") {
+        mcpRuntime.handleReplaceImportCompleted();
+      }
+      onSyncCompleted?.();
     }
-  }, [importSnapshot, importWorkflowGeneration, mcpRuntime]);
+  }, [importSnapshot, importWorkflowGeneration, mcpRuntime, onSyncCompleted]);
 
   const mcpScreenProps = useMemo(
     () => ({
@@ -1519,6 +1507,7 @@ export function SyncPortabilityRuntime({
       sendSafetyExport={sendSafetyExport}
       setReplacementConfirmation={setReplacementConfirmation}
       closeImportExport={closeImportExport}
+      restartImport={restartImport}
       localEraseView={localEraseView}
       deleteEverywhereView={deleteEverywhereView}
       deleteEverywhereRevoking={deleteEverywhereRevoking}

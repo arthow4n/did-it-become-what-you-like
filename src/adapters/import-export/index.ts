@@ -798,12 +798,17 @@ async function writeRecovery(
 async function commitReplace(
   dependencies: ImportExportAdapterDependencies,
   document: CanonicalExport,
+  driveConfigured: boolean,
   options?: OperationOptions,
 ): Promise<ImportCommitResult> {
   const current = await currentSnapshot(dependencies, options);
-  const remote = await dependencies.causal.read(options);
+  // A Drive adapter exists even on a phone that has never signed in.
+  // Local replacement must never attempt an account read or publication.
+  const remote = driveConfigured
+    ? await dependencies.causal.read(options)
+    : undefined;
   const generation = replacementGeneration(
-    Math.max(current.generation, remote.generation),
+    Math.max(current.generation, remote?.generation ?? 0),
     document.generation,
   );
   const sequence = current.changes.reduce(
@@ -817,9 +822,37 @@ async function commitReplace(
     id: dependencies.ids.next("change"),
     actorId: dependencies.deviceId,
     sequence,
-    parents: remote.heads,
+    parents: remote?.heads ?? [],
     dataset: portableProjection(document.dataset),
   });
+  const localTarget: CausalSnapshot = {
+    generation: generation.nextGeneration,
+    heads: [replacement.id],
+    // A replacement starts a new generation. Keeping prior-generation changes
+    // here would let a later export re-upload the replaced history.
+    changes: [replacement],
+    dataset: clone(document.dataset),
+  };
+  if (!driveConfigured) {
+    await dependencies.local.transaction(
+      "readwrite",
+      (transaction) =>
+        persistDatasetAndSnapshot(
+          transaction,
+          document.dataset,
+          localTarget,
+          options,
+        ),
+      options,
+    );
+    return {
+      mode: "replace",
+      generation: generation.nextGeneration,
+      conflictCount: 0,
+      duplicateChangeCount: 0,
+      recovered: false,
+    };
+  }
   const packet: ReplacePacket = {
     generation: generation.nextGeneration,
     heads: [replacement.id],
@@ -836,14 +869,6 @@ async function commitReplace(
   };
   await writeRecovery(dependencies.local, recovery, options);
 
-  const localTarget: CausalSnapshot = {
-    generation: generation.nextGeneration,
-    heads: [replacement.id],
-    // A replacement starts a new generation. Keeping prior-generation changes
-    // here would let a later export re-upload the replaced history.
-    changes: [replacement],
-    dataset: clone(document.dataset),
-  };
   await dependencies.local.transaction("readwrite", async (transaction) => {
     await persistDatasetAndSnapshot(
       transaction,
@@ -907,7 +932,12 @@ export function createImportExportAdapter(
     const recovered = await recoverPending(dependencies, options);
     const result = request.mode === "merge"
       ? await commitMerge(dependencies, request.document, options)
-      : await commitReplace(dependencies, request.document, options);
+      : await commitReplace(
+        dependencies,
+        request.document,
+        request.driveConfigured,
+        options,
+      );
     return { ...result, recovered };
   };
 

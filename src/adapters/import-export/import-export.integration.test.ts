@@ -330,7 +330,7 @@ test("import-export adapter: local transaction failure is atomic", async () => {
   );
 });
 
-test("import-export adapter: replacement failure leaves durable recovery and restart completes it", async () => {
+test("import-export adapter: configured replacement failure leaves durable recovery and restart completes it", async () => {
   const base = createFakeCausalSyncPort(initialCausalSnapshot(emptyDataset()));
   let failApply = true;
   const causal: CausalSyncPort = {
@@ -344,7 +344,11 @@ test("import-export adapter: replacement failure leaves durable recovery and res
       return await base.applyPacket(packet, options);
     },
   };
-  const deps = { ...dependencies(), causal };
+  const deps = {
+    ...dependencies(),
+    causal,
+    synchronizeBeforeReplace: async () => {},
+  };
   const adapter = createImportExportAdapter(deps);
   const source = (await adapter.exportDocument()).document;
   let failed = false;
@@ -352,8 +356,8 @@ test("import-export adapter: replacement failure leaves durable recovery and res
     await adapter.commitImport({
       document: source,
       mode: "replace",
-      driveConfigured: false,
-      online: false,
+      driveConfigured: true,
+      online: true,
     });
   } catch {
     failed = true;
@@ -363,8 +367,8 @@ test("import-export adapter: replacement failure leaves durable recovery and res
   const recovered = await adapter.commitImport({
     document: source,
     mode: "replace",
-    driveConfigured: false,
-    online: false,
+    driveConfigured: true,
+    online: true,
   });
   assert(recovered.recovered);
   assertEquals((await deps.local.query("workflow-snapshots")).length, 0);
@@ -374,7 +378,18 @@ test("import-export adapter: replacement failure leaves durable recovery and res
 test("import-export adapter: unconfigured offline replacement is local and advances generation", async () => {
   const deps = dependencies();
   await seed(deps.local, expenseDataset("-10"));
-  const adapter = createImportExportAdapter(deps);
+  const adapter = createImportExportAdapter({
+    ...deps,
+    causal: {
+      ...deps.causal,
+      read: async () => {
+        throw new Error("Unconfigured device read Drive");
+      },
+      applyPacket: async () => {
+        throw new Error("Unconfigured device wrote Drive");
+      },
+    },
+  });
   const document = createCanonicalExport({ dataset: emptyDataset() });
   const result = await adapter.commitImport({
     document,

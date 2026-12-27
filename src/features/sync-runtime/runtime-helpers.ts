@@ -117,12 +117,12 @@ export function useRestartableActor<TLogic extends AnyActorLogic>(
 ): [SnapshotFrom<TLogic>, ReturnType<typeof createActor<TLogic>>["send"]] {
   const actor = useMemo(
     () =>
-      createActor(
-        logic,
-        initialSnapshot === undefined
-          ? undefined
-          : ({ snapshot: initialSnapshot } as never),
-      ),
+      // Include the generation in the actual actor identity. The React
+      // compiler can elide a useMemo dependency unused inside the factory.
+      createActor(logic, {
+        id: `workflow-${restartKey}`,
+        snapshot: initialSnapshot,
+      } as never),
     [initialSnapshot, logic, restartKey],
   );
   useEffect(() => {

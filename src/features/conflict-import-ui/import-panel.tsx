@@ -5,11 +5,11 @@ import {
   ErrorState,
   FileField,
   Heading,
-  Inline,
   InlineNotice,
   Section,
   Stack,
   StatusMessage,
+  Text,
   WorkflowProgress,
 } from "../../design-system/index.ts";
 import { ImportModeChoice } from "./import-mode-choice.tsx";
@@ -27,6 +27,8 @@ function importProgressStep(phase: ImportWorkflowPhase): number {
 }
 
 export function ImportPanel({
+  restoreOnly,
+  onViewExpenses,
   viewModel,
   onFileSelected,
   onModeChange,
@@ -57,26 +59,33 @@ export function ImportPanel({
 
   return (
     <Section className="conflict-import-import-panel">
-      <Stack gap={5}>
-        <Heading level={2}>Import</Heading>
-
-        {viewModel.phase === "idle" || viewModel.phase === "choosing"
+      <Stack gap={3}>
+        {viewModel.phase === "idle" && (
+          <StatusMessage>Preparing import…</StatusMessage>
+        )}
+        {!viewModel.fileName && viewModel.phase === "choosing"
           ? (
-            <FileField
-              label="Choose JSON backup"
-              accept="application/json,.json"
-              onChange={handleFileChange}
-            />
+            <>
+              {!restoreOnly && <Heading level={2}>Import</Heading>}
+              <Text tone="secondary">
+                Review the contents before saving anything on this device.
+              </Text>
+              <FileField
+                label="Choose JSON backup"
+                accept="application/json,.json"
+                onChange={handleFileChange}
+              />
+            </>
           )
           : null}
-
-        {viewModel.fileName
-          ? (
-            <StatusMessage tone="info">
-              Selected file: {viewModel.fileName}
-            </StatusMessage>
-          )
-          : null}
+        {viewModel.fileName &&
+          (
+            <div className="conflict-import-file">
+              <Text size="label">{viewModel.fileName}</Text>
+            </div>
+          )}
+        {viewModel.fileName && viewModel.phase === "choosing" &&
+          <StatusMessage>Reading file…</StatusMessage>}
 
         {busy
           ? (
@@ -93,9 +102,9 @@ export function ImportPanel({
                 : viewModel.phase === "pre-syncing"
                 ? "Synchronizing before replacement"
                 : "Saving import locally"}
-              action={
-                <Button variant="quiet" onPress={onCancel}>Cancel</Button>
-              }
+              action={viewModel.phase === "saving"
+                ? undefined
+                : <Button variant="quiet" onPress={onCancel}>Cancel</Button>}
             />
           )
           : null}
@@ -115,18 +124,20 @@ export function ImportPanel({
           )
           : null}
 
-        {viewModel.preview
+        {viewModel.preview && viewModel.phase === "preview"
           ? <ImportPreview preview={viewModel.preview} />
           : null}
 
         {viewModel.phase === "preview" && viewModel.preview
           ? (
             <>
-              <ImportModeChoice
-                value={viewModel.mode}
-                disabled={busy || blockedByPreview}
-                onChange={onModeChange}
-              />
+              {!restoreOnly && (
+                <ImportModeChoice
+                  value={viewModel.mode}
+                  disabled={busy || blockedByPreview}
+                  onChange={onModeChange}
+                />
+              )}
               {replacing
                 ? (
                   <Stack gap={4} className="conflict-import-replace-warning">
@@ -157,26 +168,28 @@ export function ImportPanel({
                   </Stack>
                 )
                 : null}
-              {viewModel.mode === null
-                ? (
-                  <InlineNotice tone="warning">
-                    Choose how to import this backup.
-                  </InlineNotice>
-                )
-                : null}
-              <Inline justify="end" gap={3}>
-                <Button variant="quiet" onPress={onCancel}>Cancel</Button>
+              {!restoreOnly && !replacing && (
+                <Text tone="secondary">
+                  Merge keeps your existing data. You can review any conflicts.
+                </Text>
+              )}
+              <Stack gap={2}>
                 <Button
                   variant={replacing ? "danger" : "primary"}
                   pending={busy}
                   isDisabled={commitDisabled}
                   onPress={onCommit}
                 >
-                  {replacing
+                  {restoreOnly
+                    ? "Restore backup"
+                    : replacing
                     ? "Replace all current data"
                     : "Merge into current data"}
                 </Button>
-              </Inline>
+                <Button variant="quiet" onPress={onCancel}>
+                  Choose another file
+                </Button>
+              </Stack>
             </>
           )
           : null}
@@ -185,13 +198,18 @@ export function ImportPanel({
           ? (
             <ErrorState
               title="Import could not continue"
-              action={viewModel.error?.retryable
-                ? (
-                  <Button variant="secondary" onPress={onRetry}>
-                    Retry validation
+              action={
+                <Stack gap={2}>
+                  <Button variant="secondary" onPress={onCancel}>
+                    Choose another file
                   </Button>
-                )
-                : undefined}
+                  {viewModel.error?.retryable && (
+                    <Button variant="quiet" onPress={onRetry}>
+                      Retry validation
+                    </Button>
+                  )}
+                </Stack>
+              }
             >
               {viewModel.error?.message ??
                 "The selected backup could not be imported."}
@@ -216,9 +234,30 @@ export function ImportPanel({
 
         {viewModel.phase === "completed"
           ? (
-            <StatusMessage tone="positive">
-              Import completed.
-            </StatusMessage>
+            <>
+              <StatusMessage tone="positive">
+                Import completed.
+              </StatusMessage>
+              {viewModel.preview && (
+                <Text tone="secondary">
+                  Backup contained {viewModel.preview.projectCount}{" "}
+                  {viewModel.preview.projectCount === 1
+                    ? "project"
+                    : "projects"}, {viewModel.preview.expenseCount}{" "}
+                  {viewModel.preview.expenseCount === 1
+                    ? "expense"
+                    : "expenses"} and {viewModel.preview.receiptCount}{" "}
+                  {viewModel.preview.receiptCount === 1
+                    ? "receipt"
+                    : "receipts"}.
+                </Text>
+              )}
+              {onViewExpenses && (viewModel.preview?.projectCount ?? 0) > 0 &&
+                <Button onPress={onViewExpenses}>View expenses</Button>}
+              <Button variant="quiet" onPress={onCancel}>
+                Choose another file
+              </Button>
+            </>
           )
           : null}
       </Stack>

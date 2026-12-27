@@ -847,7 +847,26 @@ export function LocalUiRuntime(
         <SyncPortabilityRuntime
           repository={repository}
           screen={portabilityScreen}
-          onNavigate={(nextPath) => navigate(nextPath as LocalUiPath)}
+          onNavigate={(nextPath) => {
+            if (
+              portabilityScreen === "import-export" && nextPath === "/expenses"
+            ) {
+              // "View expenses" should show the restored ledger, even when
+              // the backup is from an earlier date or old filters were active.
+              let latest = "";
+              for (const entries of [state.expenses, state.receipts]) {
+                for (const entry of entries) {
+                  if (
+                    entry.projectId === state.selectedProjectId &&
+                    entry.date > latest
+                  ) latest = entry.date;
+                }
+              }
+              expenseView.current = undefined;
+              setExpensesInitialDate(latest || undefined);
+            }
+            navigate(nextPath as LocalUiPath);
+          }}
           onNotice={setAppNotice}
           secretStorage={secretStorage}
           onSyncSummary={setSyncSummary}

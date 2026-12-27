@@ -112,7 +112,7 @@ function FirstUseRestoreHarness() {
     ? createElement(ImportExportScreen, {
       exportModel: { phase: "idle", shareAvailability: "unavailable" },
       importModel: {
-        phase: "idle",
+        phase: "choosing",
         connectivity: "online",
         drive: "not-configured",
         preview: null,

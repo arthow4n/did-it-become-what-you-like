@@ -1,7 +1,7 @@
+import { ArrowLeft } from "lucide-react";
 import {
-  Button,
   ContentContainer,
-  Divider,
+  IconButton,
   PageHeader,
   Stack,
 } from "../../design-system/index.ts";
@@ -12,6 +12,8 @@ import type { ImportExportScreenProps } from "./types.ts";
 export type { ImportExportScreenProps };
 
 export function ImportExportScreen({
+  restoreOnly = false,
+  onViewExpenses,
   exportModel,
   importModel,
   onBack,
@@ -30,21 +32,31 @@ export function ImportExportScreen({
 }: ImportExportScreenProps) {
   return (
     <ContentContainer size="readable" className="conflict-import-ui">
-      <Stack gap={5}>
+      <Stack gap={4}>
         <PageHeader
-          title="Import & export"
+          title={restoreOnly ? "Restore a backup" : "Import & export"}
           headingLevel={1}
-          leading={<Button variant="quiet" onPress={onBack}>Back</Button>}
+          leading={
+            <IconButton
+              aria-label="Back"
+              icon={<ArrowLeft />}
+              variant="quiet"
+              onPress={onBack}
+            />
+          }
         />
-        <ExportPanel
-          viewModel={exportModel}
-          onExport={onExport}
-          onRetry={onRetryExport}
-          onCancel={onCancelExport}
-        />
-        <Divider />
+        {!restoreOnly && !importModel.fileName && (
+          <ExportPanel
+            viewModel={exportModel}
+            onExport={onExport}
+            onRetry={onRetryExport}
+            onCancel={onCancelExport}
+          />
+        )}
         <ImportPanel
           viewModel={importModel}
+          restoreOnly={restoreOnly}
+          onViewExpenses={onViewExpenses}
           onFileSelected={onFileSelected}
           onModeChange={onModeChange}
           onSafetyExport={onSafetyExport}

@@ -432,7 +432,7 @@ export function importViewFromSnapshot(
     safetyExport,
     safetyExportError,
     replacementConfirmation,
-    conflictCount: 0,
+    conflictCount: context.result?.conflictCount ?? 0,
     ...(context.error === null ? {} : {
       error: {
         message: context.error.message,

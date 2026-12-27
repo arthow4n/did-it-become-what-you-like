@@ -474,7 +474,23 @@ export function createProjectCategoryService(
     const first = selectFirstProject(
       sortProjects(records.projects, projectOrder),
     );
-    const normalizedLastSelected = lastSelected ?? first?.id;
+    // A restore brings records, but this device has no project preferences.
+    // Avoid landing in an empty project just because its ID sorts first.
+    let normalizedLastSelected = lastSelected ?? first?.id;
+    if (
+      !lastSelected && projectOrder.length === 0 && records.projects.length > 1
+    ) {
+      const active = new Set(activeProjectIds(records.projects));
+      let latest = "";
+      for (const entries of [records.expenses, records.receipts]) {
+        for (const entry of entries) {
+          if (entry.date > latest && active.has(entry.projectId)) {
+            normalizedLastSelected = entry.projectId;
+            latest = entry.date;
+          }
+        }
+      }
+    }
     const normalizedSettings: ProjectOrganizationSettings = {
       orderedProjectIds: [
         ...projectOrder,

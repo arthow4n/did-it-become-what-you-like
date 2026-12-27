@@ -129,6 +129,22 @@
     border: 1px solid var(--color-border-subtle);
   }
 
+  .conflict-import-file {
+    overflow-wrap: anywhere;
+  }
+
+  .conflict-import-preview .ds-definition-list {
+    grid-template-columns: minmax(0, 1fr) auto;
+    font-size: var(--font-size-label);
+    gap: var(--space-1) var(--space-2);
+  }
+
+  .conflict-import-preview dd {
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+    max-inline-size: 10rem;
+  }
+
   .conflict-import-safety-export {
     border: 1px solid var(--color-border-strong);
     background: var(--color-surface-2);
@@ -151,11 +167,6 @@
   }
 
   @media (max-width: 719px) {
-    .conflict-import-ui .ds-page-header__title {
-      align-items: flex-start;
-      flex-direction: column;
-    }
-
     .conflict-import-master-detail {
       display: block;
     }
@@ -182,14 +193,12 @@
     }
 
     .conflict-import-export-panel .ds-inline,
-    .conflict-import-import-panel > .ds-stack > .ds-inline,
     .conflict-import-detail > .ds-inline {
       align-items: stretch;
       flex-direction: column;
     }
 
     .conflict-import-export-panel .ds-button,
-    .conflict-import-import-panel > .ds-stack > .ds-inline .ds-button,
     .conflict-import-detail > .ds-inline .ds-button {
       width: 100%;
     }

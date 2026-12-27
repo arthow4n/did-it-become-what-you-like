@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { expect, test as base } from "@playwright/test";
-import type { BrowserContext } from "@playwright/test";
+import type { BrowserContext, Locator } from "@playwright/test";
 import { createIsolatedBrowserState } from "./support/browser-state.ts";
 import { writeRedactedTrace } from "./support/redacted-trace.ts";
 
@@ -65,3 +65,18 @@ export const test = base.extend<{ isolatedContext: BrowserContext }>({
 });
 
 export { expect };
+
+// A field can be entirely inside the viewport while a sticky action covers it.
+export async function expectFieldInReach(field: Locator) {
+  await expect(field).toBeFocused();
+  await expect.poll(() =>
+    field.evaluate((input) => {
+      const box = input.getBoundingClientRect();
+      const x = box.x + box.width / 2;
+      return [box.top + 6, box.bottom - 6].every((y) =>
+        input.contains(document.elementFromPoint(x, y))
+      );
+    }), { message: "Focused input must be clear of headers and actions" }).toBe(
+      true,
+    );
+}

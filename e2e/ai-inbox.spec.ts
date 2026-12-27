@@ -1,4 +1,4 @@
-import { expect, test } from "./playwright.ts";
+import { expect, expectFieldInReach, test } from "./playwright.ts";
 import {
   installRecoveryDrive,
   returnFromChat,
@@ -223,10 +223,15 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
   await expect(button("Add adjustment")).toBeInViewport({ ratio: 1 });
   await button("Add adjustment").tap();
   await dialog.getByRole("textbox", { name: /Description/ }).fill("Rabatt");
-  await dialog.getByRole("textbox", { name: /Adjustment amount/ }).fill("4,50");
+  const adjustment = dialog.getByRole("textbox", { name: /Adjustment amount/ });
+  await adjustment.fill("4,50");
+  await page.setViewportSize({ width: 360, height: 377 });
+  await expectFieldInReach(adjustment);
+  await expect(button("Add line")).toBeInViewport({ ratio: 1 });
   await expect(dialog.getByRole("radio", { name: "Discount / refund" }))
     .toBeChecked();
   await button("Add line").tap();
+  await page.setViewportSize({ width: 360, height: 720 });
   await expect(page.getByText("Rabatt", { exact: true })).toBeVisible();
   await expect(lines).toHaveCount(1);
   await expect(page.getByText("SEK -181", { exact: true })).toBeVisible();

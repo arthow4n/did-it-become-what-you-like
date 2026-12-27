@@ -1,6 +1,6 @@
 import { createTheme, MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 
 type ColorTuple = readonly [
   string,
@@ -216,9 +216,59 @@ export type DesignSystemProviderProps = {
   children: ReactNode;
 };
 
+// Chrome can focus the field before resizing for the keyboard. Its initial
+// scroll then leaves the caret behind the actions. Check again after layout
+// and let the page or sheet's scroll padding provide the right clearance.
+function keepFieldVisible() {
+  let frame = 0;
+  const check = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      const field = document.activeElement;
+      if (
+        !field?.matches("input.ds-field-control, textarea.ds-field-control")
+      ) {
+        return;
+      }
+      const box = field.getBoundingClientRect();
+      if (!box.height) return;
+      const x = box.left + box.width / 2;
+      const covered = (y: number) =>
+        document.elementFromPoint(x, y)?.closest(
+          ".ds-sticky-action-bar, .ds-navigation, .ds-dialog__footer, .ds-dialog__header",
+        );
+      if (
+        box.top < 0 || box.bottom > window.innerHeight ||
+        covered(box.top + 1) || covered(box.bottom - 1)
+      ) {
+        field.scrollIntoView({
+          block: "nearest",
+          inline: "nearest",
+          behavior: "instant",
+        });
+      }
+    });
+  };
+  let height = window.innerHeight;
+  const onResize = () => {
+    // Let the user scroll away from a field and dismiss the keyboard without
+    // pulling them back to it when the viewport expands.
+    if (window.innerHeight < height) check();
+    height = window.innerHeight;
+  };
+  window.addEventListener("resize", onResize);
+  document.addEventListener("focusin", check);
+  return () => {
+    window.removeEventListener("resize", onResize);
+    document.removeEventListener("focusin", check);
+    cancelAnimationFrame(frame);
+  };
+}
+
 export function DesignSystemProvider(
   { children }: DesignSystemProviderProps,
 ) {
+  useEffect(keepFieldVisible, []);
   return (
     <MantineProvider
       theme={afterMidnightTheme}

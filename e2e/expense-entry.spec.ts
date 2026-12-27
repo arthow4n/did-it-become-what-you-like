@@ -1,4 +1,4 @@
-import { expect, test } from "./playwright.ts";
+import { expect, expectFieldInReach, test } from "./playwright.ts";
 
 test.use({
   viewport: { width: 390, height: 844 },
@@ -33,6 +33,10 @@ test("Save + next retains the chosen currency and date and clears purchase detai
   await option.click();
   await amount.fill("24,50");
   await merchant.fill("Lunch");
+  await page.setViewportSize({ width: 390, height: 390 });
+  await expectFieldInReach(merchant);
+  await expect(button("Save + next")).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
   const date = page.getByLabel("Date", { exact: false }).first();
   await date.fill("2026-12-26");
   const next = button("Save + next");

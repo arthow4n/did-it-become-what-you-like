@@ -8,10 +8,11 @@ export type ProjectPickerProps = {
   onValueChange?: (value: string) => void;
   className?: string;
   isDisabled?: boolean;
+  error?: string;
 };
 
 export const ProjectPicker = memo(function ProjectPicker(
-  { options, value, onValueChange, className, isDisabled, hideLabel }:
+  { options, value, onValueChange, className, isDisabled, hideLabel, error }:
     ProjectPickerProps,
 ) {
   return (
@@ -22,6 +23,7 @@ export const ProjectPicker = memo(function ProjectPicker(
       value={value}
       onValueChange={onValueChange}
       className={className}
+      error={error}
       isDisabled={isDisabled}
     />
   );

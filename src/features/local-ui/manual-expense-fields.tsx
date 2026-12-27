@@ -4,17 +4,20 @@ import type {
   ManualExpenseDraft,
   ManualExpenseValidationErrors,
 } from "../../actors/manual-expense.ts";
+import { ReceiptText } from "lucide-react";
+import { compareExpenseTimelineEntries } from "../../domain/queries/index.ts";
 import { CurrencyCodeSchema } from "../../domain/index.ts";
 import type { ProjectCategoryState } from "../../domain/organization.ts";
 import {
+  Button,
   CategoryPicker,
-  Checkbox,
   CurrencyPicker,
   MerchantPicker,
   MoneyField,
   NativeDateField,
   NativeTimeField,
   ProjectPicker,
+  SegmentedControl,
   TextField,
 } from "../../design-system/index.ts";
 import { BarcodeField } from "../barcode/barcode-field.tsx";
@@ -81,21 +84,34 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
   state,
   validation,
   isDisabled,
-  recentCategoryIds,
+  autoFocus,
+  onManualReceipt,
 }: {
   actor: ManualExpenseActor;
   state: ProjectCategoryState;
   validation: ManualExpenseValidationErrors;
   isDisabled: boolean;
-  recentCategoryIds: string[];
+  autoFocus: boolean;
+  onManualReceipt?: () => void;
 }) {
   const categoryId = useSelector(actor, (s) => s.context.draft?.categoryId);
   const projectId = useSelector(actor, (s) => s.context.draft?.projectId);
   const currency = useSelector(actor, (s) => s.context.draft?.currency);
+  const recentCategoryIds = useMemo(() => {
+    const recent = state.expenses.filter((expense) =>
+      expense.projectId === projectId
+    )
+      .sort((a, b) => compareExpenseTimelineEntries(a, b, "newest"));
+    return Array.from(new Set(recent.map((expense) => expense.categoryId)));
+  }, [state.expenses, projectId]);
   const categories = useMemo(
     () =>
       state.categories.filter((c) => !c.archived || c.id === categoryId)
-        .map((c) => ({ id: c.id, label: c.name })),
+        .map((c) => ({
+          id: c.id,
+          label: c.name,
+          suggest: !c.system && !c.archived,
+        })),
     [state.categories, categoryId],
   );
   const projects = useMemo(
@@ -106,11 +122,44 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
   );
   return (
     <>
+      <div className="local-ui-expense-kind">
+        <ExpenseDraftField actor={actor} field="direction">
+          {(value, onChange) => (
+            <SegmentedControl
+              label="Payment direction"
+              options={[{ id: "spent", label: "Spent" }, {
+                id: "money-back",
+                label: "Money back",
+              }]}
+              value={value}
+              onChange={(next) =>
+                onChange(next === "money-back" ? "money-back" : "spent")}
+              isDisabled={isDisabled}
+              fullWidth
+            />
+          )}
+        </ExpenseDraftField>
+        {onManualReceipt && (
+          <Button
+            className="local-ui-expense-receipt"
+            type="button"
+            aria-label="Enter receipt manually"
+            variant="secondary"
+            isDisabled={isDisabled}
+            onPress={onManualReceipt}
+          >
+            <ReceiptText size={18} aria-hidden="true" />Receipt
+          </Button>
+        )}
+      </div>
       <div className="local-ui-form-row local-ui-form-row--amount-currency">
         <ExpenseDraftField actor={actor} field="amount">
           {(value, onChange) => (
             <MoneyField
-              autoFocus
+              autoFocus={autoFocus}
+              placeholder="0.00"
+              enterKeyHint="next"
+              className="local-ui-expense-amount"
               label="Amount"
               isRequired
               value={value}
@@ -126,15 +175,30 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
             <CurrencyPicker
               value={value}
               options={CURRENCIES}
+              error={validation.currency}
               onValueChange={(next) => onChange(CurrencyCodeSchema.parse(next))}
               isDisabled={isDisabled}
             />
           )}
         </ExpenseDraftField>
       </div>
+      <ExpenseDraftField actor={actor} field="categoryId">
+        {(value, onChange) => (
+          <CategoryPicker
+            label="Category"
+            categories={categories}
+            value={value}
+            onValueChange={onChange}
+            recentCategoryIds={recentCategoryIds}
+            error={validation.categoryId}
+            isDisabled={isDisabled}
+          />
+        )}
+      </ExpenseDraftField>
       <ExpenseDraftField actor={actor} field="merchant">
         {(value, onChange) => (
           <MerchantPicker
+            error={validation.merchant}
             value={value ?? ""}
             onValueChange={onChange}
             isDisabled={isDisabled}
@@ -148,19 +212,6 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
             value={value}
             onChange={onChange}
             error={validation.description}
-            isDisabled={isDisabled}
-          />
-        )}
-      </ExpenseDraftField>
-      <ExpenseDraftField actor={actor} field="categoryId">
-        {(value, onChange) => (
-          <CategoryPicker
-            label=""
-            categories={categories}
-            value={value}
-            onValueChange={onChange}
-            recentCategoryIds={recentCategoryIds}
-            error={validation.categoryId}
             isDisabled={isDisabled}
           />
         )}
@@ -195,21 +246,11 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
         {(value, onChange) => (
           <ProjectPicker
             options={projects}
+            error={validation.projectId}
             value={value}
             onValueChange={onChange}
             isDisabled={isDisabled}
           />
-        )}
-      </ExpenseDraftField>
-      <ExpenseDraftField actor={actor} field="direction">
-        {(value, onChange) => (
-          <Checkbox
-            isSelected={value === "money-back"}
-            onChange={(selected) => onChange(selected ? "money-back" : "spent")}
-            isDisabled={isDisabled}
-          >
-            Money back
-          </Checkbox>
         )}
       </ExpenseDraftField>
     </>

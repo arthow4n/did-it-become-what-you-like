@@ -220,15 +220,21 @@ export async function openExpense(
       barcodeProductLabels: productLabels,
     };
   }
-  const state = await dependencies.organization.getState();
-  const project = currentProject(state, request.projectId);
-  const boundary = dependencies.expenseDayBoundary ??
-    await expenseDayBoundary(dependencies.local);
   const clock = dependencies.clock ?? defaultClock();
   const now = new Date(clock.now());
-  const date = expenseDateForLocalNow(
+  // A continuation follows a completed save. Reuse its known context without
+  // fetching and sorting the entire ledger again to open an empty form.
+  const previous = request.continueFrom;
+  const project = previous
+    ? { id: previous.projectId, defaultCurrency: previous.currency }
+    : currentProject(
+      await dependencies.organization.getState(),
+      request.projectId,
+    );
+  const date = previous?.date ?? expenseDateForLocalNow(
     now,
-    boundary,
+    dependencies.expenseDayBoundary ??
+      await expenseDayBoundary(dependencies.local),
   );
   const time = expenseTimeForLocalNow(now);
   return {

@@ -6,7 +6,7 @@ import { SelectField, type SelectOption } from "../fields.tsx";
 
 export type CategoryPickerProps = {
   label?: ReactNode;
-  categories: SelectOption[];
+  categories: (SelectOption & { suggest?: boolean })[];
   value?: string;
   onValueChange?: (value: string) => void;
   error?: ReactNode;
@@ -40,6 +40,7 @@ const CategoryChip = memo(function CategoryChip({
       variant={isSelected ? "primary" : "secondary"}
       isDisabled={isDisabled}
       className="ds-category-picker__chip"
+      aria-pressed={isSelected}
       onPress={handlePress}
     >
       {label}
@@ -57,11 +58,14 @@ export const CategoryPicker = memo(function CategoryPicker({
   isDisabled,
   isRequired,
   recentCategoryIds = [],
-  maxQuickChips = 15,
+  maxQuickChips = 3,
   className,
 }: CategoryPickerProps) {
   const quickOptions = useMemo(() => {
-    const activeCategories = categories.filter((c) => !c.disabled);
+    if (maxQuickChips <= 0) return [];
+    const activeCategories = categories.filter((c) =>
+      !c.disabled && c.suggest !== false
+    );
     const result: SelectOption[] = [];
     const addedIds = new Set<string>();
 
@@ -91,6 +95,7 @@ export const CategoryPicker = memo(function CategoryPicker({
     <Stack gap={2} className={cx("ds-category-picker", className)}>
       <SelectField
         label={label}
+        aria-label={label === "" ? "Category" : undefined}
         options={categories}
         value={value}
         onValueChange={onValueChange}

@@ -1,8 +1,8 @@
 import { memo, useId } from "react";
 import type { ComponentProps, ReactNode } from "react";
-import { DateInput as MantineDateInput } from "@mantine/dates";
+import { TextInput as MantineTextInput } from "@mantine/core";
 import { cx } from "../shared.ts";
-import { emitInputChange, inputValue } from "./shared.ts";
+import { inputValue } from "./shared.ts";
 
 const DATE_FIELD_CLASS_NAMES = { input: "ds-field-control" } as const;
 
@@ -33,7 +33,7 @@ export const NativeDateField = memo(function NativeDateField(
   const dateValue = inputValue(value);
   const dateDefaultValue = inputValue(defaultValue);
   return (
-    <MantineDateInput
+    <MantineTextInput
       label={label}
       description={description}
       error={error}
@@ -41,11 +41,12 @@ export const NativeDateField = memo(function NativeDateField(
       id={controlId}
       value={dateValue}
       defaultValue={dateDefaultValue}
-      onChange={(nextValue) => emitInputChange(onChange, nextValue ?? "")}
-      valueFormat="YYYY-MM-DD"
+      type="date"
+      onChange={onChange}
+      aria-invalid={error ? "true" : undefined}
       className={cx("ds-field", className)}
       classNames={DATE_FIELD_CLASS_NAMES}
-      {...(props as unknown as ComponentProps<typeof MantineDateInput>)}
+      {...(props as unknown as ComponentProps<typeof MantineTextInput>)}
     />
   );
 });

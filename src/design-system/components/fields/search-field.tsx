@@ -27,6 +27,8 @@ export type SearchFieldProps =
     label: ReactNode;
     placeholder?: string;
     description?: ReactNode;
+    error?: ReactNode;
+    clearLabel?: string;
     value?: string;
     defaultValue?: string;
     onChange?: (value: string) => void;
@@ -40,6 +42,8 @@ export const SearchField = memo(function SearchField(
     label,
     placeholder,
     description,
+    error,
+    clearLabel = "Clear search",
     className,
     value,
     defaultValue,
@@ -75,7 +79,7 @@ export const SearchField = memo(function SearchField(
         color="accent"
         size="input-sm"
         className="ds-search-field__clear"
-        aria-label="Clear search"
+        aria-label={clearLabel}
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
           event.currentTarget.closest(".ds-search-field")?.querySelector(
@@ -89,7 +93,7 @@ export const SearchField = memo(function SearchField(
         </Icon>
       </MantineActionIcon>
     ),
-    [handleValueChange],
+    [handleValueChange, clearLabel],
   );
   return (
     <MantineTextInput
@@ -99,17 +103,21 @@ export const SearchField = memo(function SearchField(
       label={label}
       placeholder={placeholder}
       description={description}
+      error={error}
       {...validation}
       disabled={isDisabled}
       readOnly={isReadOnly}
-      aria-invalid={isInvalid ? "true" : undefined}
+      aria-invalid={error || isInvalid ? "true" : undefined}
       className={cx("ds-field", "ds-search-field", className)}
       data-empty={currentValue.length === 0 ? "true" : undefined}
       classNames={SEARCH_FIELD_CLASS_NAMES}
       slot={slot ?? undefined}
       onChange={(event) => handleValueChange(event.currentTarget.value)}
       rightSectionPointerEvents="all"
-      rightSection={currentValue ? rightSectionNode : undefined}
+      rightSectionWidth={currentValue ? 44 : undefined}
+      rightSection={currentValue && !isDisabled && !isReadOnly
+        ? rightSectionNode
+        : undefined}
     />
   );
 });

@@ -3,7 +3,7 @@ import type { ExpenseCommitOutput } from "../../actors/contracts/index.ts";
 import { useActorRef, useSelector } from "@xstate/react";
 import type { ActorRefFrom, SnapshotFrom } from "xstate";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ReceiptText, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import {
   createManualExpenseMachine,
   currentProject,
@@ -34,6 +34,7 @@ import {
   IconButton,
   Inline,
   InlineNotice,
+  MoneyText,
   PageHeader,
   Stack,
 } from "../../design-system/index.ts";
@@ -235,24 +236,10 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
   }, [snapshot.context.persistenceKey, onDraftKey]);
   const send = actor.send;
   const completionHandled = useRef(false);
-  const usefulActionHandled = useRef(false);
   const notifiedResultId = useRef<string | null>(null);
   const savedResultId = useRef<string | null>(null);
   const handledDiscardRequest = useRef(discardRequest ?? 0);
   const notifyLocalMutation = useNotifyLocalMutation();
-  const recentCategoryIds = useMemo(() => {
-    const seen = new Set<string>();
-    const recents: string[] = [];
-    for (let i = state.expenses.length - 1; i >= 0; i--) {
-      const catId = state.expenses[i]?.categoryId;
-      if (catId && !seen.has(catId)) {
-        seen.add(catId);
-        recents.push(catId);
-        if (recents.length >= 5) break;
-      }
-    }
-    return recents;
-  }, [state.expenses]);
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
   const onClosedRef = useRef(onClosed);
@@ -302,9 +289,10 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
     const savedExpense = snapshot.context.result?.expense;
     const completedSave = savedExpense !== undefined &&
       snapshot.matches("saved");
-    if (completedSave && notifiedResultId.current !== savedExpense.id) {
+    if (savedExpense && notifiedResultId.current !== savedExpense.id) {
       notifiedResultId.current = savedExpense.id;
       notifyLocalMutation?.();
+      onUsefulActionRef.current?.();
     }
     if (completedSave && savedResultId.current !== savedExpense.id) {
       savedResultId.current = savedExpense.id;
@@ -389,14 +377,6 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
       send({ type: "expense.confirm-discard" });
     }
   }, [actor, discardRequest, send]);
-  useEffect(() => {
-    if (
-      usefulActionHandled.current || !snapshot.context.result?.expense ||
-      !snapshot.matches("saved")
-    ) return;
-    usefulActionHandled.current = true;
-    onUsefulActionRef.current?.();
-  }, [snapshot]);
   const draft = snapshot.context.draft;
   const savedExpense = snapshot.context.result?.expense;
   if (
@@ -457,7 +437,6 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
       send={send}
       state={state}
       actor={actor}
-      recentCategoryIds={recentCategoryIds}
       onManualReceipt={onManualReceipt ? handleManualReceipt : undefined}
     />
   );
@@ -493,7 +472,6 @@ function ManualExpenseFormContent({
   send,
   state,
   actor,
-  recentCategoryIds,
   onManualReceipt,
 }: {
   barcodeLookup: "loading" | "ready" | "failed";
@@ -502,13 +480,16 @@ function ManualExpenseFormContent({
   send: ManualExpenseActor["send"];
   state: ProjectCategoryState;
   actor: ManualExpenseActor;
-  recentCategoryIds: string[];
   onManualReceipt?: () => void;
 }) {
   const handleSubmit = useCallback(() => {
     send({ type: "expense.submit" });
   }, [send]);
 
+  const handleNext = useCallback(
+    () => send({ type: "expense.submit-and-add-another" }),
+    [send],
+  );
   const handleBack = useCallback(() => {
     send({ type: "expense.back" });
   }, [send]);
@@ -636,77 +617,79 @@ function ManualExpenseFormContent({
     handleRetrySave,
     saveFailed,
   ]);
+  const isEditingExisting = snapshot.context.originalExpense !== null;
+  const previous = !isEditingExisting
+    ? snapshot.context.result?.expense
+    : undefined;
+  const formRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!previous) return;
+    formRef.current?.querySelector<HTMLInputElement>(
+      ".local-ui-expense-amount input",
+    )?.focus({ preventScroll: true });
+    document.scrollingElement?.scrollTo?.(0, 0);
+  }, [previous?.id]);
+  useEffect(() => {
+    const invalid = formRef.current?.querySelector<HTMLInputElement>(
+      "input[aria-invalid=true]",
+    );
+    if (!invalid) return;
+    invalid.focus({ preventScroll: true });
+    invalid.scrollIntoView?.({ block: "center" });
+  }, [validation]);
   const actionsNode = useMemo(
     () => (
-      <Button
-        pending={busy}
-        isDisabled={formLocked}
-        onPress={handleSubmit}
-      >
-        Save expense
-      </Button>
+      <>
+        {!isEditingExisting && (
+          <Button
+            variant="secondary"
+            pending={busy && snapshot.matches("savingForAnother")}
+            isDisabled={formLocked}
+            onPress={handleNext}
+          >
+            Save + next
+          </Button>
+        )}
+        <Button
+          pending={busy && !snapshot.matches("savingForAnother")}
+          isDisabled={formLocked}
+          onPress={handleSubmit}
+        >
+          Save expense
+        </Button>
+      </>
     ),
-    [busy, formLocked, handleSubmit],
-  );
-  const isEditingExisting = snapshot.context.originalExpense !== null;
-  const headerNode = useMemo(
-    () =>
-      isEditingExisting
-        ? (
-          <div className="local-ui-manual-expense__header">
-            <PageHeader
-              headingLevel={1}
-              title="Edit expense"
-              leading={
-                <IconButton
-                  icon={<X />}
-                  aria-label="Close"
-                  variant="quiet"
-                  isDisabled={formLocked}
-                  onPress={handleBack}
-                />
-              }
-              actions={
-                <ExpenseBarcodeAction
-                  actor={actor}
-                  isDisabled={formLocked || barcodeLookup !== "ready"}
-                />
-              }
-            />
-          </div>
-        )
-        : (
-          <div className="local-ui-manual-expense__header">
-            <PageHeader
-              headingLevel={1}
-              title="New expense"
-              actions={
-                <>
-                  <ExpenseBarcodeAction actor={actor} isDisabled={formLocked} />
-                  {onManualReceipt
-                    ? (
-                      <IconButton
-                        icon={<ReceiptText size={18} />}
-                        aria-label="Enter receipt manually"
-                        title="Enter receipt manually"
-                        variant="quiet"
-                        onPress={onManualReceipt}
-                      />
-                    )
-                    : null}
-                </>
-              }
-            />
-          </div>
-        ),
     [
-      actor,
-      barcodeLookup,
+      busy,
       formLocked,
-      handleBack,
+      handleSubmit,
+      handleNext,
       isEditingExisting,
-      onManualReceipt,
+      snapshot.value,
     ],
+  );
+  const headerNode = (
+    <div className="local-ui-manual-expense__header">
+      <PageHeader
+        headingLevel={1}
+        title={isEditingExisting ? "Edit expense" : "New expense"}
+        leading={
+          <IconButton
+            icon={<X />}
+            aria-label="Close"
+            variant="quiet"
+            isDisabled={formLocked}
+            onPress={handleBack}
+          />
+        }
+        actions={
+          <ExpenseBarcodeAction
+            actor={actor}
+            isDisabled={formLocked || barcodeLookup !== "ready"}
+          />
+        }
+      />
+    </div>
   );
   return (
     <ContentContainer size="form">
@@ -723,19 +706,28 @@ function ManualExpenseFormContent({
             Saving other changes keeps the existing codes.
           </InlineNotice>
         )}
-        <div className="local-ui-manual-expense__form">
+        {previous && (
+          <div role="status" className="local-ui-expense-saved">
+            <Check aria-hidden="true" size={16} /> Saved{" "}
+            <MoneyText amount={previous.amount} currency={previous.currency} />
+          </div>
+        )}
+        <div ref={formRef} className="local-ui-manual-expense__form">
           <ExpenseForm
             stickyActions
             status={statusNode}
             actions={actionsNode}
           >
-            {errors.length ? <ErrorSummary errors={errors} /> : null}
+            {errors.length > 1 || validation.barcodeObservations
+              ? <ErrorSummary errors={errors} />
+              : null}
             <ManualExpenseFields
               actor={actor}
               state={state}
+              autoFocus={!isEditingExisting && !snapshot.context.restored}
+              onManualReceipt={isEditingExisting ? undefined : onManualReceipt}
               validation={validation}
               isDisabled={formLocked}
-              recentCategoryIds={recentCategoryIds}
             />
           </ExpenseForm>
         </div>

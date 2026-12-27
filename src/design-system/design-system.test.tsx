@@ -1512,7 +1512,7 @@ test("design-system currency search and merchant clearing remain functional", as
       fireEvent.click(swissOption);
       assertEqual(selectedCurrency, "CHF");
       fireEvent.keyDown(currencyInput, { key: "Escape" });
-      fireEvent.click(view.getByRole("button", { name: "Clear search" }));
+      fireEvent.click(view.getByRole("button", { name: "Clear merchant" }));
       assertEqual(merchant, "");
       mounted.unmount();
     })
@@ -1595,6 +1595,7 @@ test("design-system category picker prioritizes recents and handles chip selecti
       });
       assert(chipsGroup, "Quick suggestions chips group must exist");
 
+      assertEqual(chipsGroup.querySelectorAll("button").length, 3);
       // The first chips should be the prioritized recents: Transport, Dining
       const transportChip = view.getByRole("button", { name: "Transport" });
       const diningChip = view.getByRole("button", { name: "Dining" });
@@ -1611,7 +1612,7 @@ test("design-system category picker prioritizes recents and handles chip selecti
   );
 });
 
-test("design-system category picker renders up to 15 quick chips", async () => {
+test("design-system category picker can explicitly show up to 15 quick chips", async () => {
   await withComponentHarness(({ window, render }) =>
     withAriaGlobals(window, () => {
       const categories = Array.from({ length: 20 }, (_, i) => ({
@@ -1623,6 +1624,7 @@ test("design-system category picker renders up to 15 quick chips", async () => {
           label: "Category",
           categories,
           value: "cat-1",
+          maxQuickChips: 15,
         }),
       );
       const view = within(document.body);

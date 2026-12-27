@@ -649,7 +649,6 @@ export function LocalUiRuntime(
       return { ...current, expenses };
     });
     sendShell({ type: "shell.repository.refresh" });
-    setAppNotice(`${expense.merchant ?? "Expense"} saved.`);
   }, [organization, sendShell]);
   const commitNewExpense = useCallback(async (
     input: Parameters<typeof manualCommitter.commit>[0],
@@ -985,6 +984,14 @@ export function LocalUiRuntime(
                 expenseDayBoundary={expenseDayBoundary}
                 onSaved={(expense, change) => {
                   if (manualRequest.expense) applyManualSave(expense, change);
+                  const target = state.projects.find((project) =>
+                    project.id === expense.projectId
+                  );
+                  setAppNotice(
+                    target && target.id !== state.selectedProjectId
+                      ? `Saved to ${target.name}.`
+                      : `${expense.merchant ?? "Expense"} saved.`,
+                  );
                   setDirtyPath(null);
                 }}
                 onManualReceipt={() => requestNavigation("/receipt/manual")}

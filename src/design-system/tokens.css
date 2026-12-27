@@ -694,6 +694,12 @@
     overscroll-behavior: contain;
   }
 
+  .ds-select-option {
+    min-height: var(--target-min);
+    align-items: center;
+    overflow-wrap: anywhere;
+  }
+
   .ds-chip,
   .ds-badge,
   .ds-status-dot {
@@ -1606,12 +1612,13 @@
     align-items: center;
   }
 
-  .ds-category-picker__chip {
-    border-radius: var(--radius-pill) !important;
-    font-size: var(--font-size-label) !important;
-    min-height: 32px !important;
-    height: auto !important;
-    padding: var(--space-1) var(--space-3) !important;
+  .ds-button.ds-category-picker__chip {
+    border-radius: var(--radius-pill);
+    font-size: var(--font-size-label);
+    min-height: var(--target-min);
+    height: auto;
+    max-width: 100%;
+    padding: var(--space-1) var(--space-3);
   }
 
   .ds-receipt-line-category-trigger {

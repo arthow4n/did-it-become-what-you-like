@@ -531,6 +531,11 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
             persistenceKey: freshKey,
             openRequest: ({ event }) => ({
               projectId: event.output.expense.projectId,
+              continueFrom: {
+                projectId: event.output.expense.projectId,
+                currency: event.output.expense.currency,
+                date: event.output.expense.date,
+              },
             }),
             persistenceRevision: () => 0,
             deletedExpense: () => null,
@@ -559,6 +564,9 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
           target: "editing",
           actions: assign({
             draft: ({ event }) => event.output.draft,
+            openRequest: ({ event }) => ({ initialDraft: event.output.draft }),
+            originalObservations: () => [],
+            barcodeProductLabels: () => ({}),
             originalExpense: () => null,
             persistenceRevision: () => 1,
             validation: () => ({}),

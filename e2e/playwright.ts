@@ -5,14 +5,20 @@ import { createIsolatedBrowserState } from "./support/browser-state.ts";
 import { writeRedactedTrace } from "./support/redacted-trace.ts";
 
 export const test = base.extend<{ isolatedContext: BrowserContext }>({
-  isolatedContext: async ({ browser, serviceWorkers }, use, testInfo) => {
+  isolatedContext: async (
+    { browser, serviceWorkers, viewport, hasTouch, isMobile },
+    use,
+    testInfo,
+  ) => {
     const state = await createIsolatedBrowserState(
       testInfo.title,
       testInfo.outputPath(),
     );
     const context = await browser.newContext({
       storageState: state.storageState,
-      viewport: testInfo.project.use.viewport,
+      viewport,
+      hasTouch,
+      isMobile,
       serviceWorkers,
     });
     const blockedExternalUrls: string[] = [];

@@ -47,10 +47,11 @@ export type CurrencyPickerProps = {
   value?: string;
   onValueChange?: (value: string) => void;
   isDisabled?: boolean;
+  error?: string;
 };
 
 export const CurrencyPicker = memo(function CurrencyPicker(
-  { label = "Currency", options, value, onValueChange, isDisabled }:
+  { label = "Currency", options, value, onValueChange, isDisabled, error }:
     CurrencyPickerProps,
 ) {
   const base = useMemo(() => buildBaseCurrencyOptions(options), [options]);
@@ -73,6 +74,7 @@ export const CurrencyPicker = memo(function CurrencyPicker(
       searchable
       placeholder="Search ISO currency"
       className="ds-currency-picker"
+      error={error}
       isDisabled={isDisabled}
     />
   );

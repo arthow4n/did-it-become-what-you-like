@@ -57,18 +57,6 @@ export function inputValue(
   return String(value);
 }
 
-export function emitInputChange(
-  onChange: ComponentProps<"input">["onChange"],
-  value: string,
-): void {
-  const input = { value };
-  onChange?.(
-    { currentTarget: input, target: input } as React.ChangeEvent<
-      HTMLInputElement
-    >,
-  );
-}
-
 export function emitFileChange(
   onChange: ComponentProps<"input">["onChange"],
   files: readonly File[],

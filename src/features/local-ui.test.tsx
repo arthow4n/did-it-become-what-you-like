@@ -961,7 +961,7 @@ test("local UI exposes save failure retry without discarding input", async () =>
   });
 });
 
-test("local UI keeps money back optional and exposes one save action", async () => {
+test("local UI defaults to spending and records money back once when selected", async () => {
   await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
     await withAriaDomGlobals(window, async () => {
       const local = await seededManualRepository();
@@ -1003,22 +1003,15 @@ test("local UI keeps money back optional and exposes one save action", async () 
       fireEvent.input(view.getByRole("textbox", { name: "Amount" }), {
         target: { value: "4" },
       });
-      assert(
-        view.queryByRole("button", { name: "Save and add another" }) === null,
-        "the rare add-another action should not occupy the sticky bar",
-      );
+      assert(view.getByRole("button", { name: "Save + next" }));
       assertEquals(
         view.getAllByRole("button", { name: "Save expense" }).length,
         1,
       );
-      const moneyBack = view.getByRole("checkbox", { name: "Money back" });
-      const projectPicker = view.getByRole("combobox", { name: "Project" });
+      const moneyBack = view.getByRole("radio", { name: "Money back" });
       assert(
-        Boolean(
-          projectPicker.compareDocumentPosition(moneyBack) &
-            Node.DOCUMENT_POSITION_FOLLOWING,
-        ),
-        "Money back should be the final form option after Project",
+        (view.getByRole("radio", { name: "Spent" }) as HTMLInputElement)
+          .checked,
       );
       assert(!(moneyBack as HTMLInputElement).checked);
       fireEvent.click(moneyBack);

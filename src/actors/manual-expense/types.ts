@@ -59,6 +59,7 @@ export type ManualExpenseOpenRequest = {
   readonly expense?: Expense;
   readonly projectId?: string;
   readonly initialDraft?: ManualExpenseDraft;
+  readonly continueFrom?: Pick<Expense, "projectId" | "date" | "currency">;
 };
 
 export type ManualExpenseEvent =

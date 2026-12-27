@@ -15,6 +15,7 @@ const SELECT_COMBOBOX_PROPS = {
 const SELECT_CLASS_NAMES = {
   input: "ds-field-control ds-select-trigger",
   options: "ds-select-options",
+  option: "ds-select-option",
 } as const;
 
 export type SelectFieldProps = {
@@ -104,6 +105,17 @@ export const SelectField = memo(function SelectField({
       withScrollArea={false}
       filter={filter}
       openOnFocus={false}
+      allowDeselect={false}
+      autoComplete="off"
+      nothingFoundMessage={searchable && opened ? "No matches" : undefined}
+      onFocus={(event) => {
+        if (searchable && !opened) event.currentTarget.select();
+      }}
+      onClick={(event) => {
+        // Replace the selected label on the first keystroke. A second tap
+        // inside an open search still places the caret normally.
+        if (searchable && !opened) event.currentTarget.select();
+      }}
       renderOption={renderOption
         ? ({ option }) => {
           const selected = options.find((candidate) =>

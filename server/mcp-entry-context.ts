@@ -18,6 +18,8 @@ const EntryHint = z.object({
   description: z.string().trim().min(1).max(240).optional(),
   amount: CanonicalDecimalSchema.optional(),
   currency: CurrencyCodeSchema.optional(),
+  repeat: z.union([z.enum(["last", "usual", "yesterday"]), CalendarDateSchema])
+    .optional(),
 }).strict();
 
 const TimeZone = z.string().max(80).refine((value) => {
@@ -53,7 +55,7 @@ export const EntryContextInput = z.object({
 export const ENTRY_CONTEXT_TOOL = {
   name: "get_entry_context",
   description:
-    "Start here for a new expense or receipt. One read returns active project/category IDs, defaultDate (bookkeeping day) and localDate (calendar day) when the client or you supply a zone, and compact matching patterns from the owner's history including queued entries. Send the clues already supplied, in any language. No writes. No need to list projects/categories separately.",
+    "Start here for a new expense or receipt. One read returns active project/category IDs, defaultDate (bookkeeping day) and localDate (calendar day) when the client or you supply a zone, and compact matching patterns from the owner's history including queued entries. Send the clues already supplied, in any language. Use repeat only for explicit requests such as same again or the usual. No writes. No need to list projects/categories separately.",
   inputSchema: {
     type: "object",
     properties: {
@@ -66,6 +68,11 @@ export const ENTRY_CONTEXT_TOOL = {
         items: {
           type: "object",
           properties: {
+            repeat: {
+              type: "string",
+              description:
+                "Only when asked to repeat a purchase. Use 'last' for another like the latest match, 'usual' for a recurring purchase, 'yesterday' or YYYY-MM-DD for a specific prior day. Send the item/shop clues and any new price. The top-level date is the NEW purchase date.",
+            },
             merchant: {
               type: "string",
               maxLength: 240,
@@ -221,6 +228,7 @@ function evidenceFor(
   const merchant = matchedBy === "merchant" ||
     matchedBy === "merchant and item";
   const purchases = new Set<string>();
+  const sameAmount: ExpenseListItem[] = [];
   const patterns = new Map<string, {
     projectId: string;
     categoryId: string;
@@ -235,6 +243,11 @@ function evidenceFor(
     // visible without allowing 40 grocery lines to outweigh other visits.
     if (!purchases.has(id) && purchases.size >= 20) continue;
     purchases.add(id);
+    if (
+      hint.amount && item.amount === hint.amount && !item.receiptId &&
+      (!hint.currency || hint.currency === item.currency) &&
+      !(hint.description && hint.merchant && matchedBy === "merchant")
+    ) sameAmount.push(item);
     const key = JSON.stringify([
       item.projectId,
       item.categoryId,
@@ -260,10 +273,131 @@ function evidenceFor(
     purchases: ids.size,
   }))
     .sort((a, b) => b.purchases - a.purchases);
+  // A ticket or coffee may have a consistent price at an otherwise mixed shop.
+  // Only compare distinct whole purchases in one project and currency.
+  const priced = sameAmount.length >= 2 &&
+      sameAmount.every((item) =>
+        item.currency === sameAmount[0].currency &&
+        item.categoryId === sameAmount[0].categoryId &&
+        item.projectId === sameAmount[0].projectId
+      )
+    ? sameAmount[0]
+    : undefined;
   return {
+    pricedCategory: priced?.categoryId,
+    sameAmountPurchases: priced ? sameAmount.length : undefined,
     evidence,
     matchedPurchases: purchases.size,
     matchedBy,
+  };
+}
+
+type RepeatEntry = Pick<
+  ExpenseListItem,
+  | "projectId"
+  | "categoryId"
+  | "merchant"
+  | "description"
+  | "amount"
+  | "currency"
+>;
+
+type RepeatResult =
+  | {
+    status: "match";
+    sourceDate: string;
+    pending: boolean;
+    entry: RepeatEntry;
+  }
+  | { status: "ambiguous"; choices: RepeatEntry[] }
+  | { status: "check_receipt"; sourceDate: string }
+  | { status: "need_local_date" | "no_match" };
+
+// This is deliberately separate from category inference. A similar purchase
+// at another shop is useful evidence, but is never the purchase to repeat.
+function repeatPurchase(
+  hint: z.infer<typeof EntryHint>,
+  history: Match[],
+  overlay: McpOverlayResult,
+  localDate?: string,
+  newDate?: string,
+): RepeatResult | undefined {
+  const { repeat } = hint;
+  if (!repeat) return;
+  const shop = normalize(hint.merchant);
+  const item = normalize(hint.description);
+  const clue = shop || item;
+  if (repeat === "usual" && !clue) return { status: "no_match" };
+  let referenceDate: string | undefined;
+  if (repeat === "yesterday") {
+    if (!localDate) return { status: "need_local_date" };
+    const yesterday = new Date(localDate + "T00:00:00Z");
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    referenceDate = yesterday.toISOString().slice(0, 10);
+  } else if (repeat !== "last" && repeat !== "usual") referenceDate = repeat;
+  let rows = history.filter((row) => {
+    if (
+      referenceDate
+        ? row.item.date !== referenceDate
+        : newDate && row.item.date > newDate
+    ) return false;
+    if (hint.currency && hint.currency !== row.item.currency) return false;
+    if (shop && item) {
+      return matches(row.merchant, shop) && matches(row.description, item);
+    }
+    return !clue || matches(row.merchant, clue) ||
+      matches(row.description, clue);
+  });
+  const first = rows[0]?.item;
+  if (!first) return { status: "no_match" };
+  if (repeat === "last") {
+    // Alphabetical tie-breaking in the ledger doesn't establish recency.
+    rows = rows.filter((row) => row.item.date === first.date);
+    if (rows.every((row) => row.item.time)) {
+      rows = rows.filter((row) => row.item.time === first.time);
+    }
+  }
+  if (repeat === "usual") rows = rows.slice(0, 20);
+  const receipt = rows.find((row) => row.item.receiptId);
+  if (receipt) {
+    return { status: "check_receipt", sourceDate: receipt.item.date };
+  }
+
+  const choices = new Map<string, RepeatEntry>();
+  for (const { item } of rows) {
+    const { projectId, categoryId, merchant, currency, description } = item;
+    const amount = hint.amount ?? item.amount;
+    const key = JSON.stringify([
+      projectId,
+      categoryId,
+      merchant,
+      currency,
+      description,
+      amount,
+    ]);
+    if (choices.has(key)) continue;
+    choices.set(key, {
+      projectId,
+      categoryId,
+      merchant,
+      currency,
+      amount,
+      // Never use a long free-form note as the new item label.
+      description: description.length <= 80 && !description.includes("\n")
+        ? description
+        : "",
+    });
+    if (choices.size >= 3) break;
+  }
+  const candidates = [...choices.values()];
+  if (candidates.length !== 1 || (repeat === "usual" && rows.length < 2)) {
+    return { status: "ambiguous", choices: candidates };
+  }
+  return {
+    status: "match",
+    sourceDate: first.date,
+    pending: overlay.pendingExpenseIds.has(first.id),
+    entry: candidates[0],
   };
 }
 
@@ -297,21 +431,43 @@ export function getEntryContext(
   const categoryIds = new Set(
     source.categories.filter((c) => !c.archived && !c.system).map((c) => c.id),
   );
-  const history = input.items?.some((item) => item.description || item.merchant)
-    ? expandExpenseRecords(source)
-      .filter((item) =>
-        projectIds.has(item.projectId) && categoryIds.has(item.categoryId) &&
-        item.source !== "adjustment"
+  const activeCategoryIds = new Set(categories.map((c) => c.id));
+  const allHistory =
+    input.items?.some((item) =>
+        item.description || item.merchant || item.repeat
       )
-      .sort((a, b) => compareExpenseTimelineEntries(a, b, "newest"))
-      .map((item) => ({
-        item,
-        merchant: normalize(item.merchant),
-        description: normalize(item.description),
-      }))
-    : [];
+      ? expandExpenseRecords(source)
+        .filter((item) =>
+          projectIds.has(item.projectId) &&
+          activeCategoryIds.has(item.categoryId) &&
+          item.source !== "adjustment"
+        )
+        .sort((a, b) => compareExpenseTimelineEntries(a, b, "newest"))
+        .map((item) => ({
+          item,
+          merchant: normalize(item.merchant),
+          description: normalize(item.description),
+        }))
+      : [];
+  const history = allHistory.filter((row) =>
+    categoryIds.has(row.item.categoryId)
+  );
   const suggestions = (input.items ?? [{}]).map((hint) => {
-    const { evidence, matchedBy, matchedPurchases } = evidenceFor(
+    const repeat = repeatPurchase(
+      hint,
+      allHistory,
+      overlay,
+      dates.localDate,
+      defaultDate,
+    );
+    const entry = repeat?.status === "match" ? repeat.entry : undefined;
+    const {
+      evidence,
+      matchedBy,
+      matchedPurchases,
+      pricedCategory,
+      sameAmountPurchases,
+    } = evidenceFor(
       hint,
       history,
       projects.length === 1 ? projects[0].defaultCurrency : undefined,
@@ -321,18 +477,19 @@ export function getEntryContext(
         evidence.every((pattern) => pattern[field] === evidence[0][field])
         ? evidence[0][field]
         : undefined;
-    const projectId = projects.length === 1
-      ? projects[0].id
-      : consistent("projectId");
+    const projectId = entry?.projectId ??
+      (projects.length === 1 ? projects[0].id : consistent("projectId"));
     const project = projects.find((p) => p.id === projectId);
-    const currency = hint.currency ?? consistent("currency") ??
+    const currency = hint.currency ?? entry?.currency ??
+      consistent("currency") ??
       (evidence.every((e) => e.currency === project?.defaultCurrency)
         ? project?.defaultCurrency
         : undefined);
     const possibleDuplicates = [];
-    if (hint.amount && defaultDate) {
-      const shop = normalize(hint.merchant);
-      const item = normalize(hint.description);
+    const amount = hint.amount ?? entry?.amount;
+    if (amount && defaultDate) {
+      const shop = normalize(entry?.merchant ?? hint.merchant);
+      const item = normalize(entry?.description ?? hint.description);
       for (const row of [...source.expenses, ...source.receipts]) {
         const receipt = "printedTotal" in row;
         if (!receipt && row.receiptId) continue;
@@ -340,7 +497,7 @@ export function getEntryContext(
           !projectIds.has(row.projectId) || row.date !== defaultDate ||
           (projectId && row.projectId !== projectId) ||
           (currency && row.currency !== currency) ||
-          (receipt ? row.printedTotal : row.amount) !== hint.amount
+          (receipt ? row.printedTotal : row.amount) !== amount
         ) continue;
         // A single word can have been saved as either the item or the shop.
         const clue = shop || item;
@@ -363,7 +520,10 @@ export function getEntryContext(
     return {
       projectId,
       currency,
-      categoryId: consistent("categoryId"),
+      categoryId: entry?.categoryId ?? consistent("categoryId") ??
+        pricedCategory,
+      sameAmountPurchases,
+      repeat,
       matchedBy,
       matchedPurchases,
       evidence: evidence.slice(0, 4),

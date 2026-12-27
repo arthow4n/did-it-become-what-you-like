@@ -830,6 +830,161 @@ test("spoken shorthand can cross fields and classify a known item bought somewhe
   });
 });
 
+test("short requests distinguish a regular price at a mixed shop without inventing a purchase from the price alone", () => {
+  const snapshot = makeSnapshot("Alice", "home", "SEK");
+  const base = snapshot.expenses[0];
+  snapshot.categories.push({
+    ...snapshot.categories.find((category) => !category.system)!,
+    id: "coffee",
+    name: "Coffee",
+  });
+  const cup = {
+    ...base,
+    description: "Espresso",
+    amount: "-35",
+    categoryId: "coffee",
+  };
+  snapshot.expenses.push({ ...cup, id: "a" }, {
+    ...cup,
+    id: "b",
+    date: "2026-12-02",
+  });
+  function categoryFor(hint: unknown) {
+    return getEntryContext(
+      EntryContextInput.parse({ items: [hint] }),
+      overlayInboxOnSnapshot(snapshot, []),
+      new Date(),
+    ).suggestions[0];
+  }
+  expect(categoryFor({ merchant: "Alice", amount: "-35.00" })).toMatchObject({
+    categoryId: "coffee",
+    sameAmountPurchases: 2,
+  });
+  expect(categoryFor({ amount: "-35" }).categoryId).toBeUndefined();
+  expect(categoryFor({ merchant: "Alice", amount: "-40" }).categoryId)
+    .toBeUndefined();
+  expect(
+    categoryFor({ merchant: "Alice", amount: "-35", currency: "EUR" })
+      .categoryId,
+  ).toBeUndefined();
+  snapshot.expenses.push({ ...base, amount: "-35", id: "other" });
+  expect(categoryFor({ merchant: "Alice", amount: "-35" }).categoryId)
+    .toBeUndefined();
+});
+
+test("explicit repeats respect the reference day, a changed price, ambiguous matches and itemized purchases", () => {
+  const snapshot = makeSnapshot("Alice", "home", "SEK");
+  const base = {
+    ...snapshot.expenses[0],
+    merchant: "Café Göteborg",
+    description: "拿鐵",
+    time: "08:12",
+    amount: "-42",
+  };
+  snapshot.expenses = [base, { ...base, id: "b", date: "2026-12-02" }];
+  const when = new Date("2026-12-02T23:15:00Z");
+  const lookup = (
+    item: unknown,
+    timeZone: string | undefined = "Europe/Stockholm",
+  ) =>
+    getEntryContext(
+      EntryContextInput.parse({ items: [item], timeZone }),
+      overlayInboxOnSnapshot(snapshot, []),
+      when,
+    );
+  const hint = { description: "拿鐵", repeat: "yesterday" };
+  const context = lookup(hint);
+  expect(context.localDate).toBe("2026-12-03");
+  expect(context.defaultDate).toBe("2026-12-02");
+  expect(context.suggestions[0]).toMatchObject({
+    repeat: {
+      status: "match",
+      sourceDate: "2026-12-02",
+      pending: false,
+      entry: {
+        projectId: "home",
+        categoryId: "cat-groceries",
+        merchant: "Café Göteborg",
+        description: "拿鐵",
+        amount: "-42",
+        currency: "SEK",
+      },
+    },
+    possibleDuplicates: [{ recordId: "b" }],
+  });
+  expect(JSON.stringify(context)).not.toContain("08:12");
+  expect(
+    lookup({ merchant: "Cafe Goteborg", repeat: "usual" }).suggestions[0]
+      .repeat,
+  ).toMatchObject({ status: "match", entry: { amount: "-42" } });
+  expect(lookup({ ...hint, amount: "-45" }).suggestions[0]).toMatchObject({
+    repeat: { status: "match", entry: { amount: "-45" } },
+    possibleDuplicates: [],
+  });
+  expect(lookup({ ...hint, merchant: "ICA" }).suggestions[0].repeat).toEqual({
+    status: "no_match",
+  });
+  expect(lookup({ repeat: "2026-12-01" }).suggestions[0].repeat).toMatchObject({
+    status: "match",
+    sourceDate: "2026-12-01",
+  });
+  expect(lookup({ description: "拿鐵" }).suggestions[0].repeat).toBeUndefined();
+  expect(
+    getEntryContext(
+      { items: [hint] },
+      overlayInboxOnSnapshot(snapshot, []),
+      when,
+    ).suggestions[0].repeat,
+  ).toEqual({ status: "need_local_date" });
+  snapshot.expenses.push({
+    ...base,
+    id: "c",
+    date: "2026-12-02",
+    amount: "-51",
+    time: undefined,
+  });
+  for (const repeat of ["last", "usual", "yesterday"]) {
+    const result = lookup({ ...hint, repeat }).suggestions[0].repeat;
+    expect(result).toMatchObject({
+      status: "ambiguous",
+      choices: [{ amount: "-42" }, { amount: "-51" }],
+    });
+    expect(result).not.toHaveProperty("entry");
+  }
+  expect(
+    lookup({ ...hint, repeat: "usual", amount: "-56" }).suggestions[0].repeat,
+  ).toMatchObject({ status: "match", entry: { amount: "-56" } });
+  snapshot.receipts.push({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    type: "receipt",
+    id: "parent",
+    date: "2026-12-03",
+    merchant: base.merchant,
+    currency: "SEK",
+    projectId: "home",
+    printedTotal: "-110",
+  });
+  snapshot.receiptPurchaseLines.push({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    type: "receipt-purchase-line",
+    id: "line",
+    receiptId: "parent",
+    description: "拿鐵",
+    lineTotal: "-42",
+    categoryId: base.categoryId,
+    projectId: "home",
+  });
+  const receipt = getEntryContext(
+    { items: [{ ...hint, repeat: "last" }], date: "2026-12-04" },
+    overlayInboxOnSnapshot(snapshot, []),
+    when,
+  ).suggestions[0].repeat;
+  expect(receipt).toEqual({
+    status: "check_receipt",
+    sourceDate: "2026-12-03",
+  });
+});
+
 test("tool metadata can supply a local date without passing location to the ledger or model", async () => {
   const cookie = await seedSession("alice@example.test", "rt-alice");
   const key = (await (await req("/api/mcp/key", {
@@ -907,11 +1062,15 @@ test("a repeat purchase needs one lookup and one write, and a retry is safe", as
     headers: { Origin: frontendOrigin, Cookie: cookie },
   })).json<{ apiKey: string }>()).apiKey;
   const snapshot = makeSnapshot("Alice", "home", "SEK");
-  const earlier = { ...snapshot.expenses[0], merchant: "Hemköp" };
+  const earlier = {
+    ...snapshot.expenses[0],
+    date: "2020-12-01",
+    merchant: "Hemköp",
+  };
   snapshot.expenses = [earlier, {
     ...earlier,
     id: "prior",
-    date: "2026-12-03",
+    date: "2020-12-03",
     amount: "-47.6",
   }];
   const fetcher = makeDriveFetcher({ "rt-alice": { snapshot } });
@@ -927,7 +1086,10 @@ test("a repeat purchase needs one lookup and one write, and a retry is safe", as
   }
   // The host interprets "Hemköp 89,50" in a bookkeeping conversation.
   const item = { merchant: "Hemköp", amount: "-89.5" };
-  const request = { items: [item], timeZone: "Europe/Stockholm" };
+  const request = {
+    items: [item],
+    timeZone: "Europe/Stockholm",
+  };
   const result = await call<ReturnType<typeof getEntryContext>>(
     "get_entry_context",
     request,
@@ -977,6 +1139,40 @@ test("a repeat purchase needs one lookup and one write, and a retry is safe", as
     status: "already_queued",
   });
   expect(await mcpStore.listInbox("alice@example.test", 100)).toHaveLength(1);
+
+  // "Same Hemköp as last time" can reference the pending entry, without
+  // asking for its price, searching the whole ledger or copying its date.
+  const day = new Date(result.defaultDate + "T00:00:00Z");
+  day.setUTCDate(day.getUTCDate() + 1);
+  const tomorrow = day.toISOString().slice(0, 10);
+  const next = await call<ReturnType<typeof getEntryContext>>(
+    "get_entry_context",
+    {
+      date: tomorrow,
+      items: [{ merchant: "Hemköp", repeat: "last" }],
+    },
+  );
+  const repeat = next.suggestions[0].repeat;
+  expect(repeat).toMatchObject({
+    status: "match",
+    sourceDate: result.defaultDate,
+    pending: true,
+    entry: { amount: "-89.5" },
+  });
+  if (repeat?.status !== "match") throw new Error("Missing match");
+  const repeated = await call<{ entry: unknown }>("add_expense", {
+    ...repeat.entry,
+    date: next.defaultDate,
+    idempotencyKey: "request-48",
+  });
+  expect(repeated.entry).toMatchObject({
+    ...item,
+    date: tomorrow,
+    projectId: "home",
+    categoryId: "cat-groceries",
+    currency: "SEK",
+  });
+  expect(await mcpStore.listInbox("alice@example.test", 100)).toHaveLength(2);
 });
 
 test("multi-user isolation, read-after-write overlay, receipt normalization, idempotency, and PWA inbox ack", async () => {

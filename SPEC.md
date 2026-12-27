@@ -833,7 +833,14 @@ and multi-device synchronization according to the agreed sync design.
   take precedence. Amounts, old notes and exact branches are never defaults.
   A single spoken clue can match a shop or an item. Two consistent visits
   can also suggest a category for a familiar item at a new shop in the same
-  project. A client-supplied time-zone hint enables separate local calendar
+  project. At mixed shops, two or more standalone purchases with the
+  same signed amount and consistent category, project and currency can help
+  distinguish a recurring purchase. A price alone does not identify a shop.
+  Only explicit repeat requests can return a prior price and short item
+  label. The assistant uses the new date and any supplied changes. Untimed
+  same-day purchases require disambiguation when their details differ.
+  Receipt lines are never treated as complete standalone purchases.
+  A client-supplied time-zone hint enables separate local calendar
   and bookkeeping dates, including before the day boundary. The hint is
   optional, is never persisted, and does not override an explicit zone or
   date. Only the existing write tools can queue an entry.

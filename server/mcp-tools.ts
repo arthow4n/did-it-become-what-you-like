@@ -974,7 +974,7 @@ export async function executeMcpTool(
       expenseDayBoundary: snapshot.settings.expenseDayBoundary,
       // Older clients may have cached the previous tool catalog.
       entryGuidance:
-        "For short requests, use get_entry_context if available, or query_expenses for a similar merchant or item. Use defaultDate for an undated purchase, localDate for calendar references, the sole active project, its currency and consistent categories unless context overrides. An amount alone is OK for an explicit purchase. Leave unknown shop and description empty, use Uncategorized if needed. Never copy a price or old notes.",
+        "For short requests, use get_entry_context if available, or query_expenses for a similar merchant or item. Use defaultDate for an undated purchase, localDate for calendar references, the sole active project, its currency and consistent categories unless context overrides. An amount alone is OK for an explicit purchase. Leave unknown shop and description empty, use Uncategorized if needed. Only reuse a price for an explicit repeat with a clear match. Never copy old notes.",
     });
   }
 

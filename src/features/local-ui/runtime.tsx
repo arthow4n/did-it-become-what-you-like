@@ -186,7 +186,11 @@ export function LocalUiRuntime(
     | { readonly kind: "expenses-add" }
     | null
   >(null);
-  const activePath = path === "/add"
+  const freshDevice = state?.projects.length === 0;
+  const activePath = freshDevice &&
+      (path === "/expenses" || path === "/add" || path === "/expense/new")
+    ? "/first-use"
+    : path === "/add"
     ? "/expense/new"
     : (path || (state?.projects.length ? "/expenses" : "/first-use"));
   const activePathRef = useRef<string>(activePath);
@@ -327,6 +331,7 @@ export function LocalUiRuntime(
   }, [sendShell]);
   useEffect(() => {
     setDirtyDiscardDisabled(false);
+    if (path !== "/projects") setProjectEditorOpen(false);
   }, [path]);
   useEffect(() => {
     previousNavigationRef.current = scrollToTopOnNavigationChange(
@@ -412,7 +417,8 @@ export function LocalUiRuntime(
       source.startsWith("/receipt/");
     const returning = (editing &&
       (nextPath === "/expenses" || nextPath === current.returnTo)) ||
-      (source.startsWith("/settings/") && current.previousPath === nextPath);
+      (source.startsWith("/settings/") && current.previousPath === nextPath) ||
+      (source === "/projects" && nextPath === "/first-use");
     // Finishing an edit must not put a stale editor one Back away. Only
     // traverse a known parent, including after reload of a saved draft.
     if (returning && current.previousPath === nextPath && current.index > 0) {
@@ -434,7 +440,9 @@ export function LocalUiRuntime(
     if (globalThis.location.hash !== hash) {
       const replace = returning ||
         (editing && nextPath.startsWith("/receipt/")) ||
-        (current.path === "/first-use" && nextPath === "/expenses");
+        (current.path === "/first-use" && nextPath === "/expenses") ||
+        (source === "/projects" && current.previousPath === "/first-use" &&
+          nextPath === "/expenses");
       const nextEntry: LocalUiHistoryEntry = {
         path: nextPath,
         previousPath: replace ? current.previousPath : source,
@@ -832,13 +840,16 @@ export function LocalUiRuntime(
   };
   return (
     <AppFrame
-      navigation={
+      navigation={(!freshDevice ||
+        !(contentPath === "/first-use" || contentPath === "/projects" ||
+          contentPath === "/settings/sync" ||
+          contentPath === "/settings/import-export")) && (
         <DefaultNavigation
           selected={selectedNavigation}
           unread={aiUnread}
           onSelect={selectNavigation}
         />
-      }
+      )}
     >
       <PwaRuntime
         usefulActionVersion={usefulActionVersion}
@@ -852,6 +863,14 @@ export function LocalUiRuntime(
             // Connections have shortcuts in addition to the Settings list.
             const previous = currentHistoryRef.current?.previousPath;
             if (nextPath === "/settings") {
+              if (
+                portabilityScreen === "privacy" &&
+                previous === "/settings/about"
+              ) return navigate(previous);
+              if (
+                portabilityScreen === "import-export" &&
+                previous === "/settings/privacy"
+              ) return navigate(previous);
               if (portabilityScreen === "mcp" && previous === "/inbox") {
                 return navigate(previous);
               }
@@ -1146,16 +1165,29 @@ export function LocalUiRuntime(
                 projectEditorOpen={projectEditorOpen}
                 categoryEditorOpen={categoryEditorOpen}
                 onStateChange={setState}
-                onNavigate={requestNavigation}
+                onNavigate={(target) =>
+                  requestNavigation(
+                    projectEditorOpen && freshDevice && target === "/projects"
+                      ? "/first-use"
+                      : target,
+                  )}
                 onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
                 discardRequest={discardRequest}
                 onDirtyDiscarded={() =>
-                  finishDirtyNavigation(contentPath as LocalUiPath)}
-                onCompleteProject={() => {
+                  finishDirtyNavigation(
+                    projectEditorOpen && freshDevice
+                      ? "/first-use"
+                      : contentPath as LocalUiPath,
+                  )}
+                onCompleteProject={(outcome) => {
                   if (projectEditorOpen) {
                     setProjectEditorOpen(false);
                     setDirtyPath(null);
-                    navigate("/expenses");
+                    navigate(
+                      outcome === "cancelled" && freshDevice
+                        ? "/first-use"
+                        : "/expenses",
+                    );
                   }
                 }}
                 onCompleteCategory={() => {

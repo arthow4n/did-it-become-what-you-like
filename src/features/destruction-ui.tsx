@@ -57,7 +57,15 @@ export type DeleteEverywhereView = {
   readonly revoking: boolean;
 };
 
+export type ReceiptKeyStatus = "Saved" | "Not saved" | "Unavailable";
+export type ReceiptKeyStatuses = {
+  gemini: ReceiptKeyStatus;
+  openrouter: ReceiptKeyStatus;
+};
+
 export type DataPrivacyScreenProps = {
+  readonly receiptKeys?: ReceiptKeyStatuses;
+  readonly onBackup?: () => void;
   readonly connected: boolean;
   readonly localErase: LocalEraseView;
   readonly deleteEverywhere: DeleteEverywhereView;
@@ -163,6 +171,8 @@ function DeviceAcknowledgements({
 
 export function DataPrivacyScreen({
   connected,
+  receiptKeys,
+  onBackup,
   localErase,
   deleteEverywhere,
   devices,
@@ -214,47 +224,51 @@ export function DataPrivacyScreen({
             />
           }
         />
-        <DefinitionList
-          items={[
-            {
-              term: "Receipt images",
-              description:
-                "Dibwyl sends scans to your AI provider and doesn’t save the images.",
-            },
-            {
-              term: "Gemini API key",
-              description: "Saved in this browser",
-            },
-            {
-              term: "OpenRouter API key",
-              description: "Saved in this browser",
-            },
-          ]}
-        />
-
-        <Stack gap={3}>
-          <Heading level={2} size="sm">Data actions</Heading>
-          {connected
-            ? <Text>Disconnecting keeps your data here and on Drive.</Text>
-            : null}
-          <Button
-            variant="secondary"
-            isDisabled={!connected}
-            onPress={onDisconnect}
-          >
-            Disconnect this device
-          </Button>
-          {!connected
-            ? (
-              <Text tone="secondary">
-                Already disconnected.
-              </Text>
-            )
-            : null}
-
+        <Stack gap={2}>
+          <Heading level={2} size="sm">This browser</Heading>
+          <Text tone="secondary">
+            {connected
+              ? "Disconnecting keeps your data here and on Drive."
+              : "Expenses are stored here. Google Drive is disconnected."}
+          </Text>
+          {onBackup && (
+            <Button variant="secondary" onPress={onBackup}>
+              Back up or restore data
+            </Button>
+          )}
+          {connected && (
+            <Button variant="quiet" onPress={onDisconnect}>
+              Disconnect this device
+            </Button>
+          )}
+        </Stack>
+        <Stack gap={2}>
+          <Heading level={2} size="sm">Receipt scanning</Heading>
+          <Text tone="secondary">
+            Scans go to your selected AI provider. Dibwyl keeps keys in this
+            browser and doesn’t store the images.
+          </Text>
+          <DefinitionList
+            items={[
+              {
+                term: "Gemini API key",
+                description: receiptKeys?.gemini ?? "Checking…",
+              },
+              {
+                term: "OpenRouter API key",
+                description: receiptKeys?.openrouter ?? "Checking…",
+              },
+            ]}
+          />
+        </Stack>
+        <Stack gap={2}>
+          <Heading level={2} size="sm">Remove data</Heading>
+          <Text tone="secondary">
+            Deleting this browser’s copy removes unsynced changes and drafts.
+          </Text>
           <AdaptiveDialog
             trigger={
-              <Button variant="danger" onPress={onOpenLocalErase}>
+              <Button variant="secondary" onPress={onOpenLocalErase}>
                 Delete data in this browser
               </Button>
             }
@@ -268,8 +282,9 @@ export function DataPrivacyScreen({
             {(close) => (
               <Stack gap={4}>
                 <InlineNotice tone="danger" title="This browser only">
-                  This disconnects Drive and deletes local data. Drive and other
-                  devices keep their copies.
+                  You’ll lose unsynced changes and drafts. This disconnects
+                  Drive and deletes local data. Drive and other devices keep
+                  their copies.
                 </InlineNotice>
                 <Checkbox
                   isSelected={localErase.removeReceiptAiKeys}
@@ -332,14 +347,15 @@ export function DataPrivacyScreen({
 
         <Stack gap={3} className="destruction-ui-everywhere">
           <Heading level={2} size="sm">Delete everywhere</Heading>
-          <Text>
-            Deletes your data and history from Drive and clears this browser.
-            Other devices keep their copies until they reconnect.
+          <Text tone="secondary">
+            {connected
+              ? "Deletes your data and history from Drive and clears this browser. Other devices keep their copies until they reconnect."
+              : "Connect Google Drive to review deletion on all devices."}
           </Text>
           <AdaptiveDialog
             trigger={
               <Button
-                variant="danger"
+                variant="secondary"
                 isDisabled={!connected && deleteEverywhere.phase === "idle"}
                 onPress={onOpenDeleteEverywhere}
               >

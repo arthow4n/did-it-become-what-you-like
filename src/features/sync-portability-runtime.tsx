@@ -74,7 +74,11 @@ import {
   type SafetyExportStatus,
 } from "./conflict-import-ui/index.ts";
 import { SyncStatusProvider } from "./sync-ui/index.ts";
-import { type DestructionDeviceView } from "./destruction-ui.tsx";
+import {
+  type DestructionDeviceView,
+  type ReceiptKeyStatus,
+  type ReceiptKeyStatuses,
+} from "./destruction-ui.tsx";
 
 import type { SyncPortabilityScreen } from "./sync-runtime/index.ts";
 export type { SyncPortabilityScreen };
@@ -923,6 +927,26 @@ export function SyncPortabilityRuntime({
     storage,
   ]);
 
+  const [receiptKeys, setReceiptKeys] = useState<ReceiptKeyStatuses>();
+  useEffect(() => {
+    if (screen !== "privacy") return;
+    let active = true;
+    const status = (
+      name: "gemini-api-key" | "openrouter-api-key",
+    ): Promise<ReceiptKeyStatus> =>
+      secretStorage.get(name).then(
+        (key) => key === undefined ? "Not saved" as const : "Saved" as const,
+        () => "Unavailable" as const,
+      );
+    void Promise.all([status("gemini-api-key"), status("openrouter-api-key")])
+      .then(([gemini, openrouter]) => {
+        if (active) setReceiptKeys({ gemini, openrouter });
+      });
+    return () => {
+      active = false;
+      setReceiptKeys(undefined);
+    };
+  }, [screen, secretStorage]);
   const localEraseView = localEraseViewFromSnapshot(localEraseSnapshot);
   const deleteEverywhereView = deleteEverywhereSnapshot.matches("idle") &&
       deleteEverywhereRecovery !== undefined
@@ -1509,6 +1533,7 @@ export function SyncPortabilityRuntime({
       setReplacementConfirmation={setReplacementConfirmation}
       closeImportExport={closeImportExport}
       restartImport={restartImport}
+      receiptKeys={receiptKeys}
       localEraseView={localEraseView}
       deleteEverywhereView={deleteEverywhereView}
       deleteEverywhereRevoking={deleteEverywhereRevoking}

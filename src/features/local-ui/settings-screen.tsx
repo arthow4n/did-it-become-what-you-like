@@ -1,12 +1,20 @@
 import {
-  Button,
+  ArrowDownUp,
+  Clock3,
+  Cloud,
+  Info,
+  ReceiptText,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import {
   ContentContainer,
-  List,
-  ListRow,
+  Heading,
   PageHeader,
   Stack,
-  Text,
 } from "../../design-system/index.ts";
+import { NavigationRow } from "./navigation-row.tsx";
+
 export function SettingsScreen(
   {
     expenseDayBoundary,
@@ -34,85 +42,75 @@ export function SettingsScreen(
     onAbout?: () => void;
   },
 ) {
-  const rows = [
+  const sections = [
     {
-      label: "Google Drive and sync",
-      summary: syncSummary,
-      available: Boolean(onSync),
+      title: "Connections",
+      rows: [
+        {
+          title: "Google Drive and sync",
+          icon: Cloud,
+          summary: syncSummary,
+          onOpen: onSync,
+        },
+        {
+          title: "AI assistant (MCP)",
+          icon: Sparkles,
+          summary: mcpSummary,
+          onOpen: onMcp,
+        },
+        {
+          title: "Receipt scanning",
+          icon: ReceiptText,
+          summary: receiptSummary,
+          onOpen: onReceipt,
+        },
+      ],
     },
     {
-      label: "AI assistant (MCP)",
-      summary: mcpSummary,
-      available: Boolean(onMcp),
-    },
-    {
-      label: "Receipt scanning",
-      summary: receiptSummary,
-      available: Boolean(onReceipt),
-    },
-    {
-      label: "Preferences",
-      summary: `Expense day starts at ${expenseDayBoundary}`,
-      available: Boolean(onPreferences),
-    },
-    {
-      label: "Import and export",
-      summary: undefined,
-      available: Boolean(onImport),
-    },
-    {
-      label: "Data and privacy",
-      summary: undefined,
-      available: Boolean(onPrivacy),
-    },
-    {
-      label: "About",
-      summary: undefined,
-      available: Boolean(onAbout),
+      title: "App and data",
+      rows: [
+        {
+          title: "Preferences",
+          icon: Clock3,
+          summary: `Expense day starts at ${expenseDayBoundary}`,
+          onOpen: onPreferences,
+        },
+        {
+          title: "Import and export",
+          icon: ArrowDownUp,
+          summary: "Back up or restore all projects",
+          onOpen: onImport,
+        },
+        { title: "Data and privacy", icon: ShieldCheck, onOpen: onPrivacy },
+        {
+          title: "About",
+          icon: Info,
+          summary: "Updates and installation",
+          onOpen: onAbout,
+        },
+      ],
     },
   ];
   return (
     <ContentContainer size="readable">
       <Stack gap={5}>
         <PageHeader title="Settings" headingLevel={1} />
-        <List label="Settings">
-          {rows.map((row) => (
-            <ListRow
-              key={row.label}
-              trailing={
-                <Button
-                  variant="quiet"
-                  isDisabled={!row.available}
-                  aria-label={"Open " + row.label}
-                  onPress={row.label === "Receipt scanning"
-                    ? onReceipt
-                    : row.label === "Google Drive and sync"
-                    ? onSync
-                    : row.label === "AI assistant (MCP)"
-                    ? onMcp
-                    : row.label === "Import and export"
-                    ? onImport
-                    : row.label === "Data and privacy"
-                    ? onPrivacy
-                    : row.label === "Preferences"
-                    ? onPreferences
-                    : row.label === "About"
-                    ? onAbout
-                    : undefined}
-                >
-                  Open
-                </Button>
-              }
-            >
-              <Stack gap={1}>
-                <strong>{row.label}</strong>
-                {row.summary
-                  ? <Text tone="secondary">{row.summary}</Text>
-                  : null}
-              </Stack>
-            </ListRow>
-          ))}
-        </List>
+        {sections.map(({ title, rows }) => (
+          <section key={title}>
+            <Stack gap={2}>
+              <Heading level={2} size="sm">{title}</Heading>
+              <div className="local-ui-navigation-group">
+                {rows.map((row) => (
+                  <NavigationRow
+                    key={row.title}
+                    label={`Open ${row.title}`}
+                    {...row}
+                  />
+                ))}
+              </div>
+            </Stack>
+          </section>
+        ))}
       </Stack>
     </ContentContainer>
   );

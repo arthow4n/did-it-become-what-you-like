@@ -34,7 +34,7 @@ export type OrganizeScreenProps = {
   onDirtyChange?: (dirty: boolean) => void;
   discardRequest?: number;
   onDirtyDiscarded?: () => void;
-  onCompleteProject?: () => void;
+  onCompleteProject?: (outcome: "saved" | "cancelled") => void;
   onCompleteCategory?: () => void;
   // Legacy / fallback props
   onProjects?: () => void;

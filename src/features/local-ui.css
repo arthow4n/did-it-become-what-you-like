@@ -151,14 +151,86 @@
     scroll-margin-block-start: var(--space-4);
   }
 
+  .ds-app-frame:not(:has(.ds-app-frame__navigation)) .ds-app-frame__main {
+    padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
+  }
+
   .local-ui-first-use {
-    min-height: calc(100dvh - var(--space-7));
+    min-height: calc(100dvh - var(--space-4) * 2);
     justify-content: center;
   }
 
-  .local-ui-first-use .ds-action-card {
+  .local-ui-welcome-logo {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-bottom: var(--space-3);
+  }
+
+  .local-ui-welcome-logo img {
+    border-radius: var(--radius-card);
+  }
+
+  .local-ui-navigation-group {
+    border-radius: var(--radius-card);
+    background: var(--color-surface-1);
+  }
+
+  .local-ui-navigation-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
     width: 100%;
+    min-height: var(--control-height);
+    padding: var(--space-3) var(--space-4);
+    gap: var(--space-3);
+    color: var(--color-text-primary);
+    background: none;
+    border: 0;
+    font: inherit;
     text-align: start;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .local-ui-navigation-row:first-child {
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+  }
+
+  .local-ui-navigation-row:last-child {
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
+  }
+
+  .local-ui-navigation-row + .local-ui-navigation-row {
+    border-top: 1px solid var(--color-border-subtle);
+  }
+
+  .local-ui-navigation-row > svg:first-child {
+    color: var(--color-accent);
+  }
+
+  .local-ui-navigation-row > span {
+    display: grid;
+    gap: var(--space-1);
+    line-height: var(--line-height-tight);
+  }
+
+  .local-ui-navigation-row > span > span,
+  .local-ui-navigation-row > svg:last-child {
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-label);
+  }
+
+  .local-ui-navigation-row:active,
+  .local-ui-navigation-row:focus-visible {
+    background: var(--color-surface-2);
+  }
+
+  .local-ui-navigation-row:disabled {
+    opacity: 0.6;
+    cursor: default;
   }
 
   .local-ui-screen-reader-heading {
@@ -716,11 +788,6 @@
       line-height: var(--line-height-tight);
       padding-inline: var(--space-1);
     }
-    .local-ui-first-use {
-      min-height: calc(100dvh - var(--space-6));
-      padding-block: var(--space-8);
-    }
-
     .local-ui-overlay {
       padding: 0;
       align-items: end;

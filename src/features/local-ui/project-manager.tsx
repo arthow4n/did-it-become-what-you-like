@@ -333,7 +333,7 @@ export function ProjectManager({
   onEditorOpenChange?: (open: boolean) => void;
   discardRequest?: number;
   onDirtyDiscarded?: () => void;
-  onComplete?: () => void;
+  onComplete?: (outcome: "saved" | "cancelled") => void;
 }) {
   const machine = useMemo(() => createProjectOrganizationMachine(service), [
     service,
@@ -436,7 +436,7 @@ export function ProjectManager({
     }
     setSaveTarget(null);
     setEditor(null);
-    onComplete?.();
+    onComplete?.("saved");
   }, [currency, name, onComplete, saveTarget, send, snapshot]);
   useEffect(() => {
     if (
@@ -447,7 +447,7 @@ export function ProjectManager({
     ) {
       isSubmittingRef.current = false;
       setEditor(null);
-      onComplete?.();
+      onComplete?.("saved");
     }
   }, [editor, onComplete, snapshot]);
   const dirty = editor !== null && (
@@ -548,7 +548,7 @@ export function ProjectManager({
       isSubmittingRef.current = false;
       setEditor(null);
       setSaveTarget(null);
-      onComplete?.();
+      onComplete?.("cancelled");
     };
     return (
       <ContentContainer size="form">

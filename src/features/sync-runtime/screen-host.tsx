@@ -87,6 +87,7 @@ export type SyncPortabilityScreenHostProps = {
   ) => void;
   readonly closeImportExport: () => void;
   readonly restartImport: () => void;
+  readonly receiptKeys: ComponentProps<typeof DataPrivacyScreen>["receiptKeys"];
   readonly localEraseView: ComponentProps<
     typeof DataPrivacyScreen
   >["localErase"];
@@ -147,6 +148,7 @@ export function SyncPortabilityScreenHost({
   closeImportExport,
   restartImport,
   localEraseView,
+  receiptKeys,
   deleteEverywhereView,
   deleteEverywhereRevoking,
   deleteEverywhereRevocationError,
@@ -295,6 +297,10 @@ export function SyncPortabilityScreenHost({
       <DataPrivacyScreen
         connected={syncView.mode === "configured"}
         localErase={localEraseView}
+        receiptKeys={receiptKeys}
+        onBackup={localEraseView.phase === "partial"
+          ? undefined
+          : () => onNavigate("/settings/import-export")}
         deleteEverywhere={{
           ...deleteEverywhereView,
           revoking: deleteEverywhereRevoking,

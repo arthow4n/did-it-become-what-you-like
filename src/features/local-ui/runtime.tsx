@@ -152,7 +152,9 @@ export function LocalUiRuntime(
   const [path, setPath] = useState(initialPath);
   const [projectEditorOpen, setProjectEditorOpen] = useState(false);
   const [categoryEditorOpen, setCategoryEditorOpen] = useState(false);
-  const [appNotice, setAppNotice] = useState<string | null>(null);
+  const [appNotice, showNotice] = useState<
+    { message: string; tone: "positive" | "danger" } | null
+  >(null);
   // Keep the browse context while a child editor or a different tab is open.
   // Search text stays in memory. Persisting it in the URL leaks merchant names.
   const expenseView = useRef<ExpenseView | undefined>(undefined);
@@ -194,6 +196,19 @@ export function LocalUiRuntime(
     ? "/expense/new"
     : (path || (state?.projects.length ? "/expenses" : "/first-use"));
   const activePathRef = useRef<string>(activePath);
+  const setAppNotice = useCallback(
+    (message: string | null, problem?: "inbox-error" | "error") => {
+      // On the inbox the failure already appears next to its retry action.
+      showNotice(
+        !message ||
+          (problem === "inbox-error" && activePathRef.current === "/inbox")
+          ? null
+          : { message, tone: problem ? "danger" : "positive" },
+      );
+    },
+    [],
+  );
+  const dismissNotice = useCallback(() => showNotice(null), []);
   activePathRef.current = activePath;
   const currentRouteDirty = dirtyPath !== null && dirtyPath === activePath;
   const dirtyNavigationRef = useRef(false);
@@ -260,6 +275,7 @@ export function LocalUiRuntime(
       if (active) {
         setAppNotice(
           "Scan settings could not be opened.",
+          "error",
         );
       }
     });
@@ -654,6 +670,7 @@ export function LocalUiRuntime(
     } catch {
       setAppNotice(
         "Scan settings could not be saved.",
+        "error",
       );
     }
   };
@@ -663,7 +680,7 @@ export function LocalUiRuntime(
       sendShell({ type: "shell.network.online" });
       setAppNotice("Back online.");
     } else {
-      setAppNotice("Still offline.");
+      setAppNotice("Still offline.", "error");
     }
   }, [sendShell]);
   const selectedExpenseId = path.startsWith("/expense/edit/")
@@ -1243,7 +1260,11 @@ export function LocalUiRuntime(
             : <FoundationExpensesPlaceholder />}
         </SyncPortabilityRuntime>
         {appNotice
-          ? <Toast onDismiss={() => setAppNotice(null)}>{appNotice}</Toast>
+          ? (
+            <Toast tone={appNotice.tone} onDismiss={dismissNotice}>
+              {appNotice.message}
+            </Toast>
+          )
           : null}
         <DirtyExitGuard
           isOpen={dirtyExitOpen}

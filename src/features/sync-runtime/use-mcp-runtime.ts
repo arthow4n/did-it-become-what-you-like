@@ -26,6 +26,11 @@ import type { ProjectCategoryState } from "../../domain/organization.ts";
 import type { McpSettingsScreen } from "../mcp-ui/index.ts";
 import type { AiActivityStatus } from "../sync-ui/index.ts";
 
+export type SyncNotice = (
+  message: string,
+  problem?: "error" | "inbox-error",
+) => void;
+
 export type UseMcpRuntimeInput = {
   readonly repository: LocalRepository;
   readonly driveAdapter: DriveAdapter | null;
@@ -41,7 +46,7 @@ export type UseMcpRuntimeInput = {
   readonly onSyncCompleted?: () => void;
   readonly onRequestFollowUpSync: () => void;
   readonly onSyncNow: () => void;
-  readonly onNotice: (message: string) => void;
+  readonly onNotice: SyncNotice;
   readonly onMcpSummary?: (summary: string) => void;
   readonly onUnreadChange?: (count: number) => void;
   readonly ledger?: ProjectCategoryState;
@@ -87,6 +92,10 @@ export function useMcpRuntime({
     ledger,
   ]);
   const [checking, setChecking] = useState(false);
+  const [chatUpdate, setChatUpdate] = useState<
+    AiActivityStatus["chatUpdate"]
+  >();
+  const retryPublishRef = useRef(false);
   const [checkedAt, setCheckedAt] = useState<Date>();
   const [inboxError, setInboxError] = useState<string>();
   const [inboxConfigured, setInboxConfigured] = useState<boolean>();
@@ -270,7 +279,7 @@ export function useMcpRuntime({
       void markMcpActivityRead(repository, opIds)
         .then((nextLog) => setActivityEntries(nextLog.entries))
         .catch(() => {
-          onNotice("Could not update AI activity status.");
+          onNotice("Could not update AI activity status.", "error");
         });
     },
     [onNotice, repository],
@@ -293,16 +302,21 @@ export function useMcpRuntime({
       }
       reconcilingRef.current = true;
       setChecking(true);
+      // A completed Drive upload can still be followed by a failed ChatGPT
+      // projection. An empty inbox alone cannot clear that failure.
+      const justCheck = inboxOnly && !retryPublishRef.current;
       try {
         const result = await reconcileMcpInboxOnSync({
           local: repository,
           drive: driveAdapter,
           mcpClient,
           ackedLocally: ackedLocallyRef.current,
-          inboxOnly,
+          inboxOnly: justCheck,
           operationOptions: { origin: "sync" },
         });
         if (!mountedRef.current) return;
+        retryPublishRef.current = false;
+        setChatUpdate(result.snapshotPublished ? "published" : undefined);
         setInboxConfigured(result.hasMcpKey);
         setInboxError(result.ackError);
         setCheckedAt(new Date());
@@ -317,9 +331,12 @@ export function useMcpRuntime({
           );
         }
         if (result.skippedWarnings.length > 0) {
-          onNoticeRef.current(result.skippedWarnings[0]!);
+          onNoticeRef.current(result.skippedWarnings[0]!, "error");
         } else if (result.ackError) {
-          onNoticeRef.current(`AI inbox warning: ${result.ackError}`);
+          onNoticeRef.current(
+            `AI inbox warning: ${result.ackError}`,
+            "inbox-error",
+          );
         }
         if (result.shouldFollowUpSync) {
           onRequestFollowUpSyncRef.current();
@@ -329,13 +346,20 @@ export function useMcpRuntime({
         const message = err instanceof Error
           ? err.message
           : "Could not reconcile AI inbox.";
+        if (!justCheck) {
+          retryPublishRef.current = true;
+          setChatUpdate("failed");
+        }
         setInboxError(message);
         if (isMcpScreenRef.current) {
           setError(message);
         } else if (
           surfaceErrorNotice && globalThis.navigator?.onLine !== false
         ) {
-          onNoticeRef.current(`AI inbox sync failed: ${message}`);
+          onNoticeRef.current(
+            `AI inbox sync failed: ${message}`,
+            "inbox-error",
+          );
         }
       } finally {
         reconcilingRef.current = false;
@@ -440,6 +464,8 @@ export function useMcpRuntime({
   const aiActivity = useMemo<AiActivityStatus>(
     () => ({
       entries: activityEntries,
+      onSyncNow,
+      chatUpdate,
       unreadEntries,
       onCheck: persistedDriveReady && driveAuthorized && mcpClient &&
           !awaitingFirstPull
@@ -453,6 +479,8 @@ export function useMcpRuntime({
     }),
     [
       handleMarkRead,
+      onSyncNow,
+      chatUpdate,
       unreadEntries,
       activityEntries,
       checking,

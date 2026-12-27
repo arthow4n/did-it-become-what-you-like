@@ -21,7 +21,12 @@ import {
   Stack,
   Text,
 } from "../../design-system/index.ts";
-import { useAiActivityStatus } from "../sync-ui/sync-status-context.tsx";
+import {
+  type AiActivityStatus,
+  useAiActivityStatus,
+  useSyncStatus,
+} from "../sync-ui/sync-status-context.tsx";
+import { canSyncNow, syncStatusCopy } from "../sync-ui/sync-status.ts";
 import "./mcp-ui.css";
 
 function entryTitle(entry: McpActivityEntry) {
@@ -179,6 +184,69 @@ export function AiActivityBanner(props: AiActivityBannerProps) {
   );
 }
 
+function InboxToolbar(
+  { activity, offline }: { activity: AiActivityStatus; offline: boolean },
+) {
+  const sync = useSyncStatus();
+  const view = sync?.view.mode === "configured" ? sync.view : undefined;
+  const queued = view?.localChangesQueued ||
+    (view?.pendingChangeCount ?? 0) > 0;
+  const syncing = view?.sync === "syncing" || view?.sync === "recovering";
+  const busy = activity.checking || syncing;
+  const disconnected = offline || view?.network === "offline";
+  const needsAttention = view && !syncing && !disconnected &&
+    (!canSyncNow(view) || view.sync === "conflict");
+  const push = Boolean(activity.onSyncNow && queued);
+  const retry = activity.chatUpdate === "failed";
+  const checkedAt = activity.checkedAt?.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const label = disconnected
+    ? queued ? "Offline · saved here" : "Offline · saved entries"
+    : needsAttention
+    ? syncStatusCopy(view).label
+    : syncing
+    ? "Syncing with Drive…"
+    : activity.checking
+    ? "Checking inbox…"
+    : push
+    ? "Saved here. Sync to update ChatGPT."
+    : retry
+    ? "ChatGPT may be out of date."
+    : checkedAt
+    ? activity.chatUpdate === "published"
+      ? `ChatGPT updated at ${checkedAt}`
+      : `Checked at ${checkedAt}`
+    : "ChatGPT and other assistants";
+  return (
+    <div className="mcp-ui-toolbar mcp-ui-sync">
+      <div role="status">
+        <Text tone="secondary" size="label">{label}</Text>
+      </div>
+      <Button
+        variant={push || retry ? "primary" : "secondary"}
+        isDisabled={disconnected || busy}
+        pending={busy}
+        onPress={needsAttention
+          ? sync?.onOpenSync
+          : push
+          ? activity.onSyncNow
+          : activity.onCheck}
+      >
+        <RefreshCw aria-hidden="true" size={16} />
+        {needsAttention
+          ? "Sync details"
+          : push
+          ? "Sync now"
+          : retry
+          ? "Retry update"
+          : "Check inbox"}
+      </Button>
+    </div>
+  );
+}
+
 export function AiInboxScreen(
   props: ReviewActions & ActivityIds & {
     onSettings: () => void;
@@ -189,10 +257,6 @@ export function AiInboxScreen(
   const entries = activity?.entries ?? [];
   const unread = activity?.unreadEntries ?? [];
   const needsSetup = !activity?.onCheck || activity.configured === false;
-  const checkedAt = activity?.checkedAt?.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
   return (
     <ContentContainer size="readable">
       <Stack gap={3}>
@@ -227,31 +291,14 @@ export function AiInboxScreen(
                 : "Connect ChatGPT or another assistant. Purchases you log there will appear here."}
             </InlineNotice>
           )
-          : (
-            <div className="mcp-ui-toolbar">
-              <div role="status">
-                <Text tone="secondary" size="caption">
-                  {props.offline
-                    ? "Offline · saved entries"
-                    : activity.checking
-                    ? "Checking inbox…"
-                    : checkedAt
-                    ? `Checked at ${checkedAt}`
-                    : "ChatGPT and other assistants"}
-                </Text>
-              </div>
-              <Button
-                variant="secondary"
-                isDisabled={props.offline || activity.checking}
-                pending={activity.checking}
-                onPress={activity.onCheck}
-              >
-                <RefreshCw aria-hidden="true" size={16} />Check inbox
-              </Button>
-            </div>
-          )}
+          : <InboxToolbar offline={props.offline} activity={activity} />}
         {activity?.error && !props.offline && (
-          <InlineNotice tone="danger" title="Inbox check failed">
+          <InlineNotice
+            tone="danger"
+            title={activity.chatUpdate === "failed"
+              ? "Chat update failed"
+              : "Inbox check failed"}
+          >
             {activity.error}
           </InlineNotice>
         )}

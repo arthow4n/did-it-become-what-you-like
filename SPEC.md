@@ -870,6 +870,10 @@ and multi-device synchronization according to the agreed sync design.
   Review entries individually or together. The **Expenses** preview opens a
   single new entry directly or takes the owner to the inbox for a batch.
   Check for new entries on return from chat even during the Drive cooldown.
+  Local changes switch the inbox action to **Sync now** so a correction
+  can reach the assistant without waiting for automatic sync. Report a chat
+  update only after the Drive read snapshot is published. If publication
+  fails, retry it even when the inbox contains no new operations.
   The same history remains available in **Settings → AI assistant (MCP)**.
 
 ### Deferred AI Scan Feedback Memory

@@ -124,7 +124,12 @@ export async function installRecoveryDrive(
             uploads.push(-1);
             return file;
           }
-          uploads.push(JSON.parse(request.body).projects.length);
+          const projection = JSON.parse(request.body);
+          if (projection.type === "mcp-read-snapshot") {
+            if (root.failChat) throw Error("Chat update interrupted");
+            root.publishedChat = projection;
+          }
+          uploads.push(projection.projects.length);
           return { ...file, ...request };
         },
       },

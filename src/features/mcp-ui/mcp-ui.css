@@ -64,6 +64,12 @@
   flex-wrap: wrap;
 }
 
+.mcp-ui-sync [role="status"] {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .mcp-ui-toolbar .ds-button,
 .mcp-ui-entry__header .ds-button {
   width: auto;

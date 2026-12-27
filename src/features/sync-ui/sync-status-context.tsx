@@ -14,6 +14,8 @@ import type { SyncConnectionViewModel } from "./types.ts";
 export type AiActivityStatus = {
   readonly entries: readonly McpActivityEntry[];
   readonly onCheck?: () => void;
+  readonly onSyncNow?: () => void;
+  readonly chatUpdate?: "published" | "failed";
   readonly checking: boolean;
   readonly checkedAt?: Date;
   readonly configured?: boolean;

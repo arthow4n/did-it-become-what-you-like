@@ -109,6 +109,7 @@ import {
   runtimeClock,
   saveDestructionSafetyExport,
   settingsSyncSummary,
+  type SyncNotice,
   SyncPortabilityScreenHost,
   syncServerForPreference,
   syncViewFromSnapshot,
@@ -137,7 +138,7 @@ export function SyncPortabilityRuntime({
   readonly repository: LocalRepository;
   readonly screen: SyncPortabilityScreen;
   readonly onNavigate: (path: string) => void;
-  readonly onNotice: (message: string) => void;
+  readonly onNotice: SyncNotice;
   readonly secretStorage: SecretStoragePort;
   readonly onLocalErased?: (scope: "local" | "everywhere") => void;
   readonly onSyncSummary?: (summary: string) => void;
@@ -742,6 +743,7 @@ export function SyncPortabilityRuntime({
       } catch {
         onNotice(
           "Delete Everywhere cancellation could not clear saved progress safely.",
+          "error",
         );
       }
       return;
@@ -753,7 +755,10 @@ export function SyncPortabilityRuntime({
         storage,
       );
     } catch {
-      onNotice("Delete Everywhere progress could not be persisted safely.");
+      onNotice(
+        "Delete Everywhere progress could not be persisted safely.",
+        "error",
+      );
     }
   }, [clock, deleteEverywhereSnapshot, onNotice, storage]);
 
@@ -819,7 +824,7 @@ export function SyncPortabilityRuntime({
     try {
       persistLocalEraseSnapshot(localEraseSnapshot, clock.now, storage);
     } catch {
-      onNotice("Local erase recovery could not be saved safely.");
+      onNotice("Local erase recovery could not be saved safely.", "error");
     }
   }, [clock, localEraseSnapshot, onNotice, storage]);
 
@@ -1095,9 +1100,7 @@ export function SyncPortabilityRuntime({
           : driveAdapter;
       if (adapter === null) {
         if (!silent) {
-          onNotice(
-            "Google Drive sign-in isn’t configured.",
-          );
+          onNotice("Google Drive sign-in isn’t configured.", "error");
         }
         return;
       }
@@ -1131,6 +1134,7 @@ export function SyncPortabilityRuntime({
         if (!silent) {
           onNotice(
             `Google Drive authorization failed: ${detail}. Local data remains available.`,
+            "error",
           );
         }
       });
@@ -1161,7 +1165,7 @@ export function SyncPortabilityRuntime({
         const rawServerUrl = (syncServerUrl || browserConfiguredSyncServerUrl())
           .trim();
         if (!rawServerUrl || rawServerUrl.length === 0) {
-          onNotice("Enter a valid sync server URL.");
+          onNotice("Enter a valid sync server URL.", "error");
           return;
         }
         let serverUrl = rawServerUrl.replace(/\/+$/, "");
@@ -1188,9 +1192,7 @@ export function SyncPortabilityRuntime({
           try {
             target = new URL(`${serverUrl}/auth/google-drive/login`);
           } catch {
-            onNotice(
-              "Enter a valid sync server URL.",
-            );
+            onNotice("Enter a valid sync server URL.", "error");
             return;
           }
           target.searchParams.set("return_to", returnTo);
@@ -1200,6 +1202,7 @@ export function SyncPortabilityRuntime({
           }).catch(() => {
             onNotice(
               "Google Drive sign-in needs browser session storage. Use the same tab to connect.",
+              "error",
             );
           });
         }
@@ -1286,7 +1289,10 @@ export function SyncPortabilityRuntime({
     }).catch(() => {
       if (request !== fileRequest.current) return;
       setFileName(undefined);
-      onNotice("The selected backup could not be read. Choose another file.");
+      onNotice(
+        "The selected backup could not be read. Choose another file.",
+        "error",
+      );
     });
   };
 
@@ -1372,7 +1378,7 @@ export function SyncPortabilityRuntime({
       }
       onNotice("Back online.");
     } else {
-      onNotice("Still offline.");
+      onNotice("Still offline.", "error");
     }
   }, [onNotice, sendImport, sendSync, syncView.mode]);
 
@@ -1565,7 +1571,10 @@ export function SyncPortabilityRuntime({
               syncView.mode === "configured" &&
               syncView.sync === "authorization-error"
             ) {
-              onNotice("Saved locally. Reconnect Google Drive to sync.");
+              onNotice(
+                "Saved locally. Reconnect Google Drive to sync.",
+                "error",
+              );
             }
           },
         }}

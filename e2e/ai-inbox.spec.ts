@@ -57,6 +57,13 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   const rows = page.getByRole("list", { name: "Recent AI activity" });
   await expect(rows.getByRole("listitem")).toHaveCount(6);
   await expect(rows.getByText("Hemköp 2", { exact: true })).toBeInViewport();
+  const chatAmount = () =>
+    page.evaluate(() =>
+      Reflect.get(window, "publishedChat")?.expenses.find((e: { id: string }) =>
+        e.id === "e-5"
+      )?.amount
+    );
+  await expect.poll(chatAmount).toBe("-35");
   await rows.getByText("星巴克", { exact: true }).tap();
   await expect(heading("Edit expense")).toBeVisible();
   await page.getByRole("textbox", { name: "Amount", exact: true }).fill(
@@ -66,6 +73,18 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   await expect(heading("AI inbox")).toBeVisible();
   await expect(rows.getByRole("listitem").filter({ hasText: "星巴克" }))
     .toContainText("SEK -45.50");
+  await expect(button("Sync now")).toBeInViewport({ ratio: 1 });
+  expect(await chatAmount()).toBe("-35");
+  await page.evaluate(() => Reflect.set(window, "failChat", true));
+  await button("Sync now").tap();
+  await expect(page.getByText(/Chat update interrupted/)).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "publishedBody")))
+    .toContain("-45.5");
+  expect(await chatAmount()).toBe("-35");
+  await page.evaluate(() => Reflect.set(window, "failChat", false));
+  await button("Retry update").tap();
+  await expect.poll(chatAmount).toBe("-45.5");
+  await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
   await button("Mark all reviewed").tap();
   await button("Expenses").tap();
   await expect(summary).toHaveCount(0);
@@ -158,6 +177,13 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
   await expect(page.getByText("Rabatt", { exact: true })).toBeVisible();
   await button("Back to AI inbox").tap();
   await expect(rows).toContainText("SEK -181");
+  await button("Sync now").tap();
+  await expect.poll(() =>
+    page.evaluate(() =>
+      Reflect.get(window, "publishedChat")?.receiptAdjustments[0]?.amount
+    )
+  ).toBe("4.5");
+  await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
   await button("Expenses").tap();
   await expect(page.getByRole("group", { name: "Money summary" }))
     .toContainText("-195.50");

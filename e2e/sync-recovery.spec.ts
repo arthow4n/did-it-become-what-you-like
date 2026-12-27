@@ -141,6 +141,8 @@ test("a fresh device can download the Drive file before sync and never publishes
   ).toBeVisible();
   await connect.click();
   await page.waitForFunction(() => Reflect.has(window, "finishSync"));
+  await expect(page.getByRole("progressbar", { name: "Reading Google Drive" }))
+    .toBeVisible();
   await downloadDriveCopy(page);
   await page.evaluate(() => Reflect.get(window, "finishSync")());
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();

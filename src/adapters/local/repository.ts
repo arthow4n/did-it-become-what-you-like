@@ -52,6 +52,7 @@ import {
   mapIndexedDbError,
   type MutableTransactionContext,
   openDatabase,
+  PROJECTION_FIELDS,
   PROJECTION_STORE,
   type ProjectionEntry,
   publicStore,
@@ -498,14 +499,8 @@ export class IndexedDbLocalRepository implements LocalRepository {
 
   private async backupCurrent(
     transaction: IDBTransaction,
-    context: MutableTransactionContext,
+    current: StoredDocument | undefined,
   ): Promise<void> {
-    if (context.backupWritten) return;
-    const current = await this.readDocumentEntry(
-      transaction,
-      "local.document.backup-read",
-    );
-    context.backupWritten = true;
     if (!current) return;
     const index = transaction.objectStore(BACKUP_STORE).index("by-sequence");
     // Sequence and pruning need keys only, never five complete document blobs.
@@ -520,7 +515,6 @@ export class IndexedDbLocalRepository implements LocalRepository {
       "local.backup.count",
       this.options.beforeRequest,
     );
-    context.backupSequence = sequence;
     const backup: StoredBackup = {
       id: `backup-${sequence}`,
       schemaVersion: LOCAL_SCHEMA_VERSION,
@@ -561,9 +555,6 @@ export class IndexedDbLocalRepository implements LocalRepository {
     assertValidRetryPolicy(
       options?.retry ?? { maxAttempts: 1, directive: "never" },
     );
-    if (collection === RECORD_STORE) {
-      await this.backupCurrent(transaction, context);
-    }
     const { revision } = await readRevision(
       transaction,
       collection,
@@ -636,9 +627,6 @@ export class IndexedDbLocalRepository implements LocalRepository {
     assertValidRetryPolicy(
       options?.retry ?? { maxAttempts: 1, directive: "never" },
     );
-    if (collection === RECORD_STORE) {
-      await this.backupCurrent(transaction, context);
-    }
     const { revision, previousValue } = await readRevision(
       transaction,
       collection,
@@ -767,8 +755,6 @@ export class IndexedDbLocalRepository implements LocalRepository {
     const context: MutableTransactionContext = {
       document: undefined,
       recordChanges: [],
-      backupWritten: false,
-      backupSequence: 0,
     };
     let documentEntry: Promise<StoredDocument | undefined> | undefined;
     let nextRecordsVersion: string | undefined;
@@ -784,6 +770,9 @@ export class IndexedDbLocalRepository implements LocalRepository {
         context.document = current
           ? this.resolveAutomergeDocument(current.bytes, "local.document.load")
           : emptyDocument(this.deviceId);
+        // All record writes, including a batch of independent sync updates,
+        // share this one in-flight backup of the transaction's starting state.
+        await this.backupCurrent(idbTransaction, current);
       })();
       return documentLoading;
     };
@@ -948,7 +937,10 @@ export class IndexedDbLocalRepository implements LocalRepository {
   ): Promise<readonly LocalEntry<T>[]> {
     const store = transaction.objectStore(publicStore(collection));
     let entries: StoredEntry[];
-    if (query.index !== undefined && query.equals !== undefined) {
+    if (
+      query.index !== undefined && PROJECTION_FIELDS.has(query.index) &&
+      (typeof query.equals === "string" || typeof query.equals === "number")
+    ) {
       const indexStore = transaction.objectStore(PROJECTION_STORE);
       const keyRange = this.options.keyRange ?? globalThis.IDBKeyRange;
       if (!keyRange) throw adapterError("unavailable", "local.query.index");
@@ -991,7 +983,10 @@ export class IndexedDbLocalRepository implements LocalRepository {
     if (query.index !== undefined) {
       entries = entries.filter((entry) => {
         const object = toJsonObject(entry.value);
-        return object?.[query.index as string] !== undefined;
+        const field = object?.[query.index as string];
+        return query.equals === undefined
+          ? field !== undefined
+          : field === query.equals;
       });
     }
     const result = entries.map((entry) => ({

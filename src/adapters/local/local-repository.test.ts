@@ -1038,3 +1038,63 @@ test("sync reconciliation rolls back records and causal metadata together", asyn
     }
   });
 });
+
+test("a batch shares one backup, preserves non-indexed queries and rolls back together", async () => {
+  let backups = 0;
+  let projections = 0;
+  let fail = false;
+  await withRepository(async (repository) => {
+    const writeBatch = (project: string) =>
+      repository.transaction("readwrite", async (tx) => {
+        await Promise.all(
+          Array.from({ length: 32 }, (_, i) =>
+            tx.put("records", "e-" + i, {
+              ...expense("e-" + i, project),
+              description: i === 5 ? "Smör 田" : "Food",
+            })),
+        );
+      });
+    await writeBatch("project-1");
+    assertEquals(backups, 1);
+    assert(
+      projections < 32 * 8,
+      "Restoring expenses should not index every scalar",
+    );
+    assertEquals(
+      (await repository.query("records", {
+        index: "description",
+        equals: "Smör 田",
+      })).map((row) => row.key),
+      ["e-5"],
+    );
+    assertEquals(
+      (await repository.query("records", {
+        index: "projectId",
+        equals: "project-1",
+      })).length,
+      32,
+    );
+    fail = true;
+    await rejectsWithCode(writeBatch("project-2"), "unknown");
+    assertEquals(
+      (await repository.query("records", {
+        index: "projectId",
+        equals: "project-1",
+      })).length,
+      32,
+    );
+    assertEquals(
+      await repository.query("records", {
+        index: "projectId",
+        equals: "project-2",
+      }),
+      [],
+    );
+  }, (operation) => {
+    if (operation === "local.backup.write") backups++;
+    if (operation === "local.projection.put") projections++;
+    if (fail && operation === "local.document.put") {
+      throw new Error("storage failure");
+    }
+  });
+});

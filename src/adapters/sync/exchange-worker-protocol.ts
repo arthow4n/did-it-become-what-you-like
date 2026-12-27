@@ -6,7 +6,7 @@ import {
   mapAdapterError,
   type OperationOptions,
 } from "../ports/index.ts";
-import type { CausalExchangeStatus } from "./coordinator.ts";
+import type { CausalExchangeStatus, SyncProgress } from "./coordinator.ts";
 
 import type { PeerDatabaseIdentity } from "../local/peer-connection.ts";
 
@@ -37,6 +37,7 @@ export type ExchangeWorkerRequest =
 
 export type ExchangeWorkerReply =
   | { readonly type: "ready" }
+  | { readonly type: "progress"; readonly progress: SyncProgress }
   | { readonly type: "transport"; readonly request: ExchangeTransportRequest }
   | { readonly type: "finished"; readonly status: CausalExchangeStatus }
   | { readonly type: "failed"; readonly error: AdapterErrorJson };

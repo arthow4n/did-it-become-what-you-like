@@ -26,7 +26,25 @@ import {
   readLocalDataset,
 } from "./causal.ts";
 
+export type SyncProgress =
+  | {
+    readonly step:
+      | "preparing"
+      | "downloading"
+      | "checking"
+      | "merging"
+      | "committing"
+      | "uploading"
+      | "finishing";
+  }
+  | {
+    readonly step: "saving";
+    readonly completed: number;
+    readonly total: number;
+  };
+
 export type CausalExchangeOptions = {
+  readonly onProgress?: (progress: SyncProgress) => void;
   readonly local: LocalPort;
   readonly remote: CausalSyncPort;
   readonly deviceId: StableId;
@@ -237,17 +255,31 @@ async function reconcileLocalTransaction(
         await transaction.delete("records", entry.key, operationOptions);
       }
     }
-    for (const entry of nextEntries) {
-      if (
-        JSON.stringify(existing.get(entry.key)) === JSON.stringify(entry.value)
-      ) continue;
-      await transaction.put(
-        "records",
-        entry.key,
-        entry.value,
-        operationOptions,
+    const updates = nextEntries.filter((entry) =>
+      JSON.stringify(existing.get(entry.key)) !== JSON.stringify(entry.value)
+    );
+    // Keep a bounded number of independent requests in the same transaction.
+    // Avoid a separate browser round trip for every field of every record.
+    // Never race two revisions of the same key.
+    const batchSize = nextKeys.size === nextEntries.length ? 32 : 1;
+    for (let i = 0; i < updates.length; i += batchSize) {
+      options.onProgress?.({
+        step: "saving",
+        completed: i,
+        total: updates.length,
+      });
+      await Promise.all(
+        updates.slice(i, i + batchSize).map((entry) =>
+          transaction.put(
+            "records",
+            entry.key,
+            entry.value,
+            operationOptions,
+          )
+        ),
       );
     }
+    if (updates.length) options.onProgress?.({ step: "committing" });
     await persistSnapshot(transaction, reconciled, operationOptions);
   }, operationOptions);
   return reconciled;
@@ -258,6 +290,7 @@ export async function runCausalExchange(
   operationOptions?: OperationOptions,
 ): Promise<CausalExchangeResult> {
   operationOptions = { ...operationOptions, origin: "sync" };
+  options.onProgress?.({ step: "preparing" });
   const localDataset = withDeviceRecords(
     await readLocalDataset(options.local, operationOptions),
     options.deviceRecords?.(),
@@ -282,7 +315,9 @@ export async function runCausalExchange(
 
   // This is deliberately a separate read from the upload. The remote state
   // is always observed before a packet containing local changes is pushed.
+  options.onProgress?.({ step: "downloading" });
   const remoteBefore = await options.remote.read(operationOptions);
+  options.onProgress?.({ step: "merging" });
   const knownIds = new Set(localSnapshot.changes.map((change) => change.id));
   const pulled = remoteBefore.changes
     .filter((change) => !knownIds.has(change.id))
@@ -293,6 +328,7 @@ export async function runCausalExchange(
     remoteBefore,
     operationOptions,
   );
+  options.onProgress?.({ step: "uploading" });
   const upload = await options.remote.applyPacket(
     {
       generation: pulledLocal.generation,
@@ -301,6 +337,7 @@ export async function runCausalExchange(
     },
     operationOptions,
   );
+  options.onProgress?.({ step: "finishing" });
   const finalSnapshot = await reconcileLocalTransaction(
     options,
     pulledLocal,

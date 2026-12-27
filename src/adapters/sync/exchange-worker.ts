@@ -117,7 +117,12 @@ export async function runBrowserCausalExchange(
           retry: options?.retry,
           origin: "sync",
         });
-        if (!controller.signal.aborted) post({ type: "response", value });
+        if (!controller.signal.aborted) {
+          if (request.type === "drive-read") {
+            input.onProgress?.({ step: "checking" });
+          }
+          post({ type: "response", value });
+        }
       } catch (error) {
         if (!controller.signal.aborted) {
           post({ type: "transport-error", error: exchangeWorkerError(error) });
@@ -142,6 +147,9 @@ export async function runBrowserCausalExchange(
           } catch (error) {
             fail(error);
           }
+          break;
+        case "progress":
+          if (!controller.signal.aborted) input.onProgress?.(message.progress);
           break;
         case "transport":
           void respond(message.request).catch(fail);

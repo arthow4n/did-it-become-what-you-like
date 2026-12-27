@@ -61,6 +61,7 @@ async function run(
       };
     const result = await runCausalExchange({
       local: repository,
+      onProgress: (progress) => send({ type: "progress", progress }),
       remote,
       deviceId: input.database.deviceId,
       ids: { next: (kind) => `${kind}-${crypto.randomUUID()}` },

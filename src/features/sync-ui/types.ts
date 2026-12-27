@@ -1,3 +1,4 @@
+import type { SyncProgress } from "../../adapters/sync/coordinator.ts";
 import type { ReactNode } from "react";
 export type SyncNetworkMode = "online" | "offline" | "reconnecting";
 
@@ -28,6 +29,7 @@ export type SyncConnectionViewModel =
     readonly accountEmail: string;
     readonly network: SyncNetworkMode;
     readonly sync: ConfiguredSyncMode;
+    readonly progress?: SyncProgress;
     readonly lastSyncedAt: string | null;
     readonly pendingChangeCount: number;
     readonly unresolvedConflictCount: number;

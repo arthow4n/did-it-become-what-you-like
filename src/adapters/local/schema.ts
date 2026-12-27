@@ -169,8 +169,6 @@ export type MutableTransactionContext = {
     readonly value: JsonValue | undefined;
     readonly tombstone: LocalTombstone | undefined;
   }>;
-  backupWritten: boolean;
-  backupSequence: number;
 };
 
 export function assertCollection(collection: LocalCollection): void {
@@ -523,6 +521,16 @@ export async function readRevision(
   };
 }
 
+// Only materialize the lookup keys used for identity and grouping. Earlier
+// versions indexed every scalar, including entire notes and timestamps. All
+// other equality queries still work against the original stored records.
+export const PROJECTION_FIELDS: ReadonlySet<string> = new Set([
+  "type",
+  "projectId",
+  "id",
+  "targetId",
+]);
+
 export async function writeProjection(
   transaction: IDBTransaction,
   collection: LocalCollection,
@@ -533,7 +541,8 @@ export async function writeProjection(
   const store = transaction.objectStore(PROJECTION_STORE);
   const object = toJsonObject(value);
   if (!object) return;
-  for (const [index] of Object.entries(object)) {
+  const writes: Promise<IDBValidKey>[] = [];
+  for (const index of PROJECTION_FIELDS) {
     const scalar = projectionValue(value, index);
     if (scalar === undefined) continue;
     const entry: ProjectionEntry = {
@@ -543,12 +552,11 @@ export async function writeProjection(
       value: scalar,
       key,
     };
-    await request(
-      store.put(entry),
-      "local.projection.put",
-      options.beforeRequest,
+    writes.push(
+      request(store.put(entry), "local.projection.put", options.beforeRequest),
     );
   }
+  await Promise.all(writes);
 }
 
 export async function deleteProjections(
@@ -563,13 +571,13 @@ export async function deleteProjections(
     "local.projection.keys",
     options.beforeRequest,
   );
-  for (const id of ids) {
-    await request(
+  await Promise.all(ids.map((id) =>
+    request(
       store.delete(id),
       "local.projection.delete",
       options.beforeRequest,
-    );
-  }
+    )
+  ));
 }
 
 export function applyRecordChanges(

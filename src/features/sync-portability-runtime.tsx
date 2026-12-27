@@ -54,7 +54,10 @@ import {
   deleteLocalRepositoryDatabase,
   type LocalRepository,
 } from "../adapters/local/index.ts";
-import { runCausalExchange } from "../adapters/sync/coordinator.ts";
+import {
+  runCausalExchange,
+  type SyncProgress,
+} from "../adapters/sync/coordinator.ts";
 import { runBrowserCausalExchange } from "../adapters/sync/exchange-worker.ts";
 import { StableIdSchema } from "../domain/index.ts";
 import {
@@ -270,6 +273,7 @@ export function SyncPortabilityRuntime({
     [driveAdapter, runtimeBoundary.causal],
   );
   const clock = runtimeClock;
+  const [syncProgress, setSyncProgress] = useState<SyncProgress>();
   const syncDependencies = useMemo(
     () =>
       createDefaultSyncDependencies({
@@ -277,7 +281,7 @@ export function SyncPortabilityRuntime({
         causal,
         runExchange: (input, options) =>
           runBrowserCausalExchange(
-            input,
+            { ...input, onProgress: setSyncProgress },
             repository.databaseName,
             runtimeBoundary.causal === undefined
               ? driveAdapter ?? undefined
@@ -1460,7 +1464,9 @@ export function SyncPortabilityRuntime({
       hasProjects={hasProjects}
       screen={screen}
       mcp={mcpScreenProps}
-      syncView={syncView}
+      syncView={syncView.mode === "configured" && syncView.sync === "syncing"
+        ? { ...syncView, progress: syncProgress }
+        : syncView}
       deviceProjection={deviceProjection}
       connectionMode={connectionMode}
       syncServerUrl={syncServerUrl}

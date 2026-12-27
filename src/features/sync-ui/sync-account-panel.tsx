@@ -175,6 +175,16 @@ function AccountSwitchPanel({
   );
 }
 
+const syncStageLabels = {
+  preparing: "Checking this device",
+  downloading: "Reading Google Drive",
+  checking: "Checking the Drive file",
+  merging: "Comparing records",
+  committing: "Finishing the local save",
+  uploading: "Updating Google Drive",
+  finishing: "Checking the saved changes",
+};
+
 function ConfiguredPanel(props: SyncAccountPanelProps) {
   const { view } = props;
   if (view.mode !== "configured") return null;
@@ -202,6 +212,22 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
           )
           : null}
 
+        {view.sync === "syncing" && (view.progress?.step === "saving"
+          ? (
+            <Progress
+              label={`Saving records · ${view.progress.completed} of ${view.progress.total}`}
+              value={view.progress.completed}
+              maxValue={view.progress.total}
+            />
+          )
+          : (
+            <Progress
+              label={view.progress
+                ? syncStageLabels[view.progress.step]
+                : "Synchronization in progress"}
+              indeterminate
+            />
+          ))}
         {props.recovery}
         <DefinitionList
           items={[
@@ -225,9 +251,6 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
           ]}
         />
 
-        {view.sync === "syncing"
-          ? <Progress label="Synchronization in progress" indeterminate />
-          : null}
         {view.sync === "recovering"
           ? (
             <Stack gap={2}>

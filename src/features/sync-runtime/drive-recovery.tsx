@@ -172,7 +172,12 @@ export function DriveRecovery({ drive }: { drive?: DriveAdapter }) {
       <div role="status">
         {message || (pending
           ? "Reading the Drive file…"
-          : "Check and download a backup without waiting for sync. This check is read-only.")}
+          : (
+            <Text tone="secondary" size="label">
+              Preview and download your Drive backup even during sync. This
+              won’t change your data.
+            </Text>
+          ))}
       </div>
       {unreadable !== undefined && (
         <Button onPress={() => void saveOriginal()}>

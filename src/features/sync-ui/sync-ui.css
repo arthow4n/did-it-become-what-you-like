@@ -8,8 +8,27 @@
     min-width: 0;
   }
 
-  .sync-ui-account-panel__primary-action {
-    max-width: var(--form-max);
+  .sync-ui-account-panel {
+    overflow-wrap: anywhere;
+  }
+
+  .sync-ui-account-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .sync-ui-account-panel .ds-definition-list {
+    font-size: var(--font-size-label);
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: var(--space-1) var(--space-2);
+  }
+
+  .sync-ui-account-panel .ds-definition-list dd {
+    font-variant-numeric: tabular-nums;
+    text-align: end;
   }
 
   .sync-ui-conflict-summary {
@@ -131,11 +150,6 @@
       max-width: 100%;
       overflow-wrap: anywhere;
       white-space: normal;
-    }
-
-    .sync-ui-screen .ds-page-header__title {
-      align-items: flex-start;
-      flex-direction: column;
     }
 
     .sync-ui-global-status .ds-inline {

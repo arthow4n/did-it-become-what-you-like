@@ -29,6 +29,7 @@ import {
   type SyncConnectionViewModel,
   type SyncNetworkMode,
   syncStatusCopy,
+  syncTimeLabel,
 } from "../sync-ui/index.ts";
 import type {
   DeleteEverywhereView,
@@ -129,8 +130,10 @@ export function requestLocalShellRefreshAfterSync(
 
 export function settingsSyncSummary(view: SyncConnectionViewModel): string {
   const label = syncStatusCopy(view).label;
-  return view.mode === "configured" && view.lastSyncedAt !== null
-    ? `${label} · ${view.lastSyncedAt}`
+  return view.mode === "configured" && view.lastSyncedAt !== null &&
+      view.sync === "synced" && view.network === "online" &&
+      !view.localChangesQueued && view.pendingChangeCount === 0
+    ? `${label} · ${syncTimeLabel(view.lastSyncedAt)}`
     : label;
 }
 
@@ -222,6 +225,7 @@ export function syncViewFromSnapshot(
     : never,
   driveStatus: DriveAuthState | null = "authorized",
   recoveryAvailable = false,
+  localChangesQueued = false,
 ): SyncConnectionViewModel {
   const context = snapshot.context;
   if (snapshot.matches("hydrating") || snapshot.matches("configuring")) {
@@ -267,6 +271,7 @@ export function syncViewFromSnapshot(
     sync,
     lastSyncedAt: context.lastSyncedAt,
     pendingChangeCount: context.pendingChangeCount,
+    ...(localChangesQueued ? { localChangesQueued } : {}),
     unresolvedConflictCount: context.unresolvedConflictCount,
     ...(context.error === null ? {} : { message: context.error.message }),
     ...(context.error === null ? {} : { errorCode: context.error.code }),

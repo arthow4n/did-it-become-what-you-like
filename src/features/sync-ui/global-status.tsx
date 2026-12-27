@@ -55,7 +55,7 @@ export function syncIndicatorCopy(
     return { label: "Local only", tone: "warning", action: "details" };
   }
   if (view.mode === "disconnected") {
-    return { label: "Local only", tone: "info", action: "reconnect" };
+    return { label: "Local only", tone: "info", action: "details" };
   }
   if (view.mode === "configured" && view.sync === "authorization-error") {
     return {
@@ -85,10 +85,10 @@ export function SyncStatusIndicator({
   readonly onReconnect: () => void;
 }) {
   const copy = syncIndicatorCopy(view);
-  const actionLabel = copy.action === "reconnect"
-    ? view.mode === "disconnected"
-      ? "Connect Google Drive"
-      : "Reconnect Google Drive"
+  const actionLabel = view.mode === "disconnected"
+    ? "Connect Google Drive"
+    : copy.action === "reconnect"
+    ? "Reconnect Google Drive"
     : "Open synchronization details";
   return (
     <Button

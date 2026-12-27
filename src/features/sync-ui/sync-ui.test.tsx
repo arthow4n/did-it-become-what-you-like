@@ -76,13 +76,13 @@ test("sync screen exposes disconnected connect and accessible back events", asyn
       );
       const view = within(document.body);
       assert(view.getByRole("heading", {
-        name: "Google Drive and synchronization",
+        name: "Google Drive sync",
       }));
       assert(view.getByRole("button", { name: "Connect Google Drive" }));
       fireEvent.click(
         view.getByRole("button", { name: "Connect Google Drive" }),
       );
-      fireEvent.click(view.getByRole("button", { name: "Back to settings" }));
+      fireEvent.click(view.getByRole("button", { name: "Back" }));
       assert(result.events.join(",") === "connect,back");
     });
   });
@@ -124,6 +124,10 @@ test("sync screen exposes connected identity, sync summary, and navigation event
       assert(view.getByText("Pending local changes"));
       fireEvent.click(view.getByRole("button", { name: "Sync now" }));
       fireEvent.click(view.getByRole("button", { name: /Manage devices/ }));
+      assert(!view.queryByRole("button", { name: "Switch Google account" }));
+      fireEvent.click(
+        view.getByRole("button", { name: "Connection and account" }),
+      );
       fireEvent.click(
         view.getByRole("button", { name: "Switch Google account" }),
       );
@@ -179,9 +183,9 @@ test("sync screen covers offline, reconnecting, and pending synchronization mode
           onSyncNow: () => undefined,
         }),
       );
-      const syncNow = view.getByRole("button", { name: "Sync now" });
-      assert(syncNow.getAttribute("data-pending") === "true");
-      assert(syncNow.hasAttribute("disabled"));
+      // In flight, progress takes the place of the action. No duplicate
+      // request can be started until the exchange finishes.
+      assert(!view.queryByRole("button", { name: "Sync now" }));
       assert(
         view.getByRole("progressbar", { name: "Synchronization in progress" }),
       );
@@ -251,10 +255,7 @@ test("sync screen covers authorization, retryable, generic error, retired, and c
           name: "This dataset is retired",
         }),
       );
-      assert(
-        within(document.body).getByRole("button", { name: "Sync now" })
-          .hasAttribute("disabled"),
-      );
+      assert(!view.queryByRole("button", { name: "Sync now" }));
 
       rerender(
         createElement(SyncAccountPanel, {
@@ -411,8 +412,9 @@ test("sync status indicator keeps reconnect and detail actions compact", async (
       fireEvent.click(
         view.getByRole("button", { name: "Connect Google Drive" }),
       );
-      assert(reconnected === 1);
-      assert(opened === 0);
+      // "Local only" opens connection options before leaving the app.
+      assert(opened === 1);
+      assert(reconnected === 0);
     });
   });
   assert(

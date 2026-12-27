@@ -32,7 +32,7 @@ test("a fresh device can download the Drive file before sync and never publishes
   });
   await connect.click();
   await expect(
-    page.getByRole("heading", { name: "Google Drive and synchronization" }),
+    page.getByRole("heading", { name: "Google Drive sync" }),
   ).toBeVisible();
   await connect.click();
   await page.waitForFunction(() => Reflect.has(window, "finishSync"));
@@ -56,4 +56,54 @@ test("a blocked IndexedDB connection still offers a read-only Drive download at 
   await installRecoveryDrive(page, true);
   await page.goto("./");
   await downloadDriveCopy(page);
+});
+
+test.describe("phone sync status", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test("a local save stays pending until uploaded and the status shortcut returns to Expenses", async ({ isolatedContext }) => {
+    const page = await isolatedContext.newPage();
+    await installRecoveryDrive(page, false, true);
+    const button = (name: string | RegExp) =>
+      page.getByRole("button", { name, exact: true });
+    await page.goto("./");
+    await button("Connect Google Drive").tap();
+    await button("Connect Google Drive").tap();
+    await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+    await button("Add").tap();
+    await page.getByRole("textbox", { name: "Amount", exact: true }).fill(
+      "28,5",
+    );
+    await page.getByRole("searchbox", { name: "Merchant" }).fill(
+      "Espresso House",
+    );
+    await button("Save expense").tap();
+    await expect(page.getByText("Sync pending", { exact: true })).toBeVisible();
+    expect(
+      await page.evaluate(() => Reflect.get(window, "publishedBody") ?? ""),
+    ).not.toContain("Espresso House");
+    await button("Open synchronization details").tap();
+    await expect(page.getByText("Sync pending", { exact: true })).toBeVisible();
+    await expect(button("Sync now")).toBeInViewport({ ratio: 1 });
+    await button("Sync now").tap();
+    await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+    const uploaded = await page.evaluate(() =>
+      Reflect.get(window, "publishedBody")
+    );
+    expect(uploaded).toContain("Espresso House");
+    expect(uploaded).toContain("-28.5");
+    await button(/Manage devices/).tap();
+    await button("Rename Device 1").tap();
+    await page.getByRole("textbox", { name: /New label/ }).fill("Pixel 香港");
+    await button("Save name").tap();
+    await expect(button("Rename Pixel 香港")).toBeVisible();
+    await button(/Back/).tap();
+    await button(/Back/).tap();
+    await expect(page.getByRole("heading", { name: "Expenses", exact: true }))
+      .toBeVisible();
+    await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+    await button("AI inbox").tap();
+    await button("Inbox settings").tap();
+    await button(/Back/).tap();
+    await expect(page.getByRole("heading", { name: "AI inbox" })).toBeVisible();
+  });
 });

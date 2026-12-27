@@ -120,6 +120,7 @@ export async function installRecoveryDrive(
         writeAppData: async (request: { name: string; body: string }) => {
           if (request.name === name) {
             file = { ...file, ...request, etag: "2" };
+            root.publishedBody = request.body;
             uploads.push(-1);
             return file;
           }

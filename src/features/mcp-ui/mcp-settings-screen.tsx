@@ -106,7 +106,7 @@ export function McpSettingsScreen({
           headingLevel={1}
           leading={
             <IconButton
-              aria-label="Back to Settings"
+              aria-label="Back"
               icon={<ArrowLeft />}
               onPress={onBack}
             />

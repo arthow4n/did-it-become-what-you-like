@@ -32,6 +32,8 @@ export type SyncConnectionViewModel =
     readonly progress?: SyncProgress;
     readonly lastSyncedAt: string | null;
     readonly pendingChangeCount: number;
+    /** Local commits after the last exchange have no accurate change count yet. */
+    readonly localChangesQueued?: boolean;
     readonly unresolvedConflictCount: number;
     readonly message?: string;
     /** Safe adapter boundary identifier shown only to aid troubleshooting. */

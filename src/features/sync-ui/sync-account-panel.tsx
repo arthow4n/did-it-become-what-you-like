@@ -1,14 +1,16 @@
 import { PwaUpdateNotice } from "../settings-pwa/pwa-runtime.tsx";
-import { AlertTriangle, ArrowLeft, Cloud } from "lucide-react";
+import { AlertTriangle, ArrowLeft } from "lucide-react";
 import {
   Button,
   Card,
   ConfirmDialog,
   ContentContainer,
   DefinitionList,
+  Disclosure,
   ErrorState,
   Heading,
   Icon,
+  IconButton,
   Inline,
   InlineNotice,
   PageHeader,
@@ -21,11 +23,11 @@ import {
   Text,
   TextField,
 } from "../../design-system/index.ts";
-import { canSyncNow, syncStatusCopy } from "./sync-status.ts";
+import { canSyncNow, syncStatusCopy, syncTimeLabel } from "./sync-status.ts";
 import type { SyncAccountPanelProps } from "./types.ts";
 
 function LastSync({ value }: { readonly value: string | null }) {
-  return value === null ? "Not synchronized yet" : value;
+  return value === null ? "None this session" : syncTimeLabel(value);
 }
 
 function DisconnectedPanel(
@@ -40,19 +42,19 @@ function DisconnectedPanel(
   >,
 ) {
   const mode = props.connectionMode ?? "persisted";
+  const server = props.syncServerUrl?.trim();
+  const host = server && URL.canParse(server)
+    ? new URL(server).host
+    : undefined;
 
   return (
     <Section className="sync-ui-account-panel">
       <Stack gap={4}>
-        <Inline gap={3}>
-          <Icon>
-            <Cloud />
-          </Icon>
-          <Stack gap={1}>
-            <Heading level={2} size="sm">Connect Google Drive</Heading>
-          </Stack>
-        </Inline>
-
+        <Heading level={2} size="sm">Connect Google Drive</Heading>
+        <Text tone="secondary">
+          Bring your expenses to this device and keep your other devices up to
+          date.
+        </Text>
         {props.syncError
           ? (
             <InlineNotice
@@ -78,37 +80,33 @@ function DisconnectedPanel(
           ]}
         />
 
-        {mode === "persisted"
-          ? (
-            <Stack gap={3}>
-              <Text tone="secondary">
-                The sync server keeps you signed in across sessions.
-              </Text>
-              <TextField
-                label="Sync Server URL"
-                value={props.syncServerUrl ?? ""}
-                onChange={(val) => props.onSyncServerUrlChange?.(val)}
-                placeholder="https://did-it-become-what-you-like.arthow4n.workers.dev"
-              />
-              <Inline>
-                <Button onPress={() => props.onConnect("persisted")}>
-                  Connect Google Drive
-                </Button>
-              </Inline>
-            </Stack>
-          )
-          : (
-            <Stack gap={3}>
-              <Text tone="secondary">
-                Sign in again after closing or reloading the app.
-              </Text>
-              <Inline>
-                <Button onPress={() => props.onConnect("direct")}>
-                  Connect Google Drive
-                </Button>
-              </Inline>
-            </Stack>
-          )}
+        <Text tone="secondary" size="label">
+          {mode === "persisted"
+            ? "Stay signed in and receive purchases from ChatGPT and other AI assistants."
+            : "Sign in again after closing or reloading the app. AI inbox sync requires Via server."}
+        </Text>
+        <Button onPress={() => props.onConnect(mode)}>
+          Connect Google Drive
+        </Button>
+        {mode === "persisted" && (
+          <Disclosure
+            title="Sync server"
+            defaultExpanded={!host || Boolean(props.syncError)}
+          >
+            <TextField
+              label="Sync Server URL"
+              type="url"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={props.syncServerUrl ?? ""}
+              onChange={(val) => props.onSyncServerUrlChange?.(val)}
+              placeholder="https://did-it-become-what-you-like.arthow4n.workers.dev"
+            />
+          </Disclosure>
+        )}
+        {mode === "persisted" && host && (
+          <Text tone="secondary" size="caption">{host}</Text>
+        )}
       </Stack>
     </Section>
   );
@@ -196,14 +194,12 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
 
   return (
     <Section className="sync-ui-account-panel">
-      <Stack gap={5}>
-        <StatusPanel
-          title="Google account"
-          detail={view.accountEmail}
-          tone={copy.tone}
-          action={<StatusDot tone={copy.tone}>{copy.label}</StatusDot>}
-        />
-
+      <Stack gap={3}>
+        <div className="sync-ui-account-header">
+          <strong>Google account</strong>
+          <StatusDot tone={copy.tone}>{copy.label}</StatusDot>
+        </div>
+        <Text tone="secondary">{view.accountEmail}</Text>
         {props.syncError
           ? (
             <InlineNotice title="Sync notice" tone="warning">
@@ -228,26 +224,18 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
               indeterminate
             />
           ))}
-        {props.recovery}
         <DefinitionList
           items={[
-            ...(props.connectionMode !== undefined
-              ? [{
-                term: "Connection type",
-                description: props.connectionMode === "persisted"
-                  ? "Via server"
-                  : "Direct",
-              }]
-              : []),
             {
               term: "Last successful sync",
               description: <LastSync value={view.lastSyncedAt} />,
             },
             {
               term: "Pending local changes",
-              description: view.pendingChangeCount,
+              description: view.localChangesQueued
+                ? "Waiting to sync"
+                : view.pendingChangeCount,
             },
-            { term: "Known devices", description: props.knownDeviceCount },
           ]}
         />
 
@@ -378,15 +366,16 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
           )
           : null}
 
-        <Stack gap={2} className="sync-ui-account-panel__primary-action">
-          <Button
-            onPress={() => props.onSyncNow?.()}
-            isDisabled={!syncNowAllowed || !props.onSyncNow}
-            pending={view.sync === "syncing"}
-          >
-            Sync now
-          </Button>
-        </Stack>
+        {(view.sync === "synced" || view.sync === "conflict") &&
+          (
+            <Button
+              onPress={() => props.onSyncNow?.()}
+              isDisabled={!syncNowAllowed || !props.onSyncNow}
+            >
+              Sync now
+            </Button>
+          )}
+        {props.recovery}
 
         {hasConflicts
           ? (
@@ -424,44 +413,53 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
           >
             Manage devices ({props.knownDeviceCount})
           </Button>
-          <Inline>
-            {props.connectionMode === "direct"
-              ? (
-                <Button
-                  variant="quiet"
-                  onPress={() => props.onConnect("persisted")}
-                >
-                  Switch to server sync
-                </Button>
-              )
-              : props.connectionMode === "persisted"
-              ? (
-                <Button
-                  variant="quiet"
-                  onPress={() => {
-                    props.onConnectionModeChange?.("direct");
-                    props.onConnect("direct");
-                  }}
-                >
-                  Switch to direct sync
-                </Button>
-              )
-              : null}
-            <Button
-              variant="quiet"
-              onPress={() => props.onSwitchAccount?.()}
-              isDisabled={!props.onSwitchAccount}
-            >
-              Switch Google account
-            </Button>
-            <Button
-              variant="quiet"
-              onPress={() => props.onDisconnect?.()}
-              isDisabled={!props.onDisconnect}
-            >
-              Disconnect this device
-            </Button>
-          </Inline>
+          <Disclosure title="Connection and account">
+            <Stack gap={2}>
+              {props.connectionMode && (
+                <Text tone="secondary" size="label">
+                  {props.connectionMode === "direct"
+                    ? "Direct connection"
+                    : "Connected via server"}
+                </Text>
+              )}
+              {props.connectionMode === "direct"
+                ? (
+                  <Button
+                    variant="quiet"
+                    onPress={() => props.onConnect("persisted")}
+                  >
+                    Switch to server sync
+                  </Button>
+                )
+                : props.connectionMode === "persisted"
+                ? (
+                  <Button
+                    variant="quiet"
+                    onPress={() => {
+                      props.onConnectionModeChange?.("direct");
+                      props.onConnect("direct");
+                    }}
+                  >
+                    Switch to direct sync
+                  </Button>
+                )
+                : null}
+              <Button
+                variant="quiet"
+                onPress={() => props.onSwitchAccount?.()}
+                isDisabled={!props.onSwitchAccount}
+              >
+                Switch Google account
+              </Button>
+              <Button
+                variant="quiet"
+                onPress={() => props.onDisconnect?.()}
+                isDisabled={!props.onDisconnect}
+              >
+                Disconnect this device
+              </Button>
+            </Stack>
+          </Disclosure>
         </Stack>
       </Stack>
     </Section>
@@ -492,20 +490,16 @@ export function GoogleDriveSyncScreen(
     <ContentContainer size="readable" className="sync-ui-screen">
       <Stack gap={5}>
         <PageHeader
-          title="Google Drive and synchronization"
+          title="Google Drive sync"
           headingLevel={1}
           leading={onBack
             ? (
-              <Button
+              <IconButton
                 variant="quiet"
-                onPress={() => onBack()}
-                aria-label="Back to settings"
-              >
-                <Icon>
-                  <ArrowLeft />
-                </Icon>
-                <span>Settings</span>
-              </Button>
+                onPress={onBack}
+                aria-label="Back"
+                icon={<ArrowLeft />}
+              />
             )
             : null}
         />

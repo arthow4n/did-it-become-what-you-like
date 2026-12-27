@@ -7,6 +7,21 @@ export type SyncStatusCopy = {
   readonly detail: string;
 };
 
+export function syncTimeLabel(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  return date.toLocaleString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: date.getFullYear() === new Date().getFullYear()
+      ? undefined
+      : "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+}
+
 function configuredCopy(
   view: Extract<SyncConnectionViewModel, { mode: "configured" }>,
 ): SyncStatusCopy {
@@ -78,26 +93,28 @@ function configuredCopy(
         "Removing the damaged Drive sync file. Local data stays on this device.",
     };
   }
-  if (view.pendingChangeCount > 0) {
+  if (view.localChangesQueued || view.pendingChangeCount > 0) {
     return {
       label: "Sync pending",
       tone: "warning",
-      detail: `${view.pendingChangeCount} unsynced change${
-        view.pendingChangeCount === 1 ? "" : "s"
-      }.`,
+      detail: view.localChangesQueued
+        ? "Changes saved on this device are waiting to sync."
+        : `${view.pendingChangeCount} unsynced change${
+          view.pendingChangeCount === 1 ? "" : "s"
+        }.`,
     };
   }
   if (!view.lastSyncedAt) {
     return {
       label: "Connected",
       tone: "info",
-      detail: "No completed sync yet.",
+      detail: "No sync yet this session.",
     };
   }
   return {
     label: "Synced",
     tone: "positive",
-    detail: `Last sync: ${view.lastSyncedAt}`,
+    detail: `Last sync · ${syncTimeLabel(view.lastSyncedAt)}`,
   };
 }
 
@@ -169,7 +186,7 @@ export function isGlobalStatusActionable(
   if (view.sync !== "synced") {
     return true;
   }
-  if (view.pendingChangeCount > 0) {
+  if (view.localChangesQueued || view.pendingChangeCount > 0) {
     return true;
   }
   if (view.lastSyncedAt) {

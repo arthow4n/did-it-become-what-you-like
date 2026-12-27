@@ -547,6 +547,7 @@ export function SyncPortabilityRuntime({
     syncSnapshot,
     driveAdapter?.status() ?? null,
     syncDependencies.recovery !== undefined,
+    automaticSyncState.pendingLocalChanges,
   );
   const handledSyncCompletion = useRef<string | null>(null);
 

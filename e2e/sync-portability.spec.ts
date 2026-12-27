@@ -206,6 +206,8 @@ test("drive-reconnect routes authorization, account switching, sync, and reconne
   await page.getByRole("button", { name: "Sync now" }).click();
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
 
+  const account = page.getByRole("button", { name: "Connection and account" });
+  await account.click();
   await page.getByRole("button", { name: "Switch Google account" }).click();
   await expect(page.getByText("second@example.com", { exact: true }))
     .toBeVisible();
@@ -215,6 +217,7 @@ test("drive-reconnect routes authorization, account switching, sync, and reconne
   await expect(page.getByText("second@example.com", { exact: true }))
     .toBeVisible();
 
+  await account.click();
   await page.getByRole("button", { name: "Disconnect this device" }).click();
   await expect(page.getByRole("button", { name: "Connect Google Drive" }))
     .toBeVisible();

@@ -18,7 +18,7 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   await installRecoveryDrive(page, false, true);
   await page.goto("./");
   await button("Connect Google Drive").tap();
-  await expect(heading("Google Drive and synchronization")).toBeVisible();
+  await expect(heading("Google Drive sync")).toBeVisible();
   await button("Connect Google Drive").tap();
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
   await button("Expenses").tap();
@@ -94,7 +94,7 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
   await installRecoveryDrive(page, false, true);
   await page.goto("./");
   await button("Connect Google Drive").tap();
-  await page.getByRole("heading", { name: "Google Drive and synchronization" })
+  await page.getByRole("heading", { name: "Google Drive sync" })
     .waitFor();
   await button("Connect Google Drive").tap();
   await page.getByText("Synced", { exact: true }).waitFor();

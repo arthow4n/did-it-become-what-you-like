@@ -410,8 +410,9 @@ export function LocalUiRuntime(
     const source = activePathRef.current;
     const editing = source.startsWith("/expense/") ||
       source.startsWith("/receipt/");
-    const returning = editing &&
-      (nextPath === "/expenses" || nextPath === current.returnTo);
+    const returning = (editing &&
+      (nextPath === "/expenses" || nextPath === current.returnTo)) ||
+      (source.startsWith("/settings/") && current.previousPath === nextPath);
     // Finishing an edit must not put a stale editor one Back away. Only
     // traverse a known parent, including after reload of a saved draft.
     if (returning && current.previousPath === nextPath && current.index > 0) {
@@ -848,6 +849,26 @@ export function LocalUiRuntime(
           repository={repository}
           screen={portabilityScreen}
           onNavigate={(nextPath) => {
+            // Connections have shortcuts in addition to the Settings list.
+            const previous = currentHistoryRef.current?.previousPath;
+            if (nextPath === "/settings") {
+              if (portabilityScreen === "mcp" && previous === "/inbox") {
+                return navigate(previous);
+              }
+              if (portabilityScreen === "sync") {
+                if (
+                  previous === "/expenses" || previous === "/settings/mcp" ||
+                  previous === "/inbox"
+                ) {
+                  return navigate(previous);
+                }
+                if (previous === "/first-use" || state.projects.length === 0) {
+                  return navigate(
+                    state.projects.length ? "/expenses" : "/first-use",
+                  );
+                }
+              }
+            }
             if (
               portabilityScreen === "import-export" && nextPath === "/expenses"
             ) {

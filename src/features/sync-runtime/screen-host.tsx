@@ -207,13 +207,13 @@ export function SyncPortabilityScreenHost({
       <KnownDevicesScreen
         devices={deviceProjection.devices}
         technicalDetails={deviceProjection.technical}
-        onRename={async (device) => {
+        onRename={async (device, nextLabel) => {
           const diagnostic = deviceProjection.technical?.find((candidate) =>
             candidate.id === device.stableKey
           );
           if (diagnostic === undefined) return;
           try {
-            await syncDependencies.registry.rename(diagnostic.id, device.label);
+            await syncDependencies.registry.rename(diagnostic.id, nextLabel);
           } catch {
             onNotice("This device name could not be saved.");
           }

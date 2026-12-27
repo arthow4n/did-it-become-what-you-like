@@ -67,7 +67,7 @@ test(
     globalRecord[boundaryKey] = { drive, causal };
     try {
       await withComponentHarness(
-        async ({ render, waitFor, window }) => {
+        async ({ render, waitFor, window, fireEvent }) => {
           await withAriaGlobals(
             window as unknown as { [key: string]: unknown },
             async () => {
@@ -93,8 +93,16 @@ test(
                 view.getByRole("list", { name: "Known devices" }),
               ).getAllByRole("listitem");
               assert(deviceRows.length === 2);
+              assert(!view.queryByText("Retirement acknowledged"));
+              fireEvent.click(
+                view.getByRole("button", { name: "Show technical details" }),
+              );
+              const details = await view.findByRole("list", {
+                name: "Device technical details",
+              });
+              const technicalRows = within(details).getAllByRole("listitem");
               const progress = deleteEverywhereProgressForDevices(
-                deviceRows.map((row) => ({
+                technicalRows.map((row) => ({
                   acknowledged: row.textContent?.includes(
                     "Retirement acknowledged",
                   ) === true,

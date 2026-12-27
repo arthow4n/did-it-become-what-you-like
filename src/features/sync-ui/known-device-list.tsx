@@ -8,6 +8,7 @@ import {
   EmptyState,
   Heading,
   Icon,
+  IconButton,
   Inline,
   List,
   ListRow,
@@ -57,6 +58,7 @@ function DeviceRetirementStatus({
 function DeviceRow({
   device,
   editing,
+  showRetirement,
   draft,
   onStartRename,
   onDraftChange,
@@ -66,6 +68,7 @@ function DeviceRow({
 }: {
   readonly device: KnownDeviceViewModel;
   readonly editing: boolean;
+  readonly showRetirement: boolean;
   readonly draft: string;
   readonly onStartRename: () => void;
   readonly onDraftChange: (value: string) => void;
@@ -93,7 +96,7 @@ function DeviceRow({
     >
       <Stack gap={3} className="sync-ui-device-row__content">
         <Stack gap={1}>
-          <Heading level={3} size="sm">{device.label}</Heading>
+          <Heading level={2} size="sm">{device.label}</Heading>
           <Inline gap={2}>
             {device.current
               ? <Badge tone="positive">Current device</Badge>
@@ -104,10 +107,12 @@ function DeviceRow({
           </Inline>
         </Stack>
 
-        <DeviceRetirementStatus
-          device={device}
-          onAcknowledge={onAcknowledge}
-        />
+        {showRetirement && (
+          <DeviceRetirementStatus
+            device={device}
+            onAcknowledge={onAcknowledge}
+          />
+        )}
 
         {editing
           ? (
@@ -115,6 +120,7 @@ function DeviceRow({
               <TextField
                 label={`New label for ${device.label}`}
                 value={draft}
+                maxLength={120}
                 onChange={onDraftChange}
                 autoFocus
                 description="Up to 120 characters."
@@ -143,8 +149,10 @@ function DeviceRow({
 
 function TechnicalDetails({
   details,
+  onAcknowledge,
 }: {
   readonly details: readonly DiagnosticDeviceViewModel[];
+  readonly onAcknowledge?: KnownDeviceListProps["onAcknowledgeRetirement"];
 }) {
   const [expanded, setExpanded] = useState(false);
   return (
@@ -160,6 +168,10 @@ function TechnicalDetails({
               <ListRow key={`${device.stableKey}-technical`}>
                 <Stack gap={1}>
                   <Text>{device.label}</Text>
+                  <DeviceRetirementStatus
+                    device={device}
+                    onAcknowledge={onAcknowledge}
+                  />
                   <Text tone="secondary" size="caption">
                     Technical device identifier: {device.id}
                   </Text>
@@ -209,7 +221,6 @@ export function KnownDeviceList({
   return (
     <Section className="sync-ui-device-list">
       <Stack gap={4}>
-        <Heading level={2} size="sm">Known devices</Heading>
         {devices.length === 0
           ? (
             <EmptyState title="No known devices">
@@ -222,6 +233,9 @@ export function KnownDeviceList({
                 <DeviceRow
                   key={device.stableKey}
                   device={device}
+                  showRetirement={!technicalDetails?.some((details) =>
+                    details.stableKey === device.stableKey
+                  )}
                   editing={device.stableKey === editingKey}
                   draft={draft}
                   onStartRename={() => startRename(device)}
@@ -237,7 +251,12 @@ export function KnownDeviceList({
           Inactive devices stay on this list.
         </Text>
         {technicalDetails && technicalDetails.length > 0
-          ? <TechnicalDetails details={technicalDetails} />
+          ? (
+            <TechnicalDetails
+              details={technicalDetails}
+              onAcknowledge={onAcknowledgeRetirement}
+            />
+          )
           : null}
       </Stack>
     </Section>
@@ -257,19 +276,14 @@ export function KnownDevicesScreen(
         <PageHeader
           title="Known devices"
           headingLevel={1}
-          eyebrow="Google Drive"
           leading={onBack
             ? (
-              <Button
+              <IconButton
                 variant="quiet"
-                onPress={() => onBack()}
+                onPress={onBack}
                 aria-label="Back to Google Drive synchronization"
-              >
-                <Icon>
-                  <ArrowLeft />
-                </Icon>
-                <span>Google Drive</span>
-              </Button>
+                icon={<ArrowLeft />}
+              />
             )
             : null}
         />

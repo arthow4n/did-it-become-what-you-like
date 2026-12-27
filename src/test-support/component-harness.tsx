@@ -81,7 +81,7 @@ export async function withComponentHarness<T>(
       options?: Parameters<typeof render>[1],
     ) =>
       render(ui, {
-        ...(options ?? {}),
+        ...options,
         wrapper: ({ children }) =>
           createElement(DesignSystemProvider, null, children),
       })) as typeof render;

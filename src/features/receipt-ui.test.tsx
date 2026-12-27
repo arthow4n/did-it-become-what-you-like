@@ -601,7 +601,8 @@ test(
       });
       assertEquals(purchaseLines.length, 1);
       assertEquals(
-        (purchaseLines[0]?.value as Record<string, JsonValue>).lineTotal,
+        (purchaseLines[0]?.value as Record<string, JsonValue> | undefined)
+          ?.lineTotal,
         "-5",
       );
     });
@@ -2793,7 +2794,8 @@ test(
         });
         assertEquals(receipts.length, 1);
         assertEquals(
-          (receipts[0]?.value as Record<string, JsonValue>).printedTotal,
+          (receipts[0]?.value as Record<string, JsonValue> | undefined)
+            ?.printedTotal,
           "-12",
         );
 

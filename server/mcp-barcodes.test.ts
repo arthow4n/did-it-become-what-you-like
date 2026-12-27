@@ -317,9 +317,11 @@ async function exerciseBarcodeWorkflow(mode: string) {
     idempotencyKey: "rec-travel-1",
   });
   expect(recCreated.isError).not.toBe(true);
-  const travelReceiptId = (recCreated.structuredContent?.entry as {
-    recordId: string;
-  }).recordId;
+  const createdEntry = recCreated.structuredContent?.entry as
+    | { recordId: string }
+    | undefined;
+  expect(createdEntry?.recordId).toBeTruthy();
+  const travelReceiptId = createdEntry!.recordId;
 
   // Scenario 15: Retrying add_receipt with same idempotencyKey deduplicates.
   const recRetry = await call("add_receipt", {
@@ -436,9 +438,11 @@ async function exerciseBarcodeWorkflow(mode: string) {
     receiptId: "rec-synced",
     needsAssociationWork: true,
   });
-  const remainingUnassigned = (afterRemove.structuredContent?.items as Array<{
-    observation: { id: string };
-  }>).map((i) => i.observation.id);
+  const afterRemoveItems =
+    (afterRemove.structuredContent?.items ?? []) as Array<{
+      observation: { id: string };
+    }>;
+  const remainingUnassigned = afterRemoveItems.map((i) => i.observation.id);
   expect(remainingUnassigned).toContain(obsCoffee.id);
   expect(remainingUnassigned).not.toContain(obsPromo.id);
 
@@ -470,10 +474,14 @@ async function exerciseBarcodeWorkflow(mode: string) {
   const resumedCandidates = await call("discover_enrichment_candidates", {
     requestedFields: ["name", "brand", "package"],
   });
-  const oatlyCandidate = (resumedCandidates.structuredContent?.items as Array<{
-    identifier: { id: string };
-    evaluation: { missingFields: string[]; satisfiedFields: string[] };
-  }>).find((i) => i.identifier.id === oatlyIdent.id)!;
+  const resumedItems =
+    (resumedCandidates.structuredContent?.items ?? []) as Array<{
+      identifier: { id: string };
+      evaluation: { missingFields: string[]; satisfiedFields: string[] };
+    }>;
+  const oatlyCandidate = resumedItems.find(
+    (i) => i.identifier.id === oatlyIdent.id,
+  )!;
   expect(oatlyCandidate.evaluation.missingFields).toEqual(["package"]);
   expect(oatlyCandidate.evaluation.satisfiedFields).toEqual(["name", "brand"]);
 
@@ -532,9 +540,11 @@ async function exerciseBarcodeWorkflow(mode: string) {
   const afterFailure = await call("discover_enrichment_candidates", {
     requestedFields: ["name", "brand", "package"],
   });
-  const afterFailureIds = (afterFailure.structuredContent?.items as Array<{
-    identifier: { id: string };
-  }>).map((i) => i.identifier.id);
+  const afterFailureItems =
+    (afterFailure.structuredContent?.items ?? []) as Array<{
+      identifier: { id: string };
+    }>;
+  const afterFailureIds = afterFailureItems.map((i) => i.identifier.id);
   expect(afterFailureIds).not.toContain(coffeeIdent.id);
   expect(afterFailureIds).not.toContain(oatlyIdent.id);
   expect(afterFailureIds).toEqual([promoIdent.id]);
@@ -543,9 +553,10 @@ async function exerciseBarcodeWorkflow(mode: string) {
   const newAttrPass = await call("discover_enrichment_candidates", {
     requestedFields: ["name", "attributes.ingredients"],
   });
-  const newAttrIds = (newAttrPass.structuredContent?.items as Array<{
+  const newAttrItems = (newAttrPass.structuredContent?.items ?? []) as Array<{
     identifier: { id: string };
-  }>).map((i) => i.identifier.id);
+  }>;
+  const newAttrIds = newAttrItems.map((i) => i.identifier.id);
   expect(newAttrIds).toContain(oatlyIdent.id);
 
   // Scenario 22 & 23: Many-to-many join never duplicates rows or inflates totals; financial amounts untouched.

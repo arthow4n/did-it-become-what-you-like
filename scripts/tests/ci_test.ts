@@ -78,4 +78,12 @@ test("CI and Pages workflows follow reviewed security and task policies", async 
     !/permissions:\s*\n(?:.|\n)*?contents:\s+write/m.test(pages),
     "Pages workflow must never request contents write permission",
   );
+  const pkg = JSON.parse(await readFile("package.json", "utf8")) as {
+    scripts?: { lint?: string };
+  };
+  assert(
+    typeof pkg.scripts?.lint === "string" &&
+      pkg.scripts.lint.includes("--deny-warnings"),
+    "package.json lint script must pass --deny-warnings so warnings fail CI",
+  );
 });

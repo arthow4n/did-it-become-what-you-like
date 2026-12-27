@@ -1,5 +1,3 @@
-/// <reference path="./env.d.ts" />
-
 import type {
   UpdateCheckOutput,
   UpdateInstallPort,

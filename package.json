@@ -12,7 +12,7 @@
     "pages:build": "vite build --config vite.config.ts",
     "fmt": "dprint fmt",
     "fmt:check": "dprint check",
-    "lint": "oxlint src scripts e2e server vite.config.ts vite.gallery.config.ts",
+    "lint": "oxlint --deny-warnings src scripts e2e server vite.config.ts vite.gallery.config.ts",
     "worker:types": "node -e \"require('node:fs').mkdirSync('.cloudflare/types', { recursive: true })\" && wrangler types .cloudflare/types/index.d.ts",
     "typecheck": "npm run worker:types && tsc --noEmit",
     "test": "vitest run",

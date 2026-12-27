@@ -426,19 +426,16 @@ export function createSyncMachine(dependencies: SyncActorDependencies) {
               reenter: true,
               guard: "isQueued",
               actions: assign({
-                ...{
-                  pendingChangeCount: ({ event }) =>
-                    event.output.pendingChangeCount,
-                  unresolvedConflictCount: ({ event }) =>
-                    event.output.conflicts.length,
-                  conflicts: ({ event }) => event.output.conflicts,
-                  lastSyncedAt: ({ event }) => event.output.lastSyncedAt,
-                  knownDevices: () =>
-                    dependencies.registry.ordinaryProjection(),
-                  pendingRequest: () => ({ reason: "local-change" }),
-                  queued: () => false,
-                  error: () => null,
-                },
+                pendingChangeCount: ({ event }) =>
+                  event.output.pendingChangeCount,
+                unresolvedConflictCount: ({ event }) =>
+                  event.output.conflicts.length,
+                conflicts: ({ event }) => event.output.conflicts,
+                lastSyncedAt: ({ event }) => event.output.lastSyncedAt,
+                knownDevices: () => dependencies.registry.ordinaryProjection(),
+                pendingRequest: () => ({ reason: "local-change" }),
+                queued: () => false,
+                error: () => null,
               }),
             },
             {

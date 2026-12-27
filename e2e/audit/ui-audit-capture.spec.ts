@@ -282,7 +282,7 @@ for (const [width, height] of sizes) {
     });
 
     test("settings and backup", async ({ isolatedContext }) => {
-      const { page, snap, press, heading, button, create } = await open(
+      const { page, snap, press, heading, create } = await open(
         isolatedContext,
       );
       await create();

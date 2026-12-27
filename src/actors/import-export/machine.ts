@@ -381,9 +381,10 @@ export function createImportActor(
   snapshot?: Snapshot<unknown>,
 ) {
   const machine = createImportMachine(dependencies);
-  return createActor(machine, {
-    ...(snapshot === undefined ? {} : { snapshot }),
-  });
+  return createActor(
+    machine,
+    snapshot === undefined ? {} : { snapshot },
+  );
 }
 
 export type ExportEvent =
@@ -526,7 +527,8 @@ export function createExportActor(
   snapshot?: Snapshot<unknown>,
 ) {
   const machine = createExportMachine(dependencies);
-  return createActor(machine, {
-    ...(snapshot === undefined ? {} : { snapshot }),
-  });
+  return createActor(
+    machine,
+    snapshot === undefined ? {} : { snapshot },
+  );
 }

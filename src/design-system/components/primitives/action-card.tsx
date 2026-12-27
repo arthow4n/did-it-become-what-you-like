@@ -27,6 +27,7 @@ export function ActionCard(
     ...props
   }: ActionCardProps,
 ) {
+  // Omit idle loading so the exiting spinner cannot crowd the restored label.
   const isBusy = pending || Boolean(isPending);
   const injectedOnClick =
     (props as ActionCardProps & InjectedClickProps).onClick;
@@ -36,7 +37,7 @@ export function ActionCard(
       variant="default"
       component="button"
       disabled={isDisabled}
-      loading={isBusy}
+      loading={isBusy || undefined}
       slot={slot ?? undefined}
       onClick={(event) => {
         injectedOnClick?.(event);

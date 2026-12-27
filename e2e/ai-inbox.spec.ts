@@ -73,6 +73,11 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   await expect(heading("AI inbox")).toBeVisible();
   await expect(rows.getByRole("listitem").filter({ hasText: "星巴克" }))
     .toContainText("SEK -45.50");
+  await expect(
+    rows.getByRole("button", { name: /Edit expense/ }).filter({
+      hasText: "星巴克",
+    }),
+  ).toBeFocused();
   await expect(button("Sync now")).toBeInViewport({ ratio: 1 });
   expect(await chatAmount()).toBe("-35");
   await page.evaluate(() => Reflect.set(window, "failChat", true));
@@ -84,6 +89,40 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   await page.evaluate(() => Reflect.set(window, "failChat", false));
   await button("Retry update").tap();
   await expect.poll(chatAmount).toBe("-45.5");
+  await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
+  // Correcting one suggestion takes a category tap and a choice. The
+  // review state is independent, and only the category changes.
+  const row = rows.getByRole("listitem").filter({ hasText: "星巴克" });
+  const chip = row.getByRole("button", { name: /Category: Uncategorized/ });
+  expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await chip.tap();
+  const picker = page.getByRole("dialog", { name: "Change category" });
+  await expect(picker).toContainText("星巴克");
+  await page.goBack();
+  await expect(picker).toHaveCount(0);
+  await expect(heading("AI inbox")).toBeVisible();
+  await chip.tap();
+  await picker.getByRole("button", { name: "Coffee 咖啡" }).tap();
+  await expect(row.getByRole("button", { name: /Category: Coffee/ }))
+    .toBeVisible();
+  await expect(row).toContainText("New");
+  await button("Sync now").tap();
+  await expect.poll(() =>
+    page.evaluate(() =>
+      Reflect.get(window, "publishedChat")?.expenses.find((e: { id: string }) =>
+        e.id === "e-5"
+      )
+    )
+  ).toMatchObject({
+    id: "e-5",
+    categoryId: "cat-coffee",
+    amount: "-45.5",
+    currency: "SEK",
+    merchant: "星巴克",
+    description: "冰咖啡",
+    date: "2026-12-27",
+    projectId: "project-se",
+  });
   await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
   await button("Mark all reviewed").tap();
   await button("Expenses").tap();
@@ -102,6 +141,7 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   await page.reload();
   await expect(heading("AI inbox")).toBeVisible();
   await expect(rows).toContainText("SEK -45.50");
+  await expect(row).toContainText("Coffee 咖啡");
   await expect(button("Mark all reviewed")).toHaveCount(0);
 });
 

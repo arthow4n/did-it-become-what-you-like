@@ -21,6 +21,15 @@ export async function installRecoveryDrive(
     archived: false,
     defaultCurrency: "SEK",
   });
+  dataset.categories.push({
+    schemaVersion: 1,
+    type: "category",
+    id: "cat-coffee",
+    name: "Coffee 咖啡",
+    archived: false,
+    sortOrder: 1,
+    system: false,
+  });
   dataset.expenses.push({
     schemaVersion: 1,
     type: "expense",

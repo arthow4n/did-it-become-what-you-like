@@ -44,6 +44,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     },
     ref,
   ) {
+    // Omit idle loading so the exiting spinner cannot crowd the restored label.
     const isBusy = pending || Boolean(isPending);
     const injectedOnClick = (props as ButtonProps & InjectedClickProps).onClick;
     return (
@@ -54,7 +55,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         variant={mantineButtonVariants[variant]}
         color={variant === "danger" ? "negative" : "accent"}
         disabled={isDisabled}
-        loading={isBusy}
+        loading={isBusy || undefined}
         slot={slot ?? undefined}
         onClick={(event) => {
           injectedOnClick?.(event);

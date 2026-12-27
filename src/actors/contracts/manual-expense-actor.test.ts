@@ -1,5 +1,6 @@
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { createActor } from "xstate";
+import { createExpenseCategoryMachine } from "../manual-expense/category.ts";
 import {
   createManualExpenseMachine,
   isDraftModified,
@@ -785,4 +786,51 @@ test("manual-expense: offline barcode entry saves, reopens, edits, deletes, and 
     1,
   );
   editActor.stop();
+});
+
+test("an inbox category correction preserves the latest fields, ignores double taps and refuses stale categories", async () => {
+  const { local, service } = await createHarness();
+  const original = expenseRecord({ merchant: "Göteborg", time: "13:12" });
+  const latest = { ...original, description: "咖啡", amount: "-39.5" };
+  await service.commitCategory({
+    type: "create",
+    category: {
+      schemaVersion: 1,
+      type: "category",
+      name: "Coffee",
+      id: "cat-coffee",
+      sortOrder: 1,
+      archived: false,
+      system: false,
+    },
+  });
+  await local.transaction(
+    "readwrite",
+    (tx) => tx.put("records", latest.id, latest),
+  );
+  const saved: Expense[] = [];
+  let errors = 0;
+  const actor = createActor(
+    createExpenseCategoryMachine(
+      local,
+      (expense) => saved.push(expense),
+      () => errors++,
+    ),
+  ).start();
+  const event = {
+    type: "expense.categorize" as const,
+    expense: original,
+    categoryId: "cat-coffee",
+  };
+  actor.send(event);
+  actor.send(event);
+  await waitForActorState(actor, "ready");
+  const expected = { ...latest, categoryId: "cat-coffee" };
+  expect(saved).toEqual([expected]);
+  assertEquals(errors, 0);
+  actor.send({ ...event, categoryId: UNCATEGORIZED_CATEGORY_ID });
+  await waitForActorState(actor, "ready");
+  assertEquals(errors, 1);
+  expect((await service.getState()).expenses).toEqual([expected]);
+  actor.stop();
 });

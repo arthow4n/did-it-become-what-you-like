@@ -867,7 +867,11 @@ and multi-device synchronization according to the agreed sync design.
   are appended to a device-local activity log (last 50 entries) inside
   IndexedDB `sync-metadata`. The **AI inbox** shows current values, marks
   removed entries as deleted and returns to the list after corrections.
-  Review entries individually or together. The **Expenses** preview opens a
+  A standalone purchase can be recategorized directly in two taps without
+  leaving the list. Choosing a category preserves all other fields and
+  leaves review status under the owner's control. Receipts open for
+  item-level correction. Review entries individually or together.
+  The **Expenses** preview opens a
   single new entry directly or takes the owner to the inbox for a batch.
   Check for new entries on return from chat even during the Drive cooldown.
   Local changes switch the inbox action to **Sync now** so a correction

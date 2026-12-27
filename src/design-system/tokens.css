@@ -359,6 +359,10 @@
     align-items: center;
   }
 
+  /* Restore labels in place after a save, including fast sync checks. */
+  .ds-button .mantine-Button-inner,
+  .ds-action-card .mantine-Button-inner,
+  .ds-icon-button .mantine-ActionIcon-icon,
   .ds-button,
   .ds-link-button,
   .ds-icon-button,

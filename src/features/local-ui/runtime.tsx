@@ -25,6 +25,7 @@ import {
   createLocalShellMachine,
   type LocalShellEvent,
 } from "../../actors/local-shell.ts";
+import { createExpenseCategoryMachine } from "../../actors/manual-expense/category.ts";
 import type { ManualExpenseOpenRequest } from "../../actors/manual-expense.ts";
 import type {} from "../../actors/contracts/index.ts";
 import {
@@ -173,6 +174,7 @@ export function LocalUiRuntime(
   );
   const currentHistoryRef = useRef<LocalUiHistoryEntry | null>(null);
   const historyTransitionRef = useRef<LocalUiHistoryTransition | null>(null);
+  const inboxReturnFocus = useRef<string | null>(null);
   const expenseReturnFocusRef = useRef<
     | {
       readonly kind: "receipt";
@@ -381,6 +383,21 @@ export function LocalUiRuntime(
       } satisfies LocalShellEvent,
     );
   }, [path, sendShell, shellReady]);
+  useEffect(() => {
+    if (
+      path.startsWith("/expense/edit/") || path.startsWith("/receipt/detail/")
+    ) return;
+    const record = inboxReturnFocus.current;
+    inboxReturnFocus.current = null;
+    if (path !== "/inbox" || !record) return;
+    expenseReturnFocusRef.current = null;
+    // Keep native history scroll restoration, including for a long batch.
+    const trigger = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("[data-inbox-record]"),
+    )
+      .find((button) => button.dataset.inboxRecord === record);
+    trigger?.focus({ preventScroll: true });
+  }, [path]);
   useEffect(() => {
     if (path !== "/expenses") return;
     const request = expenseReturnFocusRef.current;
@@ -726,6 +743,22 @@ export function LocalUiRuntime(
     });
     sendShell({ type: "shell.repository.refresh" });
   }, [organization, sendShell]);
+  const categorize = useActorRef(useMemo(() =>
+    createExpenseCategoryMachine(
+      repository,
+      applyManualSave,
+      () => {
+        setAppNotice(
+          "Couldn’t change the category. Check the latest entry and try again.",
+          "error",
+        );
+        sendShell({ type: "shell.repository.refresh" });
+      },
+    ), [applyManualSave, repository, sendShell, setAppNotice]));
+  const categorizing = useSelector(
+    categorize,
+    (snapshot) => snapshot.matches("saving"),
+  );
   const commitNewExpense = useCallback(async (
     input: Parameters<typeof manualCommitter.commit>[0],
   ) => {
@@ -956,11 +989,25 @@ export function LocalUiRuntime(
             : contentPath === "/inbox"
             ? (
               <AiInboxScreen
+                ledger={state}
+                savingCategory={categorizing}
+                onCategorize={(expense, categoryId) =>
+                  categorize.send({
+                    type: "expense.categorize",
+                    expense,
+                    categoryId,
+                  })}
                 existingExpenseIds={existingExpenseIds}
                 existingReceiptIds={existingReceiptIds}
                 offline={shellView.offline}
-                onOpenExpense={(id) => navigate(`/expense/edit/${id}`)}
-                onOpenReceipt={(id) => navigate(`/receipt/detail/${id}`)}
+                onOpenExpense={(id) => {
+                  inboxReturnFocus.current = id;
+                  navigate(`/expense/edit/${id}`);
+                }}
+                onOpenReceipt={(id) => {
+                  inboxReturnFocus.current = id;
+                  navigate(`/receipt/detail/${id}`);
+                }}
                 onSettings={() => navigate("/settings/mcp")}
               />
             )

@@ -64,8 +64,8 @@
   flex-wrap: wrap;
 }
 
-.mcp-ui-sync [role="status"] {
-  flex: 1 1 8rem;
+.mcp-ui-sync > div:first-child {
+  flex: 1 1 7rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -192,4 +192,67 @@
   color: var(--color-text-secondary);
   font-weight: normal;
   font-size: var(--font-size-label);
+}
+
+.mcp-ui-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.mcp-ui-main .mcp-ui-open {
+  width: 100%;
+  min-height: var(--target-min);
+}
+
+.mcp-ui-main:has(.mcp-ui-row__actions) .mcp-ui-open {
+  padding: 0;
+  gap: var(--space-1);
+}
+
+.mcp-ui-row__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+}
+
+.mcp-ui-category.ds-button {
+  padding: 0;
+  min-height: var(--target-min);
+  font-size: var(--font-size-label);
+  font-weight: 500;
+  text-align: start;
+  max-width: 100%;
+}
+
+.mcp-ui-category span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mcp-ui-category svg {
+  flex-shrink: 0;
+}
+
+.mcp-ui-sync {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + var(--space-2));
+  z-index: var(--layer-sticky);
+  background: var(--color-canvas);
+  box-shadow: 0 0 0 var(--space-2) var(--color-canvas);
+}
+
+
+.mcp-ui-row:has(.mcp-ui-row__actions) {
+  padding-bottom: 0;
+}
+
+.mcp-ui-main:has(.mcp-ui-row__actions) + .mcp-ui-chevron {
+  width: var(--control-height);
+  padding-inline: var(--space-4);
+}
+
+.mcp-ui-main button {
+  scroll-margin-block: 5rem;
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ChevronDown, Pencil } from "lucide-react";
+import { ChevronDown, Pencil } from "lucide-react";
 import {
   CanonicalDecimalSchema,
   type Category,
@@ -15,9 +15,8 @@ import {
   InlineNotice,
   ReceiptLineEditor,
   Stack,
-  Text,
-  TextField,
 } from "../../design-system/index.ts";
+import { CategoryChoices } from "../category-choices.tsx";
 import { categoryOptions } from "./types.ts";
 
 function unsignedDecimal(value: string): string {
@@ -217,13 +216,7 @@ export function QuickCategoryDialog({
   const currentCategory =
     categories.find((c) => c.id === line.categoryId)?.name ??
       line.categoryId;
-  const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const options = open ? categoryOptions(categories) : [];
-  const matches = options.filter((option) =>
-    option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-  );
-
   return (
     <AdaptiveDialog
       trigger={
@@ -241,43 +234,19 @@ export function QuickCategoryDialog({
       }
       title="Change category"
       isOpen={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setQuery("");
-      }}
+      onOpenChange={setOpen}
     >
       {(close) => (
-        <Stack gap={2}>
-          <Text size="label" tone="secondary">
-            {line.description || "Unclear item"}
-          </Text>
-          {options.length > 7 && (
-            <TextField
-              type="search"
-              label="Find category"
-              value={query}
-              onChange={setQuery}
-            />
-          )}
-          {matches.length === 0 && <Text>No matching categories</Text>}
-          {matches.map((option) => (
-            <Button
-              key={option.id}
-              variant="quiet"
-              className="local-ui-category-option"
-              aria-pressed={option.id === line.categoryId}
-              onPress={() => {
-                if (line.categoryId !== option.id) onSelect(option.id);
-                close();
-              }}
-            >
-              {option.label}
-              {option.id === line.categoryId && (
-                <Check size={18} aria-hidden="true" />
-              )}
-            </Button>
-          ))}
-        </Stack>
+        open && (
+          <CategoryChoices
+            line={line}
+            categories={categories}
+            onChoose={(id) => {
+              if (line.categoryId !== id) onSelect(id);
+              close();
+            }}
+          />
+        )
       )}
     </AdaptiveDialog>
   );

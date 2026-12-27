@@ -28,6 +28,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
     },
     ref,
   ) {
+    // Omit idle loading so the exiting spinner cannot crowd the restored icon.
     const isBusy = pending || Boolean(isPending);
     const injectedOnClick = (props as IconButtonProps & InjectedClickProps)
       .onClick;
@@ -42,7 +43,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
           : mantineButtonVariants[variant]}
         color={variant === "danger" ? "negative" : "accent"}
         disabled={isDisabled}
-        loading={isBusy}
+        loading={isBusy || undefined}
         slot={slot ?? undefined}
         onClick={(event) => {
           injectedOnClick?.(event);

@@ -113,7 +113,17 @@ export type LocalRecoveryState = {
   readonly source: "backup" | "rebuild" | "none";
 };
 
+export type LocalOpenStage =
+  | "connect"
+  | "upgrade"
+  | "read"
+  | "initialize"
+  | "recover";
+
 export type LocalRepositoryOptions = {
+  /** Only applies while opening the database, never to later transactions. */
+  readonly openSignal?: AbortSignal;
+  readonly onOpenStage?: (stage: LocalOpenStage) => void;
   readonly databaseName?: string;
   readonly deviceId?: string;
   readonly now?: () => string;
@@ -332,6 +342,7 @@ export function openDatabase(
   name: string,
   beforeRequest?: (operation: string) => void,
   allowUpgrade = true,
+  opening?: Pick<LocalRepositoryOptions, "openSignal" | "onOpenStage">,
 ): Promise<IDBDatabase> {
   let openRequest: IDBOpenDBRequest;
   try {
@@ -345,12 +356,17 @@ export function openDatabase(
     );
   }
   return new Promise<IDBDatabase>((resolve, reject) => {
+    // IDBOpenDBRequest has no cancel(). Do not let a late response start
+    // hydration or keep a connection open after the caller has moved on.
+    let blocked = false;
+    const abandoned = () => blocked || opening?.openSignal?.aborted;
     openRequest.onupgradeneeded = (event) => {
-      if (!allowUpgrade) {
+      if (!allowUpgrade || abandoned()) {
         openRequest.transaction?.abort();
         return;
       }
       try {
+        opening?.onOpenStage?.("upgrade");
         createStores(
           openRequest.result,
           openRequest.transaction!,
@@ -363,18 +379,25 @@ export function openDatabase(
     };
     openRequest.onsuccess = () => {
       const database = openRequest.result;
+      if (abandoned()) {
+        database.close();
+        reject(adapterError("aborted", "local.database.open"));
+        return;
+      }
       database.onversionchange = () => database.close();
       resolve(database);
     };
     openRequest.onerror = () =>
       reject(mapIndexedDbError(openRequest.error, "local.database.open"));
-    openRequest.onblocked = () =>
+    openRequest.onblocked = () => {
+      blocked = true;
       reject(
         adapterError(
           "unavailable",
           ADAPTER_DIAGNOSTIC_OPERATIONS.localDbBlocked,
         ),
       );
+    };
   });
 }
 

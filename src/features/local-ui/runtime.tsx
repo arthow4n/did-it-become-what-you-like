@@ -28,6 +28,7 @@ import {
 import type { ManualExpenseOpenRequest } from "../../actors/manual-expense.ts";
 import type {} from "../../actors/contracts/index.ts";
 import {
+  type LocalOpenStage,
   type LocalRepository,
   openLocalRepository,
   readDeviceLocalSettings,
@@ -1090,25 +1091,45 @@ export function LocalApp() {
   const [repository, setRepository] = useState<LocalRepository | null>(null);
   const [error, setError] = useState<{ code: AdapterErrorCode } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [stage, setStage] = useState<LocalOpenStage>("connect");
   const supported = isSupportedBrowser();
   useEffect(() => {
     if (!supported) return;
-    let active = true;
     let connection: LocalRepository | undefined;
-    void openLocalRepository().then((opened) => {
-      if (active) {
+    const opening = new AbortController();
+    const { signal } = opening;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A mobile browser can leave an IDB request pending indefinitely on
+    // resume. Retry once in the same page. A late result must never replace
+    // the new connection. A large but healthy ledger may still take longer.
+    void openLocalRepository({
+      openSignal: signal,
+      onOpenStage: (step) => {
+        if (signal.aborted) return;
+        setStage(step);
+        clearTimeout(timer);
+        if (attempt === 0 && (step === "connect" || step === "read")) {
+          timer = setTimeout(() => {
+            opening.abort();
+            setAttempt(1);
+          }, 8000);
+        }
+      },
+    }).then((opened) => {
+      if (!signal.aborted) {
         connection = opened;
         setRepository(opened);
       } else opened.close();
     }).catch((failure: unknown) => {
-      if (active) {
+      if (!signal.aborted) {
         setError({
           code: mapAdapterError(failure, "local.database.open").code,
         });
       }
-    });
+    }).finally(() => clearTimeout(timer));
     return () => {
-      active = false;
+      clearTimeout(timer);
+      opening.abort();
       connection?.close();
     };
   }, [supported, attempt]);
@@ -1116,8 +1137,7 @@ export function LocalApp() {
   if (!repository) {
     return (
       <Startup
-        key={attempt}
-        stage="storage"
+        stage={stage}
         failure={error}
         onRetry={() => {
           setError(null);

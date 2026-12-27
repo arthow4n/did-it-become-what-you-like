@@ -1,3 +1,4 @@
+import "./validation.ts";
 import { captureDriveHandoff } from "../adapters/drive/session-handoff.ts";
 import { createRoot } from "react-dom/client";
 import { DesignSystemProvider } from "../design-system/provider.tsx";

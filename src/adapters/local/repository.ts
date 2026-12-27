@@ -155,9 +155,19 @@ export class IndexedDbLocalRepository implements LocalRepository {
     const name = safeDatabaseName(options.databaseName ?? LOCAL_DATABASE_NAME);
     const factory = options.indexedDB ?? globalThis.indexedDB;
     if (!factory) throw adapterError("unavailable", "local.database.open");
-    const database = await openDatabase(factory, name, options.beforeRequest);
+    throwIfAborted(options.openSignal);
+    options.onOpenStage?.("connect");
+    const database = await openDatabase(
+      factory,
+      name,
+      options.beforeRequest,
+      true,
+      options,
+    );
     const repository = new IndexedDbLocalRepository(database, options);
     try {
+      throwIfAborted(options.openSignal);
+      options.onOpenStage?.("read");
       await repository.hydrate();
       return repository;
     } catch (error) {
@@ -182,10 +192,22 @@ export class IndexedDbLocalRepository implements LocalRepository {
   private async hydrate(): Promise<void> {
     this.ensureOpen();
     const transaction = this.database.transaction(
-      [...ALL_STORES],
+      [DOCUMENT_STORE, RECORD_STORE, BACKUP_STORE],
       "readonly",
     );
     const done = idbDone(transaction);
+    const signal = this.options.openSignal;
+    const stopReading = () => {
+      // Only a read transaction may be interrupted. Initialization and
+      // recovery below always finish atomically once started.
+      try {
+        transaction.abort();
+      } catch {
+        // A completed transaction cannot be aborted.
+      }
+      this.database.close();
+    };
+    signal?.addEventListener("abort", stopReading, { once: true });
     let documentEntry: StoredDocument | undefined;
     let records: StoredEntry[] = [];
     let recoveryCandidate: {
@@ -252,13 +274,18 @@ export class IndexedDbLocalRepository implements LocalRepository {
       throw isAdapterError(error)
         ? error
         : mapAdapterError(error, "local.database.hydrate");
+    } finally {
+      signal?.removeEventListener("abort", stopReading);
     }
+    throwIfAborted(signal);
     if (!documentEntry) {
+      this.options.onOpenStage?.("initialize");
       const document = documentFromEntries(records, this.deviceId);
       await this.persistInitialDocument(document);
       return;
     }
     if (recoveryCandidate) {
+      this.options.onOpenStage?.("recover");
       await this.recoverDocument(
         recoveryCandidate.document,
         recoveryCandidate.backup,

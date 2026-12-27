@@ -91,6 +91,11 @@ export function useMcpRuntime({
     logEntries,
     ledger,
   ]);
+  // Hiding the preview is temporary. Keep the inbox badge and review state
+  // intact across navigation and resurface the preview on the next arrival.
+  const [hiddenPreview, setHiddenPreview] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [checking, setChecking] = useState(false);
   const [chatUpdate, setChatUpdate] = useState<
     AiActivityStatus["chatUpdate"]
@@ -475,10 +480,18 @@ export function useMcpRuntime({
       checkedAt,
       error: inboxError,
       configured,
-      onDismiss: handleMarkRead,
+      onMarkReviewed: handleMarkRead,
+      previewHidden: unreadEntries.every((entry) =>
+        hiddenPreview.has(entry.opId)
+      ),
+      onHidePreview: () =>
+        setHiddenPreview(
+          new Set(unreadEntries.map((entry) => entry.opId)),
+        ),
     }),
     [
       handleMarkRead,
+      hiddenPreview,
       onSyncNow,
       chatUpdate,
       unreadEntries,

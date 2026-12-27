@@ -46,7 +46,7 @@ export function ExpensesAiActivityBanner({
     () => new Set(receipts.map((receipt) => receipt.id)),
     [receipts],
   );
-  if (!aiActivity) return null;
+  if (!aiActivity || aiActivity.previewHidden) return null;
   return (
     <AiActivityBanner
       entries={aiActivity.unreadEntries}
@@ -59,7 +59,8 @@ export function ExpensesAiActivityBanner({
         const found = expenses.find((expense) => expense.id === expenseId);
         if (found) onEdit(found);
       }}
-      onDismiss={aiActivity.onDismiss}
+      onHidePreview={aiActivity.onHidePreview}
+      onMarkReviewed={aiActivity.onMarkReviewed}
     />
   );
 }

@@ -186,11 +186,12 @@ export type AiActivityBannerProps = ReviewActions & ActivityIds & {
   readonly entries: readonly CurrentActivityEntry[];
   readonly currentProjectId?: string;
   readonly onReview: () => void;
-  readonly onDismiss: (opIds: readonly string[]) => void;
+  readonly onHidePreview: () => void;
+  readonly onMarkReviewed: (opIds: readonly string[]) => void;
 };
 
 export function AiActivityBanner(props: AiActivityBannerProps) {
-  const { entries, onReview, onDismiss } = props;
+  const { entries, onReview, onMarkReviewed } = props;
   const latest = entries[0];
   if (!latest) return null;
   const live = exists(latest, props);
@@ -213,7 +214,7 @@ export function AiActivityBanner(props: AiActivityBannerProps) {
         <span className="mcp-ui-row__top">
           <strong>
             {entries.length > 1 && (
-              <span className="mcp-ui-latest">Latest ·</span>
+              <span className="mcp-ui-latest">Latest ·{" "}</span>
             )}
             {entryTitle(latest)}
           </strong>
@@ -233,11 +234,23 @@ export function AiActivityBanner(props: AiActivityBannerProps) {
           <span className="mcp-ui-row__details">Category redirected</span>
         )}
       </button>
-      <IconButton
-        aria-label="Dismiss"
-        icon={<X />}
-        onPress={() => onDismiss(entries.map((e) => e.opId))}
-      />
+      {entries.length === 1
+        ? (
+          <IconButton
+            aria-label={`Mark ${entryTitle(latest)} reviewed`}
+            title="Mark reviewed"
+            icon={<Check />}
+            onPress={() => onMarkReviewed([latest.opId])}
+          />
+        )
+        : (
+          <IconButton
+            aria-label="Hide preview"
+            title="Hide preview and keep entries new in the AI inbox"
+            icon={<X />}
+            onPress={props.onHidePreview}
+          />
+        )}
     </div>
   );
 }
@@ -424,7 +437,7 @@ export function AiInboxScreen(
                   <Button
                     variant="quiet"
                     onPress={() =>
-                      activity?.onDismiss(unread.map((e) => e.opId))}
+                      activity?.onMarkReviewed(unread.map((e) => e.opId))}
                   >
                     Mark all reviewed
                   </Button>
@@ -453,7 +466,7 @@ export function AiInboxScreen(
                       showUnreadBadge
                       onOpenExpense={props.onOpenExpense}
                       onOpenReceipt={props.onOpenReceipt}
-                      onReviewed={(opId) => activity?.onDismiss([opId])}
+                      onReviewed={(opId) => activity?.onMarkReviewed([opId])}
                     />
                   );
                 })}

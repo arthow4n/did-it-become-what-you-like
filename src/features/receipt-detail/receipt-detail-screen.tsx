@@ -2,6 +2,7 @@ import { shallowEqual, useActorRef, useSelector } from "@xstate/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Check,
   CircleCheck,
   Pencil,
   Plus,
@@ -38,6 +39,7 @@ import {
   ReceiptReconciliation,
   Stack,
   StatusPanel,
+  StickyActionBar,
   Text,
 } from "../../design-system/index.ts";
 import { lineDescription, type ReceiptDetailScreenProps } from "./types.ts";
@@ -48,6 +50,7 @@ import type {
 import { ReceiptDetailEditors } from "./editors.tsx";
 import { selectReceiptDetailView } from "./selectors.ts";
 import { QuickCategoryDialog } from "../receipt-ui/review-screen.tsx";
+import { useAiActivityStatus } from "../sync-ui/index.ts";
 
 function toObservationDrafts(
   observations: readonly BarcodeObservation[],
@@ -69,6 +72,37 @@ function toObservationDrafts(
 }
 
 type LineFilter = "all" | "uncategorized" | "adjustments";
+
+function ReceiptReviewActions({ receiptId, disabled, onReturn }: {
+  receiptId: string;
+  disabled: boolean;
+  onReturn: () => void;
+}) {
+  const activity = useAiActivityStatus();
+  const entry = activity?.unreadEntries.find((candidate) =>
+    candidate.kind === "receipt" && candidate.recordId === receiptId
+  );
+  if (!activity || !entry) return null;
+  return (
+    <StickyActionBar className="local-ui-receipt-detail__review">
+      <Button variant="secondary" isDisabled={disabled} onPress={onReturn}>
+        Later
+      </Button>
+      <Button
+        isDisabled={disabled}
+        onPress={() => {
+          activity.onMarkReviewed([entry.opId]);
+          onReturn();
+        }}
+      >
+        <Icon>
+          <Check />
+        </Icon>{" "}
+        Mark reviewed
+      </Button>
+    </StickyActionBar>
+  );
+}
 
 export function ReceiptDetailScreen({
   service,
@@ -745,6 +779,12 @@ export function ReceiptDetailScreen({
           </FormActions>
         )}
       </Stack>
+
+      <ReceiptReviewActions
+        receiptId={receiptId}
+        disabled={!view.ready}
+        onReturn={() => send({ type: "receipt.detail.back" })}
+      />
 
       <ReceiptDetailEditors
         actor={actor}

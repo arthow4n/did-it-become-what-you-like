@@ -36,6 +36,11 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   const rows = page.getByRole("list", { name: "Recent AI activity" });
   await expect(rows.getByRole("listitem")).toHaveCount(6);
   await expect(rows.getByText("Hemköp 2", { exact: true })).toBeInViewport();
+  await button("Expenses").tap();
+  await button("Hide preview").tap();
+  await expect(summary).toHaveCount(0);
+  await button("AI inbox, 6 new").tap();
+  await expect(rows.getByText("New", { exact: true })).toHaveCount(6);
   const chatAmount = () =>
     page.evaluate(() =>
       Reflect.get(window, "publishedChat")?.expenses.find((e: { id: string }) =>
@@ -208,6 +213,11 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
   await page.getByRole("button", { name: /Back to/ }).tap();
   await expect(rows).toContainText("SEK -185.50");
   await expect(rows).toContainText("Printed SEK -192");
+  await expect(rows).toContainText("New");
+  await rows.getByText("ICA Nära", { exact: true }).tap();
+  await expect(button("Later")).toBeInViewport({ ratio: 1 });
+  await button("Later").tap();
+  await expect(rows).toContainText("New");
   await rows.getByText("ICA Nära", { exact: true }).tap();
   await button("Adjustments").tap();
   await expect(button("Add adjustment")).toBeInViewport({ ratio: 1 });
@@ -220,8 +230,10 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
   await expect(page.getByText("Rabatt", { exact: true })).toBeVisible();
   await expect(lines).toHaveCount(1);
   await expect(page.getByText("SEK -181", { exact: true })).toBeVisible();
-  await button("Back to AI inbox").tap();
+  await expect(button("Mark reviewed")).toBeInViewport({ ratio: 1 });
+  await button("Mark reviewed").tap();
   await expect(rows).toContainText("SEK -181");
+  await expect(page.getByText("All reviewed", { exact: true })).toBeVisible();
   await expect(rows).toContainText("6 items · 1 adjustment");
   await expect(rows).toContainText("09:48");
   await button("Sync now").tap();
@@ -272,6 +284,7 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
   await target.tap();
   await expect(lines.nth(5)).toBeFocused();
   await expect(lines.nth(5)).toBeInViewport({ ratio: 1 });
+  await expect(button("Mark reviewed")).toHaveCount(0);
   await page.goBack();
   await expect(target).toBeFocused();
   await expect(target).toBeInViewport({ ratio: 1 });

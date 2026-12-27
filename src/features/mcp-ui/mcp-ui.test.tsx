@@ -64,10 +64,11 @@ function makeEntry(
   };
 }
 
-test("AiActivityBanner is hidden when empty, shows the latest purchase and links to the inbox, handles deleted items, and dismisses", async () => {
+test("AiActivityBanner is hidden when empty, shows the latest purchase and links to the inbox, handles deleted items, and hides the preview without marking a batch reviewed", async () => {
   const onOpenReceipt = vi.fn();
   const onOpenExpense = vi.fn();
-  const onDismiss = vi.fn();
+  const onMarkReviewed = vi.fn();
+  const onHidePreview = vi.fn();
   const onReview = vi.fn();
 
   await withComponentHarness(async ({ render, window }) => {
@@ -82,7 +83,8 @@ test("AiActivityBanner is hidden when empty, shows the latest purchase and links
             existingReceiptIds: new Set<string>(),
             onOpenReceipt,
             onOpenExpense,
-            onDismiss,
+            onHidePreview,
+            onMarkReviewed,
           }),
         );
         expect(within(document.body).queryByRole("status")).toBeNull();
@@ -126,7 +128,8 @@ test("AiActivityBanner is hidden when empty, shows the latest purchase and links
             existingReceiptIds: new Set(["receipt-live"]),
             onOpenReceipt,
             onOpenExpense,
-            onDismiss,
+            onHidePreview,
+            onMarkReviewed,
           }),
         );
 
@@ -159,9 +162,10 @@ test("AiActivityBanner is hidden when empty, shows the latest purchase and links
         fireEvent.click(view.getByRole("button", { name: /Edit expense/ }));
         expect(onOpenExpense).toHaveBeenCalledWith("exp-live");
 
-        fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+        fireEvent.click(view.getByRole("button", { name: "Hide preview" }));
         await settle();
-        expect(onDismiss).toHaveBeenCalledWith(["op-rec", "op-exp", "op-del"]);
+        expect(onHidePreview).toHaveBeenCalledOnce();
+        expect(onMarkReviewed).not.toHaveBeenCalled();
       },
     );
   });
@@ -351,11 +355,12 @@ function AiBannerConsumer() {
     existingReceiptIds: new Set(["receipt-e2e-1"]),
     onOpenReceipt: () => undefined,
     onOpenExpense: () => undefined,
-    onDismiss: aiActivity.onDismiss,
+    onHidePreview: aiActivity.onHidePreview,
+    onMarkReviewed: aiActivity.onMarkReviewed,
   });
 }
 
-test("SyncPortabilityRuntime ingests pending MCP receipt on sync, acknowledges it, persists activity, and allows dismiss", async () => {
+test("SyncPortabilityRuntime ingests pending MCP receipt on sync, acknowledges it, persists activity, and marks the single entry reviewed", async () => {
   const databaseName = `did-it-become-what-you-like-mcp-rt-${Date.now()}-${
     Math.floor(Math.random() * 1_000_000)
   }`;
@@ -504,14 +509,16 @@ test("SyncPortabilityRuntime ingests pending MCP receipt on sync, acknowledges i
             merchant: "Lidl",
           });
 
-          const logBeforeDismiss = await readMcpActivityLog(repository);
-          expect(logBeforeDismiss.entries).toHaveLength(1);
-          expect(logBeforeDismiss.entries[0]?.read).toBe(false);
+          const logBeforeReview = await readMcpActivityLog(repository);
+          expect(logBeforeReview.entries).toHaveLength(1);
+          expect(logBeforeReview.entries[0]?.read).toBe(false);
 
-          fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+          fireEvent.click(
+            view.getByRole("button", { name: /Mark .* reviewed/ }),
+          );
           await waitFor(async () => {
-            const logAfterDismiss = await readMcpActivityLog(repository);
-            expect(logAfterDismiss.entries[0]?.read).toBe(true);
+            const logAfterReview = await readMcpActivityLog(repository);
+            expect(logAfterReview.entries[0]?.read).toBe(true);
             expect(view.queryByText("1 entry added by AI")).toBeNull();
           });
 
@@ -652,7 +659,8 @@ test("SyncPortabilityRuntime ingests AI inbox within the 1-hour Drive cooldown, 
       existingReceiptIds: new Set<string>(),
       onOpenReceipt: () => undefined,
       onOpenExpense: () => undefined,
-      onDismiss: activity.onDismiss,
+      onHidePreview: activity.onHidePreview,
+      onMarkReviewed: activity.onMarkReviewed,
     });
   }
 

@@ -889,8 +889,12 @@ and multi-device synchronization according to the agreed sync design.
   leaving the list. Choosing a category preserves all other fields and
   leaves review status under the owner's control. Receipts open for
   item-level correction. Review entries individually or together.
-  The **Expenses** preview opens a
-  single new entry directly or takes the owner to the inbox for a batch.
+  The **Expenses** preview opens a single new entry directly or takes the
+  owner to the inbox for a batch. Hiding a batch preview preserves every
+  unread entry. A new arrival surfaces the preview again. A checkmark
+  marks just the displayed entry reviewed. An unread receipt also offers
+  **Later** and **Mark reviewed** while inspecting its items. Both return
+  to the previous screen and only the latter changes review status.
   Check for new entries on return from chat even during the Drive cooldown.
   Local changes switch the inbox action to **Sync now** so a correction
   can reach the assistant without waiting for automatic sync. Report a chat

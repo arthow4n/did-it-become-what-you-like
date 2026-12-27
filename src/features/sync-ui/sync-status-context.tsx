@@ -21,7 +21,9 @@ export type AiActivityStatus = {
   readonly configured?: boolean;
   readonly error?: string;
   readonly unreadEntries: readonly CurrentActivityEntry[];
-  readonly onDismiss: (opIds: readonly string[]) => void;
+  readonly previewHidden: boolean;
+  readonly onHidePreview: () => void;
+  readonly onMarkReviewed: (opIds: readonly string[]) => void;
 };
 
 export type SyncStatusContextValue = {

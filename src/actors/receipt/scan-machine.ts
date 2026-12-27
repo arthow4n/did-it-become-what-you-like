@@ -13,6 +13,7 @@ import {
 } from "../../adapters/receipt-ai/schema.ts";
 import {
   isReceiptDomainError,
+  newReceiptLineId,
   normalizeReceiptExtractionDraft,
   type ReceiptReviewDraft,
   validateReceiptReviewDraft,
@@ -44,12 +45,6 @@ export type ReceiptScanMachineDependencies = {
 };
 
 export type ReceiptScanInputLike = ReceiptScanInput;
-
-function defaultLineId(): StableId {
-  const value = globalThis.crypto?.randomUUID?.() ??
-    `${Date.now()}-${Math.random()}`;
-  return `receipt-line-${value}`;
-}
 
 function scanStepError(
   error: unknown,
@@ -137,11 +132,12 @@ async function extractReview(
 
     let review: ReceiptReviewDraft;
     try {
+      let position = 0;
       review = normalizeReceiptExtractionDraft(draft, {
         projectId: input.projectId,
         currency: input.currency,
         categoryCatalogue: input.categoryCatalogue,
-        nextId: dependencies.nextLineId ?? defaultLineId,
+        nextId: dependencies.nextLineId ?? (() => newReceiptLineId(position++)),
         scanMode: input.scanMode,
         today,
       });

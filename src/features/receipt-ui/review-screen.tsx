@@ -10,8 +10,11 @@ import {
   TimeOfDaySchema,
 } from "../../domain/index.ts";
 import {
+  newReceiptLineId,
+  nextReceiptLinePosition,
   type ReceiptCommitResult,
   type ReceiptDraftLine,
+  receiptLineKey,
   receiptMismatchDifference,
   type ReceiptReviewDraft,
   receiptSelectedTotal,
@@ -52,11 +55,7 @@ import {
   selectReviewLinks,
 } from "./review-line.tsx";
 import { useNotifyLocalMutation } from "../sync-ui/index.ts";
-import {
-  makeLineId,
-  type ReceiptReviewMode,
-  useDirtyBeforeUnload,
-} from "./types.ts";
+import { type ReceiptReviewMode, useDirtyBeforeUnload } from "./types.ts";
 
 function unsignedDecimal(value: string): string {
   return value.startsWith("-") ? value.slice(1) : value;
@@ -122,7 +121,7 @@ export function ReceiptReviewScreen({
   const [metadataOpen, setMetadataOpen] = useState(false);
   // A render-time initializer can be reused by React Compiler across adds.
   // Reserve one ID for the open editor and rotate it after each accepted line.
-  const [nextLineId, setNextLineId] = useState(makeLineId);
+  const [lineKey, setLineKey] = useState(receiptLineKey);
   const [metadataError, setMetadataError] = useState<string>();
   const doneRef = useRef(false);
   const syncMutationHandled = useRef(false);
@@ -290,7 +289,14 @@ export function ReceiptReviewScreen({
   const selectedTotal = receiptSelectedTotal(review);
   const difference = receiptMismatchDifference(review);
   const emptyManual = isManual && !review.lines.length;
-  const selectedCount = review.lines.filter((line) => line.selected).length;
+  const selected = review.lines.filter((line) => line.selected);
+  const selectedCount = selected.length;
+  const hasAdjustments = review.lines.some((line) =>
+    line.type === "adjustment"
+  );
+  const selectedNoun = selected.some((line) => line.type === "adjustment")
+    ? "line"
+    : "item";
   const categories = state.categories;
   const updateParent = (parent: ReceiptReviewDraft["parent"]) => {
     if (
@@ -308,6 +314,10 @@ export function ReceiptReviewScreen({
     send({ type: "receipt.review.change-parent", parent });
     setMetadataOpen(false);
   };
+  const nextLineId = newReceiptLineId(
+    nextReceiptLinePosition(review.lines),
+    lineKey,
+  );
   const newLine = {
     type: "purchase" as const,
     id: nextLineId,
@@ -338,7 +348,7 @@ export function ReceiptReviewScreen({
       type: "receipt.review.add-line",
       line: { ...line, selected: true },
     });
-    setNextLineId(makeLineId());
+    setLineKey(receiptLineKey());
   };
   const closeReview = () => {
     if (snapshot.hasTag("saving")) return;
@@ -515,7 +525,11 @@ export function ReceiptReviewScreen({
         >
           <Inline justify="space-between">
             <Heading level={2} size="md">
-              {emptyManual ? "Receipt items" : `Items (${review.lines.length})`}
+              {emptyManual
+                ? "Receipt items"
+                : `${
+                  hasAdjustments ? "Lines" : "Items"
+                } (${review.lines.length})`}
             </Heading>
             <LineEditorDialog
               line={newLine}
@@ -578,8 +592,9 @@ export function ReceiptReviewScreen({
                 {selectedCount === 0
                   ? "Select items to save"
                   : isManual
-                  ? "Save receipt with " + selectedCount + " " +
-                    (selectedCount === 1 ? "item" : "items")
+                  ? `Save receipt with ${selectedCount} ${selectedNoun}${
+                    selectedCount === 1 ? "" : "s"
+                  }`
                   : isMenu
                   ? "Save " + selectedCount + " selected " +
                     (selectedCount === 1 ? "item" : "items") + " · " +

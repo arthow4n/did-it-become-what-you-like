@@ -2,6 +2,7 @@ import {
   type CanonicalDecimal,
   parseCanonicalDecimal,
 } from "../schema/index.ts";
+import { compareReceiptLines } from "../receipt/line-order.ts";
 import { moneyAdd, moneyCompare } from "../money/index.ts";
 import type {
   Expense,
@@ -359,7 +360,7 @@ export function groupExpensesByReceipt(
     id,
     projectId: group.receipt.projectId,
     receipt: group.receipt,
-    lines: group.lines,
+    lines: group.lines.sort(compareReceiptLines),
     total: group.total,
   }));
 }

@@ -25,12 +25,14 @@ export function ExpensesSyncStatus() {
 export function ExpensesAiActivityBanner({
   expenses,
   receipts,
+  currentProjectId,
   onEdit,
   onViewReceipt,
   onReview,
 }: {
   readonly expenses: readonly Expense[];
   readonly receipts: readonly ReceiptParent[];
+  readonly currentProjectId?: string;
   readonly onEdit: (expense: Expense) => void;
   readonly onReview: () => void;
   readonly onViewReceipt: (receiptId: string, focusedLineId?: string) => void;
@@ -48,6 +50,7 @@ export function ExpensesAiActivityBanner({
   return (
     <AiActivityBanner
       entries={aiActivity.unreadEntries}
+      currentProjectId={currentProjectId}
       onReview={onReview}
       existingExpenseIds={existingExpenseIds}
       existingReceiptIds={existingReceiptIds}

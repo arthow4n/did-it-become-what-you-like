@@ -390,7 +390,12 @@ and multi-device synchronization according to the agreed sync design.
 
 - A saved receipt can be reopened from its receipt group with a clear **View
   receipt** action. Activating an individual saved line may open the same detail
-  view with that line focused; it never opens the manual-expense editor.
+  view with that line focused. Returning restores the expanded group and
+  selected line when it is still visible under the current filters.
+- New receipts preserve product order and adjustment order across reload and
+  sync, so the owner can compare the saved items with the original photo.
+  Show purchases and adjustments separately in item counts. Both contribute
+  to the signed total.
 - Receipt detail shows the merchant, occurred-at date and optional time,
   currency, printed total, selected-line total, difference, purchase lines, and
   adjustments before edit or destructive actions are offered.

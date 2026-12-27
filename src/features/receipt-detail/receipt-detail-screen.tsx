@@ -167,7 +167,7 @@ export function ReceiptDetailScreen({
     if (!target) return;
     focusedLineRef.current = focusedLineId;
     target.focus({ preventScroll: true });
-    target.scrollIntoView?.({ block: "nearest" });
+    target.scrollIntoView?.({ block: "center" });
   }, [focusedLineId, view.aggregate]);
 
   useEffect(() => {
@@ -185,7 +185,7 @@ export function ReceiptDetailScreen({
     if (!target) return;
     pendingAddedLineIds.current = null;
     target.focus({ preventScroll: true });
-    target.scrollIntoView?.({ block: "nearest" });
+    target.scrollIntoView?.({ block: "center" });
   }, [view.hasAddLineDraft, view.aggregate]);
 
   useEffect(() => {

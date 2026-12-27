@@ -8,11 +8,11 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { shallowEqual } from "@xstate/react";
-import type { McpActivityEntry } from "../../domain/mcp/index.ts";
+import type { CurrentActivityEntry } from "../mcp-ui/current-activity.ts";
 import type { SyncConnectionViewModel } from "./types.ts";
 
 export type AiActivityStatus = {
-  readonly entries: readonly McpActivityEntry[];
+  readonly entries: readonly CurrentActivityEntry[];
   readonly onCheck?: () => void;
   readonly onSyncNow?: () => void;
   readonly chatUpdate?: "published" | "failed";
@@ -20,7 +20,7 @@ export type AiActivityStatus = {
   readonly checkedAt?: Date;
   readonly configured?: boolean;
   readonly error?: string;
-  readonly unreadEntries: readonly McpActivityEntry[];
+  readonly unreadEntries: readonly CurrentActivityEntry[];
   readonly onDismiss: (opIds: readonly string[]) => void;
 };
 

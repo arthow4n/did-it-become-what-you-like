@@ -19,6 +19,7 @@ import {
   queryExpenses,
   summarizeTotals,
 } from "../src/domain/queries/index.ts";
+import { receiptLinePrefix } from "../src/domain/receipt/line-order.ts";
 import { ensureOutflowSign } from "../src/domain/receipt/arithmetic.ts";
 import {
   AssociationReviewSchema,
@@ -1541,7 +1542,7 @@ export async function executeMcpTool(
       purchaseLines.push({
         schemaVersion: CURRENT_SCHEMA_VERSION,
         type: "receipt-purchase-line",
-        id: ctx.randomId("receipt-line"),
+        id: ctx.randomId(receiptLinePrefix(index)),
         receiptId,
         projectId: project.id,
         categoryId,
@@ -1572,7 +1573,7 @@ export async function executeMcpTool(
       adjustments.push({
         schemaVersion: CURRENT_SCHEMA_VERSION,
         type: "receipt-adjustment",
-        id: ctx.randomId("receipt-adj"),
+        id: ctx.randomId(receiptLinePrefix(purchaseLines.length + index)),
         receiptId,
         projectId: project.id,
         categoryId,

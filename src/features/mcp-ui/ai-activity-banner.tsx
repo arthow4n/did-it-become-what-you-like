@@ -11,7 +11,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { McpActivityEntry } from "../../domain/mcp/index.ts";
+import type { CurrentActivityEntry } from "./current-activity.ts";
 import {
   AdaptiveDialog,
   Button,
@@ -24,6 +24,7 @@ import {
   List,
   ListRow,
   MoneyText,
+  receiptLineSummary,
   Stack,
   Text,
 } from "../../design-system/index.ts";
@@ -35,16 +36,17 @@ import {
 import { canSyncNow, syncStatusCopy } from "../sync-ui/sync-status.ts";
 import "./mcp-ui.css";
 
-function entryTitle(entry: McpActivityEntry) {
+function entryTitle(entry: CurrentActivityEntry) {
   return entry.merchant?.trim() || entry.description.trim() ||
     (entry.kind === "receipt" ? "Receipt" : "Expense");
 }
 
-function entryCategory(entry: McpActivityEntry) {
+function entryCategory(entry: CurrentActivityEntry) {
   if (entry.kind === "expense") return entry.categoryName;
-  return entry.lineCount
-    ? `Receipt · ${entry.lineCount} ${entry.lineCount === 1 ? "item" : "items"}`
-    : "Receipt";
+  if (!entry.lineCount) return "Receipt";
+  return entry.adjustmentCount === undefined
+    ? `Receipt · ${entry.lineCount} ${entry.lineCount === 1 ? "line" : "lines"}`
+    : `Receipt · ${receiptLineSummary(entry.lineCount, entry.adjustmentCount)}`;
 }
 
 type ReviewActions = {
@@ -52,14 +54,14 @@ type ReviewActions = {
   readonly onOpenExpense: (expenseId: string) => void;
 };
 
-function openEntry(entry: McpActivityEntry, actions: ReviewActions) {
+function openEntry(entry: CurrentActivityEntry, actions: ReviewActions) {
   if (entry.kind === "receipt") actions.onOpenReceipt(entry.recordId);
   else actions.onOpenExpense(entry.recordId);
 }
 
 export function AiActivityEntryRow(
   props: ReviewActions & {
-    entry: McpActivityEntry;
+    entry: CurrentActivityEntry;
     exists: boolean;
     showUnreadBadge?: boolean;
     onCategory?: () => void;
@@ -75,6 +77,11 @@ export function AiActivityEntryRow(
     <span className="mcp-ui-row__meta">
       {showUnreadBadge && !entry.read && <strong>New</strong>}
       <DateText value={entry.date} />
+      {entry.time && (
+        <>
+          · <time dateTime={entry.time}>{entry.time.slice(0, 5)}</time>
+        </>
+      )}
       {!props.hideProject && <>{" · "}{entry.projectName}</>}
       {entry.categoryRedirected && <span>Category redirected</span>}
     </span>
@@ -116,6 +123,15 @@ export function AiActivityEntryRow(
                     {subtitle && <span>{subtitle} ·{" "}</span>}
                     {entryCategory(entry)}
                   </span>
+                  {exists && entry.differentPrintedTotal && (
+                    <span className="mcp-ui-row__details">
+                      Printed{" "}
+                      <MoneyText
+                        amount={entry.differentPrintedTotal}
+                        currency={entry.currency}
+                      />
+                    </span>
+                  )}
                   {meta}
                 </>
               )}
@@ -160,14 +176,15 @@ type ActivityIds = {
   readonly existingExpenseIds: ReadonlySet<string>;
   readonly existingReceiptIds: ReadonlySet<string>;
 };
-function exists(entry: McpActivityEntry, ids: ActivityIds) {
+function exists(entry: CurrentActivityEntry, ids: ActivityIds) {
   return (entry.kind === "receipt"
     ? ids.existingReceiptIds
     : ids.existingExpenseIds).has(entry.recordId);
 }
 
 export type AiActivityBannerProps = ReviewActions & ActivityIds & {
-  readonly entries: readonly McpActivityEntry[];
+  readonly entries: readonly CurrentActivityEntry[];
+  readonly currentProjectId?: string;
   readonly onReview: () => void;
   readonly onDismiss: (opIds: readonly string[]) => void;
 };
@@ -206,7 +223,10 @@ export function AiActivityBanner(props: AiActivityBannerProps) {
         </span>
         {single && (
           <span className="mcp-ui-row__details">
-            {entryCategory(latest)} · {latest.projectName}
+            {entryCategory(latest)}
+            {latest.projectId !== props.currentProjectId && (
+              <>· {latest.projectName}</>
+            )}
           </span>
         )}
         {entries.some((e) => e.categoryRedirected) && (

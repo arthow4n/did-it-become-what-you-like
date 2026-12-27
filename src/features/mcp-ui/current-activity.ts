@@ -2,12 +2,17 @@ import { moneySum, receiptLineAmount } from "../../domain/index.ts";
 import type { McpActivityEntry } from "../../domain/mcp/index.ts";
 import type { ProjectCategoryState } from "../../domain/organization.ts";
 
+export type CurrentActivityEntry = McpActivityEntry & {
+  readonly adjustmentCount?: number;
+  readonly differentPrintedTotal?: string;
+};
+
 // The activity log records what arrived. Review and edit the latest ledger
 // values, keeping the original label only when the record has been deleted.
 export function currentActivity(
   entries: readonly McpActivityEntry[],
   ledger?: ProjectCategoryState,
-): readonly McpActivityEntry[] {
+): readonly CurrentActivityEntry[] {
   if (!ledger || entries.length === 0) return entries;
   const projects = new Map(ledger.projects.map((p) => [p.id, p.name]));
   const categories = new Map(ledger.categories.map((c) => [c.id, c.name]));
@@ -17,13 +22,18 @@ export function currentActivity(
   // a reference for reconciliation and can legitimately differ after edits.
   const totals = new Map(
     entries.filter((entry) => entry.kind === "receipt")
-      .map((entry) => [entry.recordId, [] as string[]]),
+      .map((
+        entry,
+      ) => [entry.recordId, { amounts: [] as string[], adjustments: 0 }]),
   );
   for (
     const lines of [ledger.receiptPurchaseLines, ledger.receiptAdjustments]
   ) {
     for (const line of lines) {
-      totals.get(line.receiptId)?.push(receiptLineAmount(line));
+      const total = totals.get(line.receiptId);
+      if (!total) continue;
+      total.amounts.push(receiptLineAmount(line));
+      if (line.type === "receipt-adjustment") total.adjustments++;
     }
   }
   return entries.map((entry) => {
@@ -41,19 +51,26 @@ export function currentActivity(
       time,
       currency,
     };
-    const lines = totals.get(record.id);
-    return "printedTotal" in record
-      ? {
+    if ("printedTotal" in record) {
+      const lines = totals.get(record.id);
+      if (!lines?.amounts.length) return current;
+      const amount = moneySum(lines.amounts);
+      return {
         ...current,
-        amount: lines?.length ? moneySum(lines) : entry.amount,
-        lineCount: lines?.length || entry.lineCount,
+        amount,
+        lineCount: lines.amounts.length,
+        adjustmentCount: lines.adjustments,
+        differentPrintedTotal: amount !== record.printedTotal
+          ? record.printedTotal
+          : undefined,
         description: "",
-      }
-      : {
-        ...current,
-        amount: record.amount,
-        description: record.description,
-        categoryName: categories.get(record.categoryId) ?? entry.categoryName,
       };
+    }
+    return {
+      ...current,
+      amount: record.amount,
+      description: record.description,
+      categoryName: categories.get(record.categoryId) ?? entry.categoryName,
+    };
   });
 }

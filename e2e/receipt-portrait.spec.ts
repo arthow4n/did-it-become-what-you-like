@@ -56,12 +56,20 @@ test("two receipt items, a discount and a deposit survive reload and balance exa
   await expect(page.getByText("SEK +5", { exact: true })).toBeVisible();
   await expect(page.getByText("SEK -2.50", { exact: true })).toBeVisible();
   await expect(page.getByText("SEK -99.90", { exact: true })).toHaveCount(2);
-  await button("Save receipt with 4 items").tap();
+  await button("Save receipt with 4 lines").tap();
   await expect(page.getByRole("group", { name: "Money summary" }))
     .toContainText("SEK -99.90");
   await page.reload();
   await expect(page.getByRole("group", { name: "Money summary" }))
     .toContainText("SEK -99.90");
   await expect(page.locator("[data-receipt-group-id]")).toHaveCount(1);
+  const group = page.locator("[data-receipt-group-id]");
+  await expect(group).toContainText("2 items · 2 adjustments");
+  await expect(group.getByRole("listitem")).toContainText([
+    "Gurkmeja",
+    "原味優格 Äpple",
+    "Rabatt",
+    "Pant",
+  ]);
   expect(errors).toEqual([]);
 });

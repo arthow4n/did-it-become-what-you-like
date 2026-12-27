@@ -21,7 +21,8 @@ export async function queueChatReceipt(page: Page) {
       userEmail: "test@example.com",
       mcpStore,
       getDriveState: async () => ({ status: "ok", snapshot }),
-      randomId: (prefix) => prefix + "-" + (++nextId),
+      // Deliberately sort opposite to insertion order, like unrelated UUIDs.
+      randomId: (prefix) => prefix + "-" + (999 - ++nextId),
       now: createTestClock("2026-12-27T09:00:00.000Z").now,
     };
     const date = "2026-12-27";

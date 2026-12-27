@@ -652,6 +652,11 @@
     scroll-margin-block: var(--space-5);
   }
 
+  .local-ui-receipt-detail__line:focus {
+    background: var(--color-info-surface);
+    box-shadow: 0 0 0 var(--space-2) var(--color-info-surface);
+  }
+
   .local-ui-receipt-detail__line:focus-visible {
     outline: var(--focus-ring-width) solid var(--color-focus-ring);
     outline-offset: var(--focus-ring-offset);

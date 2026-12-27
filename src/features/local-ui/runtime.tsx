@@ -179,6 +179,7 @@ export function LocalUiRuntime(
     | {
       readonly kind: "receipt";
       readonly receiptId: string;
+      readonly focusedLineId?: string;
       readonly scroll?: number;
     }
     | {
@@ -416,7 +417,12 @@ export function LocalUiRuntime(
     const heading = document.querySelector<HTMLElement>(
       "[data-expenses-list-heading]",
     );
-    const target = parent?.querySelector<HTMLElement>("button") ??
+    const line = request.kind === "receipt" && request.focusedLineId && parent
+      ? Array.from(parent.querySelectorAll<HTMLElement>("[data-expense-id]"))
+        .find((element) => element.dataset.expenseId === request.focusedLineId)
+      : undefined;
+    const target = line?.querySelector<HTMLElement>("button") ??
+      parent?.querySelector<HTMLElement>("button") ??
       (request.kind === "expenses-add" ? add ?? heading : heading ?? add);
     if (!target) return;
     expenseReturnFocusRef.current = null;
@@ -1048,6 +1054,7 @@ export function LocalUiRuntime(
                   expenseReturnFocusRef.current = {
                     kind: "receipt",
                     receiptId,
+                    focusedLineId,
                     scroll: globalThis.scrollY,
                   };
                   navigate(

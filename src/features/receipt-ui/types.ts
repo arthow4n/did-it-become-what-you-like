@@ -11,7 +11,6 @@ import {
   type CalendarDate,
   type Category,
   type DeviceLocalSettings,
-  StableIdSchema,
 } from "../../domain/index.ts";
 import type { ReceiptDraftLine } from "../../domain/receipt.ts";
 
@@ -148,12 +147,6 @@ export function categoryOptions(categories: readonly Category[]) {
     id: category.id,
     label: category.name,
   }));
-}
-
-export function makeLineId(): string {
-  return StableIdSchema.parse(
-    `receipt-line-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`,
-  );
 }
 
 export function lineViewModel(

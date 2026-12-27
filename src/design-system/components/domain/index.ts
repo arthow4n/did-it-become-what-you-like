@@ -35,7 +35,11 @@ export {
   type ExpenseViewModel,
 } from "./expense-row.tsx";
 export { ExpenseList, type ExpenseListProps } from "./expense-list.tsx";
-export { ReceiptGroup, type ReceiptGroupProps } from "./receipt-group.tsx";
+export {
+  ReceiptGroup,
+  type ReceiptGroupProps,
+  receiptLineSummary,
+} from "./receipt-group.tsx";
 export {
   ReceiptReconciliation,
   type ReceiptReconciliationProps,

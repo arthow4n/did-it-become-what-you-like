@@ -2,6 +2,7 @@ import {
   Fragment,
   memo,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -221,6 +222,7 @@ export type ExpenseView = {
   filters: ExpenseFilters;
   search: string;
   breakdown: boolean;
+  receiptExpansion?: ReadonlyMap<string, boolean>;
   limit: number;
 };
 export function ExpensesScreen({
@@ -273,6 +275,14 @@ export function ExpensesScreen({
   const [search, setSearch] = useState(initialView?.search ?? "");
   const [breakdown, setBreakdown] = useState(initialView?.breakdown ?? false);
   const [limit, setLimit] = useState(initialView?.limit ?? PAGE_SIZE);
+  const [receiptExpansion, setReceiptExpansion] = useState<
+    ReadonlyMap<string, boolean>
+  >(
+    () => initialView?.receiptExpansion ?? new Map(),
+  );
+  const rememberReceipt = useCallback((key: string, expanded: boolean) => {
+    setReceiptExpansion((current) => new Map(current).set(key, expanded));
+  }, []);
   const detailsId = useId();
   useEffect(() => {
     onViewChange?.({
@@ -281,6 +291,7 @@ export function ExpensesScreen({
       filters,
       search,
       breakdown,
+      receiptExpansion,
       limit,
     });
   }, [
@@ -289,6 +300,7 @@ export function ExpensesScreen({
     filters,
     search,
     breakdown,
+    receiptExpansion,
     limit,
     onViewChange,
   ]);
@@ -452,6 +464,7 @@ export function ExpensesScreen({
         {onReviewAI && onEdit && onViewReceipt && (
           <ExpensesAiActivityBanner
             onReview={onReviewAI}
+            currentProjectId={currentProject?.id}
             expenses={state.expenses}
             receipts={state.receipts}
             onEdit={onEdit}
@@ -649,6 +662,8 @@ export function ExpensesScreen({
                   onMore={setLimit}
                   groupByDay={allDates || activePeriodUnit !== "day"}
                   filtered={hasFilters}
+                  receiptExpansion={receiptExpansion}
+                  rememberReceipt={rememberReceipt}
                   categoryById={categoryById}
                   expenses={state.expenses}
                   onEdit={onEdit}
@@ -722,6 +737,8 @@ const ExpenseFeed = memo(function ExpenseFeed({
   onMore,
   groupByDay,
   filtered,
+  receiptExpansion,
+  rememberReceipt,
   categoryById,
   expenses,
   onEdit,
@@ -732,6 +749,8 @@ const ExpenseFeed = memo(function ExpenseFeed({
   onMore: (limit: number) => void;
   groupByDay: boolean;
   filtered: boolean;
+  receiptExpansion: ReadonlyMap<string, boolean>;
+  rememberReceipt: (key: string, expanded: boolean) => void;
   categoryById: ReadonlyMap<string, ProjectCategoryState["categories"][number]>;
   expenses: readonly Expense[];
   onEdit?: (expense: Expense) => void;
@@ -792,6 +811,9 @@ const ExpenseFeed = memo(function ExpenseFeed({
                       merchant={entry.group.receipt.merchant ??
                         "Receipt"}
                       date={entry.group.receipt.date}
+                      adjustmentCount={entry.group.lines.filter((item) =>
+                        item.source === "adjustment"
+                      ).length}
                       lines={entry.group.lines.map((item) => ({
                         ...expenseViewModel(item),
                         categoryColor: categoryById.get(item.categoryId)?.color,
@@ -802,8 +824,15 @@ const ExpenseFeed = memo(function ExpenseFeed({
                         amount: entry.group.total,
                         currency: entry.group.receipt.currency,
                       }}
-                      defaultExpanded={filtered ||
-                        (!groupByDay && entry.group.lines.length <= 5)}
+                      defaultExpanded={receiptExpansion.get(
+                        `${filtered}:${entry.group.id}`,
+                      ) ?? (filtered ||
+                        (!groupByDay && entry.group.lines.length <= 5))}
+                      onExpandedChange={(expanded) =>
+                        rememberReceipt(
+                          `${filtered}:${entry.group.id}`,
+                          expanded,
+                        )}
                       time={entry.group.receipt.time}
                       filtered={filtered}
                       onViewReceipt={onViewReceipt &&

@@ -41,6 +41,11 @@ import {
   type ReceiptServiceOptions,
 } from "./types.ts";
 import {
+  compareReceiptLines,
+  newReceiptLineId,
+  nextReceiptLinePosition,
+} from "./line-order.ts";
+import {
   asOrganizationJsonValue,
   defaultReceiptId,
   parsedRecords,
@@ -84,10 +89,10 @@ function aggregateFromRecords(
   if (!receipt) return undefined;
   const purchaseLines = records.purchaseLines.filter((line) =>
     line.receiptId === receiptId
-  );
+  ).sort(compareReceiptLines);
   const adjustments = records.adjustments.filter((line) =>
     line.receiptId === receiptId
-  );
+  ).sort(compareReceiptLines);
   const lineIds = new Set<StableId>([
     ...purchaseLines.map((line) => line.id),
     ...adjustments.map((line) => line.id),
@@ -844,7 +849,12 @@ export function createReceiptManagementService(
           changes.categoryId,
         );
 
-        const lineId = nextId("line");
+        const lineId = options.nextId?.("line") ?? newReceiptLineId(
+          nextReceiptLinePosition([
+            ...aggregate.purchaseLines,
+            ...aggregate.adjustments,
+          ]),
+        );
         if (records.ids.has(lineId) || records.tombstonedIds.has(lineId)) {
           throw new ReceiptDomainError("conflict");
         }

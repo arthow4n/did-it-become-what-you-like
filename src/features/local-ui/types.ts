@@ -138,6 +138,7 @@ export type LocalUiHistoryEntry = {
   readonly index: number;
   /** An opaque identifier only. Draft contents stay in IndexedDB. */
   readonly draftKey?: string;
+  readonly previousPath?: string;
   readonly returnTo?: "/inbox" | "/settings/mcp";
 };
 
@@ -152,6 +153,8 @@ export type LocalUiPendingNavigation =
   };
 
 export type LocalUiHistoryTransition =
+  | { readonly phase: "returning" }
+  | { readonly phase: "dismissing"; readonly source: LocalUiHistoryEntry }
   | {
     readonly phase: "restoring";
     readonly source: LocalUiHistoryEntry;
@@ -176,6 +179,9 @@ export function readLocalUiHistoryState(
     ? {
       index: state.index,
       path: state.path,
+      ...(typeof state.previousPath === "string"
+        ? { previousPath: state.previousPath }
+        : {}),
       ...(state.returnTo === "/inbox" || state.returnTo === "/settings/mcp"
         ? { returnTo: state.returnTo }
         : {}),
@@ -200,6 +206,7 @@ export function historyStateFor(
     [LOCAL_UI_HISTORY_STATE]: {
       index: entry.index,
       path: entry.path,
+      ...(entry.previousPath ? { previousPath: entry.previousPath } : {}),
       ...(entry.returnTo ? { returnTo: entry.returnTo } : {}),
       ...(entry.draftKey ? { draftKey: entry.draftKey } : {}),
     },
@@ -214,6 +221,7 @@ export function historyEntryForLocation(index = 0): LocalUiHistoryEntry {
     hash: globalThis.location.hash,
     index: state?.path === path ? state.index : index,
     draftKey: state?.path === path ? state.draftKey : undefined,
+    previousPath: state?.path === path ? state.previousPath : undefined,
     returnTo: state?.path === path ? state.returnTo : undefined,
   };
 }

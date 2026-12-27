@@ -671,9 +671,6 @@ export function ReceiptDetailScreen({
         confirmLabel="Delete line"
         confirmVariant="danger"
         isOpen={view.confirmingLineDelete}
-        onOpenChange={(open) => {
-          if (!open) closeDeleteDialog();
-        }}
         onConfirm={() => send({ type: "receipt.detail.confirm-line-delete" })}
         onCancel={closeDeleteDialog}
       />
@@ -685,10 +682,7 @@ export function ReceiptDetailScreen({
         confirmLabel="Discard changes"
         confirmVariant="danger"
         isOpen={view.confirmingDiscard}
-        isDismissable={false}
-        onOpenChange={(open) => {
-          if (!open) send({ type: "receipt.detail.cancel-discard" });
-        }}
+        cancelLabel="Keep editing"
         onConfirm={() => send({ type: "receipt.detail.discard-changes" })}
         onCancel={() => send({ type: "receipt.detail.cancel-discard" })}
       />

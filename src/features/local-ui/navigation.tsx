@@ -1,18 +1,13 @@
-import { useRef } from "react";
-import {} from "../../domain/index.ts";
 import {
   ActionCard,
-  AdaptiveDialog,
-  Button,
+  ConfirmDialog,
   ContentContainer,
-  FormActions,
   Heading,
   PageHeader,
   Skeleton,
   Stack,
   Text,
 } from "../../design-system/index.ts";
-import type {} from "./types.ts";
 export function FirstUseScreen({
   onCreateProject,
   onRestoreBackup,
@@ -58,58 +53,18 @@ export function DirtyExitGuard({
   onDiscard: () => void;
   discardDisabled?: boolean;
 }) {
-  const discardIntentRef = useRef(false);
   return (
-    <AdaptiveDialog
-      trigger={
-        <Button
-          className="local-ui-dirty-exit-trigger"
-          aria-hidden="true"
-          isDisabled
-          variant="quiet"
-        >
-          Open unsaved changes guard
-        </Button>
-      }
+    <ConfirmDialog
       title="Unsaved changes"
+      description="Leaving will discard the changes you made here."
       isOpen={isOpen}
-      isDismissable={false}
-      onOpenChange={(open) => {
-        if (open) return;
-        if (discardIntentRef.current) {
-          discardIntentRef.current = false;
-          return;
-        }
-        onKeepEditing();
-      }}
-    >
-      {(close) => (
-        <Stack gap={5}>
-          <FormActions>
-            <Button
-              variant="quiet"
-              onPress={() => {
-                onKeepEditing();
-                close();
-              }}
-            >
-              Keep editing
-            </Button>
-            <Button
-              variant="danger"
-              isDisabled={discardDisabled}
-              onPress={() => {
-                discardIntentRef.current = true;
-                onDiscard();
-                close();
-              }}
-            >
-              {discardDisabled ? "Finishing save…" : "Discard changes"}
-            </Button>
-          </FormActions>
-        </Stack>
-      )}
-    </AdaptiveDialog>
+      cancelLabel="Keep editing"
+      onCancel={onKeepEditing}
+      confirmLabel={discardDisabled ? "Finishing save…" : "Discard changes"}
+      confirmDisabled={discardDisabled}
+      onConfirm={onDiscard}
+      confirmVariant="danger"
+    />
   );
 }
 export type LoadingScreenProps = { readonly title?: string };

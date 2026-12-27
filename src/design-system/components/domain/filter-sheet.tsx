@@ -38,7 +38,7 @@ export function FilterSheet(
       {(close) => (
         <Stack gap={4}>
           {typeof children === "function" ? children(close) : children}
-          <FormActions>
+          <FormActions className="ds-dialog__pair ds-dialog__footer">
             {onReset
               ? (
                 <Button

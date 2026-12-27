@@ -431,17 +431,21 @@ test(
             dirty,
             "The form must remain guarded while discard is pending",
           );
-          const confirmation = view.getByText("Discard unsaved changes?");
-          const amount = view.getByRole("textbox", { name: "Amount" });
-          assert(
-            Boolean(
-              confirmation.compareDocumentPosition(amount) &
-                Node.DOCUMENT_POSITION_FOLLOWING,
-            ),
-            "Discard confirmation should appear before the form fields",
-          );
+          const confirmation = within(view.getByRole("dialog", {
+            name: "Discard unsaved changes?",
+          }));
           fireEvent.click(
-            view.getByRole("button", { name: "Discard changes" }),
+            confirmation.getByRole("button", { name: "Keep editing" }),
+          );
+          await waitFor(() => assertEquals(view.queryByRole("dialog"), null));
+          assertEquals(
+            (view.getByRole("textbox", { name: "Amount" }) as HTMLInputElement)
+              .value,
+            "14",
+          );
+          fireEvent.click(view.getByRole("button", { name: "Close" }));
+          fireEvent.click(
+            await view.findByRole("button", { name: "Discard changes" }),
           );
           await waitFor(() => assert(closed));
         });

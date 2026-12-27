@@ -26,6 +26,7 @@ import type {
 } from "../../domain/organization.ts";
 import {
   Button,
+  ConfirmDialog,
   ContentContainer,
   DraftStatus,
   ErrorSummary,
@@ -542,26 +543,6 @@ function ManualExpenseFormContent({
   );
   const errorMessage = snapshot.context.error?.message;
   const statusNode = useMemo(() => {
-    if (discardConfirming) {
-      return (
-        <InlineNotice tone="warning" title="Discard unsaved changes?">
-          <FormActions className="local-ui-delete-actions">
-            <Button
-              variant="danger"
-              onPress={handleConfirmDiscard}
-            >
-              Discard changes
-            </Button>
-            <Button
-              variant="quiet"
-              onPress={handleKeepEditing}
-            >
-              Keep editing
-            </Button>
-          </FormActions>
-        </InlineNotice>
-      );
-    }
     if (draftSaveFailed) {
       return (
         <InlineNotice
@@ -615,15 +596,13 @@ function ManualExpenseFormContent({
     formLocked,
     draftSaveFailed,
     send,
-    discardConfirming,
     errorMessage,
     failed,
-    handleConfirmDiscard,
-    handleKeepEditing,
     handleRetrySave,
     saveFailed,
   ]);
-  const isEditingExisting = snapshot.context.originalExpense !== null;
+  const original = snapshot.context.originalExpense;
+  const isEditingExisting = original !== null;
   const previous = !isEditingExisting
     ? snapshot.context.result?.expense
     : undefined;
@@ -777,26 +756,40 @@ function ManualExpenseFormContent({
             </FormActions>
           )
           : null}
-        {snapshot.matches("deleteConfirming")
-          ? (
-            <InlineNotice tone="danger" title="Delete this expense?">
-              <FormActions className="local-ui-delete-actions">
-                <Button
-                  variant="danger"
-                  onPress={handleConfirmDelete}
-                >
-                  Delete expense
-                </Button>
-                <Button
-                  variant="quiet"
-                  onPress={() => send({ type: "expense.cancel-delete" })}
-                >
-                  Keep expense
-                </Button>
-              </FormActions>
-            </InlineNotice>
-          )
-          : null}
+        <ConfirmDialog
+          title="Discard unsaved changes?"
+          description={isEditingExisting
+            ? "The saved expense will stay as it was."
+            : "This draft will be removed from this device."}
+          isOpen={discardConfirming}
+          cancelLabel="Keep editing"
+          onCancel={handleKeepEditing}
+          confirmLabel="Discard changes"
+          confirmVariant="danger"
+          onConfirm={handleConfirmDiscard}
+        />
+        {original && (
+          <ConfirmDialog
+            title="Delete this expense?"
+            description={
+              <>
+                {original.merchant || original.description || original.date} ·
+                {" "}
+                <MoneyText
+                  amount={original.amount}
+                  currency={original.currency}
+                />
+                <br />This cannot be undone.
+              </>
+            }
+            isOpen={snapshot.matches("deleteConfirming")}
+            cancelLabel="Keep expense"
+            onCancel={() => send({ type: "expense.cancel-delete" })}
+            confirmLabel="Delete expense"
+            confirmVariant="danger"
+            onConfirm={handleConfirmDelete}
+          />
+        )}
         {deleteFailed
           ? (
             <InlineNotice tone="danger" title="Expense deletion failed">

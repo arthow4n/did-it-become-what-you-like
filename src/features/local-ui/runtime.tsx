@@ -47,6 +47,7 @@ import {
   Button,
   ContentContainer,
   DefaultNavigation,
+  dismissTopDialog,
   EmptyState,
   Heading,
   Stack,
@@ -405,7 +406,19 @@ export function LocalUiRuntime(
   }, []);
   const navigate = (nextPath: LocalUiPath, draftKey?: string) => {
     const current = currentHistoryRef.current;
-    if (!current) return;
+    if (!current || historyTransitionRef.current?.phase === "returning") return;
+    const source = activePathRef.current;
+    const editing = source.startsWith("/expense/") ||
+      source.startsWith("/receipt/");
+    const returning = editing &&
+      (nextPath === "/expenses" || nextPath === current.returnTo);
+    // Finishing an edit must not put a stale editor one Back away. Only
+    // traverse a known parent, including after reload of a saved draft.
+    if (returning && current.previousPath === nextPath && current.index > 0) {
+      historyTransitionRef.current = { phase: "returning" };
+      globalThis.history.back();
+      return;
+    }
     if (nextPath !== activePathRef.current) {
       if (nextPath !== "/expenses" && nextPath !== current.returnTo) {
         setAppNotice(null);
@@ -418,8 +431,12 @@ export function LocalUiRuntime(
     }
     const hash = hashForRoute(nextPath);
     if (globalThis.location.hash !== hash) {
+      const replace = returning ||
+        (editing && nextPath.startsWith("/receipt/")) ||
+        (current.path === "/first-use" && nextPath === "/expenses");
       const nextEntry: LocalUiHistoryEntry = {
         path: nextPath,
+        previousPath: replace ? current.previousPath : source,
         returnTo:
           (current.path === "/inbox" || current.path === "/settings/mcp") &&
             (nextPath.startsWith("/expense/edit/") ||
@@ -428,9 +445,11 @@ export function LocalUiRuntime(
             : undefined,
         draftKey,
         hash,
-        index: current.index + 1,
+        index: replace ? current.index : current.index + 1,
       };
-      globalThis.history.pushState(historyStateFor(nextEntry), "", hash);
+      if (replace) {
+        globalThis.history.replaceState(historyStateFor(nextEntry), "", hash);
+      } else globalThis.history.pushState(historyStateFor(nextEntry), "", hash);
       currentHistoryRef.current = nextEntry;
     } else {
       const nextEntry = { ...current, path: nextPath };
@@ -511,10 +530,8 @@ export function LocalUiRuntime(
       const state = readLocalUiHistoryState(globalThis.history.state);
       const target: LocalUiHistoryEntry = state?.path === targetPath
         ? {
-          path: targetPath,
+          ...state,
           hash: globalThis.location.hash,
-          index: state.index,
-          draftKey: state.draftKey,
         }
         : {
           path: targetPath,
@@ -529,8 +546,19 @@ export function LocalUiRuntime(
         );
       }
       const transition = historyTransitionRef.current;
-      if (transition?.phase === "committing") {
-        if (sameHistoryEntry(target, transition.target)) {
+      if (transition?.phase === "dismissing") {
+        if (sameHistoryEntry(target, transition.source)) {
+          historyTransitionRef.current = null;
+        }
+        return;
+      }
+      if (
+        transition?.phase === "committing" || transition?.phase === "returning"
+      ) {
+        if (
+          transition.phase === "returning" ||
+          sameHistoryEntry(target, transition.target)
+        ) {
           historyTransitionRef.current = null;
           currentHistoryRef.current = target;
           activePathRef.current = target.path;
@@ -559,13 +587,18 @@ export function LocalUiRuntime(
         setDirtyExitOpen(true);
         return;
       }
+      if (sameHistoryEntry(target, current)) return;
+      if (target.index !== current.index && dismissTopDialog()) {
+        // Stays on this page even if the sheet has to confirm its own edits.
+        historyTransitionRef.current = { phase: "dismissing", source: current };
+        globalThis.history.go(current.index - target.index);
+        return;
+      }
       if (transition?.phase === "waiting") {
-        if (sameHistoryEntry(target, transition.source)) return;
         const delta = transition.source.index - target.index;
         if (delta !== 0) globalThis.history.go(delta);
         return;
       }
-      if (sameHistoryEntry(target, current)) return;
       if (dirtyNavigationRef.current) {
         const delta = target.index - current.index;
         if (delta === 0) return;
@@ -584,6 +617,7 @@ export function LocalUiRuntime(
       }
       currentHistoryRef.current = target;
       activePathRef.current = target.path;
+      setAppNotice(null);
       setDirtyPath(null);
       setDirtyExitOpen(false);
       setPath(target.path);

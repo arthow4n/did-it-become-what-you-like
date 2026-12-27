@@ -3,10 +3,11 @@ import { Drawer as MantineDrawer, Modal as MantineModal } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { cx } from "../shared.ts";
 import { Stack } from "../primitives.tsx";
+import { useDialogDismissal } from "./dismissal.ts";
 import { openableTrigger, useOpenState } from "./shared.ts";
 
 export type AdaptiveDialogProps = {
-  trigger: ReactNode;
+  trigger?: ReactNode;
   title: ReactNode;
   children: ReactNode | ((close: () => void) => ReactNode);
   closeLabel?: string;
@@ -29,6 +30,7 @@ export function AdaptiveDialog({
   const isWide = useMediaQuery("(min-width: 45em)", false);
   const [opened, setOpened] = useOpenState(isOpen, onOpenChange);
   const close = () => setOpened(false);
+  useDialogDismissal(opened, isDismissable ? close : undefined);
   const dialogChildren = typeof children === "function"
     ? children(close)
     : children;
@@ -40,7 +42,14 @@ export function AdaptiveDialog({
     closeOnClickOutside: isDismissable,
     closeOnEscape: isDismissable,
     withOverlay: true,
-    withCloseButton: true,
+    withCloseButton: isDismissable,
+    classNames: {
+      content: cx("ds-dialog", className),
+      header: "ds-dialog__header",
+      title: "ds-dialog__title",
+      close: "ds-dialog__close",
+      body: "ds-dialog__body",
+    },
     closeButtonProps: { "aria-label": closeLabel },
     transitionProps: { duration: 0, exitDuration: 0 },
     zIndex: "var(--layer-overlay)",
@@ -56,7 +65,6 @@ export function AdaptiveDialog({
           <MantineModal
             {...commonProps}
             title={title}
-            classNames={{ content: cx("ds-dialog", className) }}
           >
             {content}
           </MantineModal>
@@ -67,7 +75,6 @@ export function AdaptiveDialog({
             position="bottom"
             size="auto"
             title={title}
-            classNames={{ content: cx("ds-dialog", className) }}
           >
             {content}
           </MantineDrawer>

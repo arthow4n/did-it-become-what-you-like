@@ -1068,10 +1068,66 @@
     width: min(100%, var(--form-max));
     max-width: 100%;
     max-height: min(90dvh, 760px);
-    overflow: auto;
-    padding: var(--space-6);
-    padding-bottom: max(var(--space-6), env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
     border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
+  }
+
+  .ds-dialog .ds-dialog__header {
+    flex-shrink: 0;
+    padding: var(--space-2) var(--space-4);
+    min-height: 0;
+    gap: var(--space-2);
+    background-color: var(--color-surface-3);
+  }
+
+  .ds-dialog .ds-dialog__title {
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .ds-dialog .ds-dialog__close {
+    flex-shrink: 0;
+    width: var(--target-min);
+    height: var(--target-min);
+    margin-inline-end: calc(-1 * var(--space-2));
+    color: var(--color-text-secondary);
+  }
+
+  .ds-dialog .ds-dialog__body {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-1) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+    scroll-padding-block: var(--space-2);
+  }
+
+  .ds-dialog .ds-dialog__footer {
+    position: sticky;
+    bottom: calc(-1 * max(var(--space-4), env(safe-area-inset-bottom)));
+    z-index: 1;
+    background: var(--color-surface-3);
+    margin-bottom: calc(-1 * max(var(--space-4), env(safe-area-inset-bottom)));
+    padding-block: var(--space-2) max(var(--space-3), env(safe-area-inset-bottom));
+  }
+
+  .ds-dialog__body:has(.ds-dialog__footer) {
+    scroll-padding-bottom: calc(var(--control-height) + var(--space-6));
+  }
+
+  .ds-dialog .ds-dialog__pair {
+    flex-direction: row;
+    gap: var(--space-2);
+  }
+
+  .ds-dialog .ds-dialog__pair > .ds-button {
+    flex: 1 1 8rem;
+    width: auto;
+    padding-inline: var(--space-2);
   }
 
   @media (max-width: 719px) {

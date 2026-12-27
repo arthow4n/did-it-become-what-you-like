@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   type ReactNode,
   useEffect,
@@ -17,20 +18,19 @@ import {
   type ExpensePeriod,
   type ExpenseQueryResult,
   queryExpenses,
+  summarizeTotals,
 } from "../../domain/queries/index.ts";
 import { CalendarDateSchema, type Expense } from "../../domain/index.ts";
 import type { ProjectCategoryState } from "../../domain/organization.ts";
 import {
   ActiveFilterChips,
   Button,
-  CategoryBreakdown,
   ContentContainer,
   EmptyState,
   ExpenseRow,
   FilterBar,
   Heading,
   List,
-  MoneySummary,
   MoneyText,
   PeriodPicker,
   ProjectPicker,
@@ -44,6 +44,7 @@ import {
   ExpensesOfflineNotice,
   ExpensesSyncStatus,
 } from "./expenses-sync-status.tsx";
+import { SpendingBreakdown } from "./spending-breakdown.tsx";
 import { PwaUpdateNotice } from "../settings-pwa/pwa-runtime.tsx";
 type CustomPeriodKind = "day" | "month" | "year";
 function localCalendarDate(now = new Date()): string {
@@ -270,9 +271,10 @@ export function ExpensesScreen({
     }, 150);
     return () => clearTimeout(timer);
   }, [search]);
+  const allDates = period === "all";
   const queryPeriod = useMemo(
-    () => periodForValue(period, customPeriodDate),
-    [period, customPeriodDate],
+    () => allDates ? undefined : periodForValue(period, customPeriodDate),
+    [period, customPeriodDate, allDates],
   );
   const amountRange = useMemo(() => {
     if (!minimum && !maximum) return undefined;
@@ -309,7 +311,7 @@ export function ExpensesScreen({
       queryState,
       {
         selectedProjectId: currentProject.id,
-        period: queryPeriod,
+        ...(queryPeriod && { period: queryPeriod }),
         ...(categoryId ? { categoryId } : {}),
         ...(currency ? { currency } : {}),
         ...(debouncedSearch ? { search: debouncedSearch } : {}),
@@ -347,19 +349,8 @@ export function ExpensesScreen({
       ),
     [state.categories, categoryId, result.categoryBreakdown],
   );
-  const categories = useMemo(
-    () =>
-      result.categoryBreakdown.map((category) => ({
-        id: category.categoryId,
-        name: category.categoryName,
-        color: categoryById.get(category.categoryId)?.color,
-        amount: category.amount,
-        currency: category.currency,
-      })),
-    [result.categoryBreakdown, categoryById],
-  );
   const totals = result.totals.length ? result.totals : [{
-    currency: currentProject?.defaultCurrency ?? "SEK",
+    currency: currency || currentProject?.defaultCurrency || "SEK",
     net: "0",
     outflow: "0",
     moneyBack: "0",
@@ -391,7 +382,7 @@ export function ExpensesScreen({
   };
   const currentCalendarDate = localCalendarDate();
   const activePeriodUnit = periodUnitForValue(period);
-  const isCurrentPeriod = isSamePeriod(
+  const isCurrentPeriod = !allDates && isSamePeriod(
     customPeriodDate,
     currentCalendarDate,
     activePeriodUnit,
@@ -483,6 +474,7 @@ export function ExpensesScreen({
                   <div className="local-ui-spending__amounts">
                     <span className="local-ui-spending__title">
                       {hasFilters ? "Filtered net" : "Net spent"}
+                      {allDates && " · All dates"}
                     </span>
                     {totals.map((total) => (
                       <MoneyText
@@ -508,27 +500,15 @@ export function ExpensesScreen({
                 </div>
                 {breakdown && expenseFeed.length > 0 && (
                   <div className="local-ui-spending__details" id={detailsId}>
-                    {totals.map((total) => (
-                      <MoneySummary
-                        key={total.currency}
-                        items={[
-                          {
-                            label: "Outflows",
-                            amount: total.outflow,
-                            currency: total.currency,
-                          },
-                          {
-                            label: "Money back",
-                            amount: total.moneyBack,
-                            currency: total.currency,
-                          },
-                        ]}
-                      />
-                    ))}
-                    <CategoryBreakdown
-                      categories={categories}
-                      onSelect={(categoryId) => {
-                        setFilters({ ...filters, categoryId });
+                    <SpendingBreakdown
+                      result={result}
+                      categoryById={categoryById}
+                      onSelect={(categoryId, selectedCurrency) => {
+                        setFilters({
+                          ...filters,
+                          categoryId,
+                          currency: selectedCurrency ?? currency,
+                        });
                         setBreakdown(false);
                       }}
                       onViewAll={categoryId ? removeCategory : undefined}
@@ -544,6 +524,11 @@ export function ExpensesScreen({
                   placeholder="Search expenses"
                   value={search}
                   onValueChange={setSearch}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" && !event.nativeEvent.isComposing
+                    ) event.currentTarget.blur();
+                  }}
                 />
                 <ExpenseFilterSheet
                   value={filters}
@@ -600,9 +585,20 @@ export function ExpensesScreen({
                     : "No expenses in this period"}
                   action={hasFilters
                     ? (
-                      <Button data-expenses-clear="true" onPress={clearFilters}>
-                        Clear filters
-                      </Button>
+                      <>
+                        {!allDates && (
+                          <Button onPress={() => setPeriod("all")}>
+                            Search all dates
+                          </Button>
+                        )}
+                        <Button
+                          variant={allDates ? "primary" : "quiet"}
+                          data-expenses-clear="true"
+                          onPress={clearFilters}
+                        >
+                          Clear filters
+                        </Button>
+                      </>
                     )
                     : onAdd && (
                       <Button data-expenses-add="true" onPress={onAdd}>
@@ -611,7 +607,9 @@ export function ExpensesScreen({
                     )}
                 >
                   {hasFilters
-                    ? "Try removing a filter or choose another period."
+                    ? allDates
+                      ? "Try another search or remove a filter."
+                      : "Keep these filters and look beyond this period."
                     : undefined}
                 </EmptyState>
               )
@@ -620,7 +618,7 @@ export function ExpensesScreen({
                   entries={expenseFeed}
                   limit={limit}
                   onMore={setLimit}
-                  showDate={activePeriodUnit !== "day"}
+                  groupByDay={allDates || activePeriodUnit !== "day"}
                   filtered={hasFilters}
                   categoryById={categoryById}
                   expenses={state.expenses}
@@ -635,11 +633,65 @@ export function ExpensesScreen({
   );
 }
 
+const dayLabel = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+function entryDate(entry: ExpenseFeedEntry) {
+  return entry.kind === "expense" ? entry.item.date : entry.group.receipt.date;
+}
+
+// Sum complete dates including a day split by the "Show more" boundary.
+// The feed is chronological, so later days don't need to be traversed.
+function dayHeadings(entries: readonly ExpenseFeedEntry[], limit: number) {
+  const headings = new Map<number, ReactNode>();
+  for (let start = 0; start < Math.min(entries.length, limit);) {
+    const date = entryDate(entries[start]);
+    let end = start + 1;
+    while (end < entries.length && entryDate(entries[end]) === date) end++;
+    const totals = end - start > 1
+      ? summarizeTotals(
+        entries.slice(start, end).flatMap((entry) =>
+          entry.kind === "expense" ? [entry.item] : [...entry.group.lines]
+        ),
+      )
+      : [];
+    headings.set(
+      start,
+      <li role="presentation" className="local-ui-feed-date">
+        <h3>
+          <time dateTime={date}>
+            {dayLabel.format(new Date(date + "T00:00:00Z"))}
+          </time>
+        </h3>
+        {totals.length > 0 && (
+          <span>
+            <span className="local-ui-screen-reader-heading">Day net</span>
+            {totals.map((total) => (
+              <MoneyText
+                key={total.currency}
+                amount={total.net}
+                currency={total.currency}
+              />
+            ))}
+          </span>
+        )}
+      </li>,
+    );
+    start = end;
+  }
+  return headings;
+}
+
 const ExpenseFeed = memo(function ExpenseFeed({
   entries,
   limit,
   onMore,
-  showDate,
+  groupByDay,
   filtered,
   categoryById,
   expenses,
@@ -649,13 +701,17 @@ const ExpenseFeed = memo(function ExpenseFeed({
   entries: readonly ExpenseFeedEntry[];
   limit: number;
   onMore: (limit: number) => void;
-  showDate: boolean;
+  groupByDay: boolean;
   filtered: boolean;
   categoryById: ReadonlyMap<string, ProjectCategoryState["categories"][number]>;
   expenses: readonly Expense[];
   onEdit?: (expense: Expense) => void;
   onViewReceipt?: (receiptId: string, focusedLineId?: string) => void;
 }) {
+  const days = useMemo(
+    () => groupByDay ? dayHeadings(entries, limit) : undefined,
+    [entries, limit, groupByDay],
+  );
   return (
     <>
       <div
@@ -671,60 +727,66 @@ const ExpenseFeed = memo(function ExpenseFeed({
       </div>
       <div data-expenses-feed="true">
         <List label="Expenses">
-          {entries.slice(0, limit).map((entry) =>
-            entry.kind === "expense"
-              ? (
-                <ExpenseRow
-                  key={entry.item.id}
-                  showDate={showDate}
-                  expense={{
-                    ...expenseViewModel(entry.item),
-                    categoryColor: categoryById.get(entry.item.categoryId)
-                      ?.color,
-                    category: categoryById.get(entry.item.categoryId)?.name ??
-                      entry.item.categoryId,
-                  }}
-                  onSelect={onEdit && ((id) => {
-                    const expense = expenses.find((
-                      candidate,
-                    ) => candidate.id === id);
-                    if (expense) {
-                      onEdit(expense);
-                    }
-                  })}
-                />
-              )
-              : (
-                <li
-                  key={entry.group.id}
-                  data-receipt-group-id={entry.group.id}
-                >
-                  <ReceiptGroup
-                    merchant={entry.group.receipt.merchant ??
-                      "Receipt"}
-                    date={entry.group.receipt.date}
-                    lines={entry.group.lines.map((item) => ({
-                      ...expenseViewModel(item),
-                      categoryColor: categoryById.get(item.categoryId)?.color,
-                      category: categoryById.get(item.categoryId)?.name ??
-                        item.categoryId,
-                    }))}
-                    total={{
-                      amount: entry.group.total,
-                      currency: entry.group.receipt.currency,
+          {entries.slice(0, limit).map((entry, index) => (
+            <Fragment
+              key={entry.kind === "expense" ? entry.item.id : entry.group.id}
+            >
+              {days?.get(index)}
+              {entry.kind === "expense"
+                ? (
+                  <ExpenseRow
+                    showDate={false}
+                    expense={{
+                      ...expenseViewModel(entry.item),
+                      categoryColor: categoryById.get(entry.item.categoryId)
+                        ?.color,
+                      category: categoryById.get(entry.item.categoryId)?.name ??
+                        entry.item.categoryId,
                     }}
-                    defaultExpanded={filtered ||
-                      (showDate === false && entry.group.lines.length <= 5)}
-                    time={entry.group.receipt.time}
-                    filtered={filtered}
-                    onViewReceipt={onViewReceipt &&
-                      (() => onViewReceipt(entry.group.id))}
-                    onSelectLine={onViewReceipt &&
-                      ((id) => onViewReceipt(entry.group.id, id))}
+                    onSelect={onEdit && ((id) => {
+                      const expense = expenses.find((
+                        candidate,
+                      ) => candidate.id === id);
+                      if (expense) {
+                        onEdit(expense);
+                      }
+                    })}
                   />
-                </li>
-              )
-          )}
+                )
+                : (
+                  <li
+                    data-receipt-group-id={entry.group.id}
+                  >
+                    <ReceiptGroup
+                      key={filtered ? "matches" : "all"}
+                      showDate={false}
+                      merchant={entry.group.receipt.merchant ??
+                        "Receipt"}
+                      date={entry.group.receipt.date}
+                      lines={entry.group.lines.map((item) => ({
+                        ...expenseViewModel(item),
+                        categoryColor: categoryById.get(item.categoryId)?.color,
+                        category: categoryById.get(item.categoryId)?.name ??
+                          item.categoryId,
+                      }))}
+                      total={{
+                        amount: entry.group.total,
+                        currency: entry.group.receipt.currency,
+                      }}
+                      defaultExpanded={filtered ||
+                        (!groupByDay && entry.group.lines.length <= 5)}
+                      time={entry.group.receipt.time}
+                      filtered={filtered}
+                      onViewReceipt={onViewReceipt &&
+                        (() => onViewReceipt(entry.group.id))}
+                      onSelectLine={onViewReceipt &&
+                        ((id) =>
+                          onViewReceipt(entry.group.id, id))}
+                    />
+                  </li>
+                )}
+            </Fragment>
+          ))}
         </List>
         {limit < entries.length && (
           <Button

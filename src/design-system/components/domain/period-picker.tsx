@@ -22,6 +22,7 @@ const units = [
   { id: "today", label: "Day" },
   { id: "month", label: "Month" },
   { id: "year", label: "Year" },
+  { id: "all", label: "All" },
 ];
 
 export function PeriodPicker({
@@ -77,7 +78,8 @@ export function PeriodPicker({
           </Button>
         )}
       </div>
-      {periodLabel && previousLabel && nextLabel && onPrevious && onNext && (
+      {value !== "all" && periodLabel && previousLabel && nextLabel &&
+        onPrevious && onNext && (
         <div className="ds-period-picker__navigator">
           <IconButton
             icon={<ChevronLeft />}

@@ -54,3 +54,74 @@ test("the first expense is reachable without scrolling and editing keeps the per
   await expect(list).toContainText("SEK -17.40");
   await expect(summary).toContainText("SEK -37.40");
 });
+
+test.describe("Finding a purchase by memory", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 360, height: 740 },
+  });
+  test("search all dates keeps the query after correction and separates each currency", async ({ isolatedContext }) => {
+    const page = await isolatedContext.newPage();
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await page.clock.setFixedTime(new Date(2026, 11, 27, 12));
+    await page.goto("/");
+    await button("Create first project").tap();
+    await page.getByRole("textbox", { name: "Project name" }).fill("Sweden");
+    await button("Save project").tap();
+    const amount = page.getByRole("textbox", { name: "Amount", exact: true });
+    const summary = page.getByRole("group", {
+      name: "Money summary",
+      exact: true,
+    });
+    const find = page.getByRole("searchbox", { name: "Find" });
+    const list = page.getByRole("list", { name: "Expenses" });
+    for (
+      const [price, code, shop] of [["15", "SEK", "Södra"], [
+        "12.90",
+        "SEK",
+        "Cafe",
+      ], ["30", "TWD", "Cafe"]]
+    ) {
+      await button("Add").tap();
+      await amount.fill(price);
+      await page.getByLabel("Date", { exact: false }).first().fill(
+        "2024-06-11",
+      );
+      if (code === "TWD") {
+        await page.getByRole("combobox", { name: "Currency" }).fill(code);
+        await page.getByRole("option", { name: /^TWD/ }).tap();
+      }
+      await page.getByRole("searchbox", { name: "Merchant" }).fill(shop);
+      await button("Save expense").tap();
+      await expect(list.getByText(shop).first()).toBeVisible();
+    }
+    await button("Today").tap();
+    await find.fill("Cafe");
+    await button("Search all dates").tap();
+    await expect(list.getByRole("button")).toHaveCount(2);
+    await expect(list.getByRole("heading", { name: /2024/ })).toHaveCount(1);
+    await expect(summary).toContainText("SEK -12.90");
+    await expect(summary).toContainText("TWD -30");
+    await list.getByRole("button", { name: /Cafe.*SEK/ }).tap();
+    await amount.fill("17.40");
+    await button("Save expense").tap();
+    await expect(find).toHaveValue("Cafe");
+    await expect(summary).toContainText("SEK -17.40");
+    await button("Clear search").tap();
+    await expect(summary).toContainText("SEK -32.40");
+    await button("Breakdown").tap();
+    await page.getByRole("list", { name: "TWD category totals" }).getByRole(
+      "button",
+      { name: "Uncategorized" },
+    ).tap();
+    await expect(list.getByRole("button")).toHaveCount(1);
+    await expect(summary).not.toContainText("SEK");
+    await expect(summary).toContainText("TWD -30");
+    await button("Remove TWD").tap();
+    await expect(list.getByRole("button")).toHaveCount(3);
+    await button("Today").tap();
+    await expect(page.getByRole("radio", { name: "Day" })).toBeChecked();
+  });
+});

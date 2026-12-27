@@ -8,6 +8,7 @@ export type ReceiptGroupProps = {
   merchant: string;
   date: string;
   time?: string;
+  showDate?: boolean;
   lines: ExpenseViewModel[];
   total: MoneyTextProps;
   defaultExpanded?: boolean;
@@ -20,6 +21,7 @@ export function ReceiptGroup({
   merchant,
   date,
   time,
+  showDate = true,
   lines,
   total,
   defaultExpanded,
@@ -50,10 +52,13 @@ export function ReceiptGroup({
           </span>
           <span className="ds-expense-row__value">
             <MoneyText {...total} />
-            <span className="ds-expense-row__details">
-              <time dateTime={date}>{date}</time>
-              {time ? ` · ${time.slice(0, 5)}` : ""}
-            </span>
+            {(showDate || time) && (
+              <span className="ds-expense-row__details">
+                {showDate && <time dateTime={date}>{date}</time>}
+                {showDate && time && " · "}
+                {time && <time dateTime={time}>{time.slice(0, 5)}</time>}
+              </span>
+            )}
           </span>
         </span>
       }

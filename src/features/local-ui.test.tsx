@@ -1165,6 +1165,46 @@ test("local UI expenses interleaves receipt groups and shows every category", as
   });
 });
 
+test("history totals include the entire date across the page boundary and rank signed categories", async () => {
+  await withComponentHarness(async ({ render, fireEvent }) => {
+    const expenses: Expense[] = Array.from({ length: 62 }, (_, index) => ({
+      ...populatedOrganizedState.expenses[0],
+      projectId: project.id,
+      id: `expense-history-${index}`,
+      date: "2025-11-15",
+      amount: index === 61 ? "1.05" : "-0.1",
+      categoryId: index === 61 ? category.id : customCategory.id,
+      description: "Ticket " + index,
+    }));
+    const view = render(
+      <ExpensesScreen
+        state={{ ...categoryState, expenses }}
+        expenseDayBoundary="03:00"
+        offline={false}
+        onProjectChange={() => undefined}
+        initialDate="2025-11-15"
+      />,
+    );
+    fireEvent.click(view.getByRole("radio", { name: "All" }));
+    const list = within(view.getByRole("list", { name: "Expenses" }));
+    assertEquals(list.getAllByRole("listitem").length, 60);
+    assert(list.getByText("SEK -5.05"));
+    fireEvent.click(view.getByRole("button", { name: "Breakdown" }));
+    const categories = within(
+      view.getByRole("list", { name: "Category totals" }),
+    ).getAllByRole("button");
+    assertEquals(
+      categories.map((button) => button.getAttribute("aria-label")),
+      ["Food", "Uncategorized"],
+    );
+    assert(categories[0].textContent?.includes("SEK -6.10"));
+    assert(categories[1].textContent?.includes("SEK +1.05"));
+    fireEvent.click(view.getByRole("button", { name: /Show 2 more/ }));
+    assertEquals(list.getAllByRole("heading").length, 1);
+    assert(list.getByText("SEK -5.05"));
+  });
+});
+
 test(
   "local UI expenses opens directly to initialDate so newly saved historical receipts are visible",
   async () => {

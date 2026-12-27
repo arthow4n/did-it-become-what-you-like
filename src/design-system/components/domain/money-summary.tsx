@@ -11,17 +11,18 @@ export type MoneySummaryItem = {
 
 export type MoneySummaryProps = {
   items: MoneySummaryItem[];
+  label?: string;
   className?: string;
 };
 
 export function MoneySummary(
-  { items, className }: MoneySummaryProps,
+  { items, className, label = "Money summary" }: MoneySummaryProps,
 ) {
   return (
     <MantineBox
       className={cx("ds-money-summary", className)}
       role="group"
-      aria-label="Money summary"
+      aria-label={label}
     >
       {items.map((item) => (
         <MantineBox

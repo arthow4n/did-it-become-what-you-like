@@ -155,7 +155,7 @@ and multi-device synchronization according to the agreed sync design.
   `categoryId` and `projectId`, never mutable display names, so renaming a
   category or project cannot break or rewrite relationships.
 - The expense view must support filtering by:
-  - day, month, and year; and
+  - day, month, year or all dates within the selected project
   - category.
 - **Today**, **This month**, and **This year** mean the corresponding current
   local calendar period. Custom selection chooses one specific calendar day,
@@ -171,7 +171,10 @@ and multi-device synchronization according to the agreed sync design.
 - Within the currently selected project, a period can be combined with one
   category, one currency, merchant/description text search, and an optional
   amount range. The expense list, category breakdown, and totals all use this
-  same combined filter state.
+  same combined filter state. All dates preserves the selected anchor date and
+  removes only the date constraint. Breakdown groups currencies separately.
+  Selecting a category within a currency group opens the matching transactions
+  for that category and currency.
 - Expense lists default to newest first using stored calendar date followed by
   optional time-of-day. The initial release also offers oldest first, uses a
   deterministic stable tie-breaker, and does not add other sort modes.

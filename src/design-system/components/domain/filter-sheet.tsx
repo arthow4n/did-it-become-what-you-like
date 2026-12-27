@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Button, Stack } from "../primitives.tsx";
 import { FormActions } from "../layout.tsx";
 import { AdaptiveDialog } from "../dialogs.tsx";
@@ -8,7 +8,7 @@ export type FilterSheetProps = {
   children: ReactNode | ((close: () => void) => ReactNode);
   title?: ReactNode;
   applyLabel?: string;
-  onApply?: () => void;
+  onApply?: (event: MouseEvent<HTMLButtonElement>) => void;
   resetLabel?: string;
   onReset?: () => void;
   isOpen?: boolean;
@@ -54,9 +54,9 @@ export function FilterSheet(
               : null}
             <Button
               variant="primary"
-              onPress={() => {
-                onApply?.();
-                close();
+              onPress={(event) => {
+                onApply?.(event);
+                if (!event.defaultPrevented) close();
               }}
             >
               {applyLabel}

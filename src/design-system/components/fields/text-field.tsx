@@ -1,5 +1,5 @@
 import { memo } from "react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { TextInput as MantineTextInput } from "@mantine/core";
 import { cx } from "../shared.ts";
 import { type SharedTextFieldProps, validationAttributes } from "./shared.ts";
@@ -19,8 +19,9 @@ export const TextField = memo(function TextField({
   isInvalid,
   validationBehavior,
   slot,
+  trailingAction,
   ...props
-}: SharedTextFieldProps) {
+}: SharedTextFieldProps & { trailingAction?: ReactNode }) {
   const mantineProps = props as unknown as ComponentProps<
     typeof MantineTextInput
   >;
@@ -28,6 +29,9 @@ export const TextField = memo(function TextField({
   return (
     <MantineTextInput
       {...mantineProps}
+      rightSection={trailingAction}
+      rightSectionWidth={trailingAction ? "var(--control-height)" : undefined}
+      rightSectionPointerEvents={trailingAction ? "all" : undefined}
       label={label}
       placeholder={placeholder}
       description={description}

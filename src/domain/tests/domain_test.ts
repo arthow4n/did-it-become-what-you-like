@@ -88,6 +88,15 @@ test("domain: canonical decimals normalize and reject unsafe representations", (
   assertEquals(moneyDivide("33.98", "2"), "16.99");
   assertEquals(moneyMultiply("1.25", "8"), "10");
   assertEquals(moneyCompare("-1", "0"), -1);
+  // Big.toString() would switch to exponent notation, which the next
+  // calculation (or a saved record) cannot accept.
+  assertEquals(canonicalDecimal("0.00000010"), "0.0000001");
+  assertEquals(
+    moneyAdd("999999999999999999999", "1"),
+    "1000000000000000000000",
+  );
+  assertEquals(moneyMultiply("0.000001", "0.1"), "0.0000001");
+  assertEquals(moneyDivide("1", "10000000"), "0.0000001");
   for (const invalid of ["1e3", "+1", " 1", "1 ", "NaN", ""]) {
     let rejected = false;
     try {

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { SlidersHorizontal } from "lucide-react";
+import { defaultFilters, ExpenseFilterSheet } from "./expense-filters.tsx";
 import {
   compareExpenseTimelineEntries,
   type ExpensePeriod,
@@ -14,13 +14,10 @@ import {
   Card,
   CategoryBreakdown,
   ContentContainer,
-  CurrencyPicker,
   EmptyState,
   ExpenseRow,
   FilterBar,
-  FilterSheet,
   Heading,
-  Icon,
   List,
   MoneySummary,
   PeriodPicker,
@@ -28,10 +25,8 @@ import {
   ReceiptGroup,
   ResponsiveGrid,
   SearchField,
-  SegmentedControl,
   SelectField,
   Stack,
-  TextField,
 } from "../../design-system/index.ts";
 import {
   ExpensesAiActivityBanner,
@@ -39,7 +34,6 @@ import {
   ExpensesSyncStatus,
 } from "./expenses-sync-status.tsx";
 import { PwaUpdateNotice } from "../settings-pwa/pwa-runtime.tsx";
-import { CURRENCY_OPTIONS } from "./types.ts";
 type CustomPeriodKind = "day" | "month" | "year";
 function localCalendarDate(now = new Date()): string {
   const year = now.getFullYear();
@@ -231,7 +225,8 @@ export function ExpensesScreen({
     }
   }, [initialDate]);
   const [categoryId, setCategoryId] = useState<string>("");
-  const [currency, setCurrency] = useState<string>("");
+  const [filters, setFilters] = useState(defaultFilters);
+  const { currency, minimum, maximum, sort } = filters;
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
@@ -244,9 +239,6 @@ export function ExpensesScreen({
     }, 150);
     return () => clearTimeout(timer);
   }, [search]);
-  const [sort, setSort] = useState<"newest" | "oldest">("newest");
-  const [minimum, setMinimum] = useState("");
-  const [maximum, setMaximum] = useState("");
   const queryPeriod = useMemo(
     () => periodForValue(period, customPeriodKind, customPeriodDate),
     [period, customPeriodKind, customPeriodDate],
@@ -382,7 +374,15 @@ export function ExpensesScreen({
     [result.expenses, result.receiptGroups, sort],
   );
   const removeCategory = () => setCategoryId("");
-  const removeCurrency = () => setCurrency("");
+  const removeCurrency = () => setFilters({ ...filters, currency: "" });
+  const hasFilters = Boolean(
+    search || categoryId || currency || minimum || maximum,
+  );
+  const clearFilters = () => {
+    removeCategory();
+    setSearch("");
+    setFilters(defaultFilters);
+  };
   const removeSearch = () => setSearch("");
   const currentCalendarDate = localCalendarDate();
   const activePeriodUnit = periodUnitForValue(period, customPeriodKind);
@@ -487,61 +487,11 @@ export function ExpensesScreen({
                   value={search}
                   onValueChange={setSearch}
                 />
-                <FilterSheet
-                  trigger={
-                    <Button
-                      variant="secondary"
-                      className="local-ui-expenses-filter-bar__trigger"
-                    >
-                      <Icon>
-                        <SlidersHorizontal />
-                      </Icon>{" "}
-                      Filters
-                    </Button>
-                  }
-                  onReset={() => {
-                    setCurrency("");
-                    setMinimum("");
-                    setMaximum("");
-                    setSort("newest");
-                  }}
-                >
-                  <Stack gap={4}>
-                    <CurrencyPicker
-                      value={currency || "all"}
-                      options={[
-                        { id: "all", label: "All currencies" },
-                        ...CURRENCY_OPTIONS.map((code) => ({
-                          id: code,
-                          label: code,
-                        })),
-                      ]}
-                      onValueChange={(value) =>
-                        setCurrency(value === "all" ? "" : value)}
-                    />
-                    <TextField
-                      label="Minimum signed amount"
-                      value={minimum}
-                      onChange={setMinimum}
-                    />
-                    <TextField
-                      label="Maximum signed amount"
-                      value={maximum}
-                      onChange={setMaximum}
-                    />
-                    <SegmentedControl
-                      fullWidth
-                      label="Sort order"
-                      value={sort}
-                      onChange={(value) =>
-                        setSort(value as "newest" | "oldest")}
-                      options={[{ id: "newest", label: "Newest first" }, {
-                        id: "oldest",
-                        label: "Oldest first",
-                      }]}
-                    />
-                  </Stack>
-                </FilterSheet>
+                <ExpenseFilterSheet
+                  value={filters}
+                  onApply={setFilters}
+                  onReset={clearFilters}
+                />
               </div>
             </FilterBar>
             <ActiveFilterChips
@@ -558,6 +508,25 @@ export function ExpensesScreen({
                     id: "currency",
                     label: currency,
                     onRemove: removeCurrency,
+                  }]
+                  : []),
+                ...(amountRange
+                  ? [{
+                    id: "amount",
+                    label: minimum && maximum
+                      ? `Amount: ${minimum} to ${maximum}`
+                      : minimum
+                      ? `Amount ≥ ${minimum}`
+                      : `Amount ≤ ${maximum}`,
+                    onRemove: () =>
+                      setFilters({ ...filters, minimum: "", maximum: "" }),
+                  }]
+                  : []),
+                ...(sort === "oldest"
+                  ? [{
+                    id: "sort",
+                    label: "Oldest first",
+                    onRemove: () => setFilters({ ...filters, sort: "newest" }),
                   }]
                   : []),
                 ...(search
@@ -580,16 +549,18 @@ export function ExpensesScreen({
             {expenseFeed.length === 0
               ? (
                 <EmptyState
-                  title={search || categoryId
+                  title={hasFilters
                     ? "No expenses match these filters"
                     : "No expenses in this period"}
-                  action={
-                    <Button data-expenses-add="true" onPress={onAdd}>
-                      Add an expense
-                    </Button>
-                  }
+                  action={hasFilters
+                    ? <Button onPress={clearFilters}>Clear filters</Button>
+                    : (
+                      <Button data-expenses-add="true" onPress={onAdd}>
+                        Add an expense
+                      </Button>
+                    )}
                 >
-                  {search || categoryId
+                  {hasFilters
                     ? "Try removing a filter or choose another period."
                     : undefined}
                 </EmptyState>

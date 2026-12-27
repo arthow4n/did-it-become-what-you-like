@@ -86,7 +86,8 @@ export function canonicalDecimal(value: string): string {
     );
   }
   Big.strict = true;
-  const normalized = new Big(value).toString();
+  // Keep even very large and very small values valid for the next parse.
+  const normalized = new Big(value).toFixed();
   return normalized === "-0" ? "0" : normalized;
 }
 

@@ -13,6 +13,7 @@ export type ActiveFilterChipsProps = {
 export function ActiveFilterChips(
   { filters }: ActiveFilterChipsProps,
 ) {
+  if (!filters.length) return null;
   return (
     <Inline gap={2}>
       {filters.map((filter) => (

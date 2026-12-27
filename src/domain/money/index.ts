@@ -13,7 +13,7 @@ export function moneyAdd(
 ): CanonicalDecimal {
   let result = new Big(parseCanonicalDecimal(first));
   for (const value of rest) result = result.plus(parseCanonicalDecimal(value));
-  return canonicalDecimal(result.toString());
+  return canonicalDecimal(result.toFixed());
 }
 
 export function moneySubtract(
@@ -22,7 +22,7 @@ export function moneySubtract(
 ): CanonicalDecimal {
   let result = new Big(parseCanonicalDecimal(first));
   for (const value of rest) result = result.minus(parseCanonicalDecimal(value));
-  return canonicalDecimal(result.toString());
+  return canonicalDecimal(result.toFixed());
 }
 
 export function moneyMultiply(
@@ -32,7 +32,7 @@ export function moneyMultiply(
   return canonicalDecimal(
     new Big(parseCanonicalDecimal(first))
       .times(parseCanonicalDecimal(second))
-      .toString(),
+      .toFixed(),
   );
 }
 
@@ -45,7 +45,7 @@ export function moneyDivide(
     throw new Error("Cannot divide money by zero.");
   }
   return canonicalDecimal(
-    new Big(parseCanonicalDecimal(first)).div(divisor).toString(),
+    new Big(parseCanonicalDecimal(first)).div(divisor).toFixed(),
   );
 }
 

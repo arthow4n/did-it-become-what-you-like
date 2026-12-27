@@ -125,6 +125,7 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
 });
 
 test("the chat receipt, inbox and ledger agree after changing an item and adding a discount", async ({ isolatedContext }) => {
+  test.setTimeout(60_000);
   const page = await isolatedContext.newPage();
   const button = (name: string | RegExp) =>
     page.getByRole("button", { name, exact: typeof name === "string" });
@@ -137,37 +138,8 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
   await button("Connect Google Drive").tap();
   await page.getByText("Synced", { exact: true }).waitFor();
   await button("AI inbox").tap();
-  const receipt = {
-    opType: "add_receipt",
-    opId: "op-r1",
-    generation: 1,
-    createdAt: "2026-12-27T09:00:00.000Z",
-    receipt: {
-      schemaVersion: 1,
-      type: "receipt",
-      id: "r1",
-      merchant: "ICA Nära",
-      projectId: "project-se",
-      currency: "SEK",
-      date: "2026-12-27",
-      printedTotal: "-192",
-    },
-    purchaseLines: ["Bröd", "蛋糕", "Kaffe", "Te", "Mjölk", "Ägg"].map((
-      description,
-      i,
-    ) => ({
-      schemaVersion: 1,
-      type: "receipt-purchase-line",
-      id: "line-" + i,
-      projectId: "project-se",
-      categoryId: "category-uncategorized",
-      receiptId: "r1",
-      description,
-      lineTotal: "-32",
-    })),
-    adjustments: [],
-  };
-  await page.evaluate((op) => Reflect.get(window, "queueAi")([op]), receipt);
+  const { queueChatReceipt } = await import("./support/chat-receipt.ts");
+  await queueChatReceipt(page);
   await button("Check inbox").tap();
   const rows = page.getByRole("list", { name: "Recent AI activity" });
   await rows.getByText("ICA Nära", { exact: true }).tap();
@@ -203,6 +175,18 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
     )
   ).toBe("4.5");
   await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
+  const projection = await page.evaluate(() =>
+    Reflect.get(window, "publishedChat")
+  );
+  expect(projection.receipts).toMatchObject([{
+    time: "09:48",
+    date: "2026-12-27",
+    printedTotal: "-192",
+  }]);
+  expect(projection.receiptPurchaseLines).toHaveLength(6);
+  expect(projection.receiptPurchaseLines).toContainEqual(
+    expect.objectContaining({ description: "Kaffe", categoryId: "cat-coffee" }),
+  );
   await button("Expenses").tap();
   await expect(page.getByRole("group", { name: "Money summary" }))
     .toContainText("-195.50");

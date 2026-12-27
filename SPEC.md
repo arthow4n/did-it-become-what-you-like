@@ -843,7 +843,20 @@ and multi-device synchronization according to the agreed sync design.
   A client-supplied time-zone hint enables separate local calendar
   and bookkeeping dates, including before the day boundary. The hint is
   optional, is never persisted, and does not override an explicit zone or
-  date. Only the existing write tools can queue an entry.
+  date. Use local time for a purchase made now. Preserve receipt dates and
+  printed times. Only the existing write tools can queue an entry.
+- For a photo in a logging conversation, use the receipt argument of
+  `get_entry_context` with the printed date, a single header and the product
+  labels in order. Match labels against active categories in the same project
+  and currency. An exact label can use a previous choice. Shared words require
+  consistent evidence from multiple purchases. Return indices and category
+  evidence without copying old item descriptions, purchase values or notes.
+  Flag possible duplicates for the whole purchase.
+- `add_receipt` checks the printed amount against signed totals before writing.
+  A discrepancy returns `needs_review` with no queued operation. Recheck the
+  source first. `confirmMismatch` is reserved for explicit acceptance by the
+  owner. Report when there was no printed total to check. A linked adjustment
+  inherits its item's category unless explicitly assigned another one.
 - **Add-only temporary inbox (`mcp_inbox`):** MCP tools expose read queries
   (`list_projects`, `list_categories`, `query_expenses`, `spending_summary`,
   `list_pending_entries`) plus add-only writes (`add_expense`, `add_receipt`)

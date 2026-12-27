@@ -714,6 +714,11 @@ test("travel context respects active projects, currency conflicts and the local 
   );
   expect(context.defaultDate).toBe("2026-12-29");
   expect(context.localDate).toBe("2026-12-30");
+  expect(context.localTime).toBe("01:55");
+  expect(
+    getEntryContext({ date: "2026-12-12" }, ledger, when, "Europe/Stockholm")
+      .localTime,
+  ).toBeUndefined();
   expect(context.suggestions[0].projectId).toBeUndefined();
   expect(context.suggestions[0].currency).toBeUndefined();
   expect(context.suggestions[1].evidence).toEqual([]);
@@ -1768,4 +1773,275 @@ test("MCP stores barcode observations on expenses, receipts and purchase lines a
       ]),
     }),
   ]));
+});
+
+test("photo totals are checked before queueing, then a corrected retry saves one itemized receipt", async () => {
+  const cookie = await seedSession("alice@example.test", "rt-alice");
+  const key = (await (await req("/api/mcp/key", {
+    method: "POST",
+    headers: { Origin: frontendOrigin, Cookie: cookie },
+  })).json<{ apiKey: string }>()).apiKey;
+  const snapshot = makeSnapshot("Alice", "home", "SEK");
+  const fetcher = makeDriveFetcher({ "rt-alice": { snapshot } });
+  const queued = () => mcpStore.listInbox("alice@example.test", 100);
+  async function send(name: string, args: Record<string, unknown>) {
+    return (await (await rpcCall(
+      key,
+      "tools/call",
+      { name, arguments: args },
+      fetcher,
+    )).json<{
+      result: {
+        isError?: boolean;
+        structuredContent?: Record<string, unknown>;
+      };
+    }>()).result;
+  }
+  const header = {
+    projectId: "home",
+    date: "2026-12-08",
+    time: "17:42",
+    merchant: "Example Market",
+    printedTotal: "47.50",
+  };
+  const purchaseLines = [
+    {
+      description: "Päron",
+      quantity: "0.325",
+      unitPrice: "40",
+      lineTotal: "13",
+      categoryId: "cat-groceries",
+    },
+    {
+      description: "Mineralvatten",
+      quantity: "2",
+      unitPrice: "18.75",
+      lineTotal: "37.50",
+      categoryId: "cat-groceries",
+    },
+  ];
+  const base = { ...header, purchaseLines, idempotencyKey: "photo-request" };
+  const mismatch = await send("add_receipt", base);
+  expect(await queued()).toHaveLength(0);
+  expect(mismatch.structuredContent).toMatchObject({
+    status: "needs_review",
+    queued: false,
+    printedTotalMismatch: true,
+    linesTotal: "-50.5",
+    printedTotal: "-47.5",
+    mismatchDifference: "-3",
+    currency: "SEK",
+  });
+  const balanced = {
+    ...base,
+    printedTotal: "47,50",
+    purchaseLines: [{ ...purchaseLines[0], quantity: "0,325" }, {
+      ...purchaseLines[1],
+      unitPrice: "18,75",
+      lineTotal: "37,50",
+    }],
+    adjustments: [
+      { description: "Pant", amount: "−2,00", purchaseLineIndex: 1 },
+      { description: "Rabatt", amount: "+5,00", purchaseLineIndex: 1 },
+    ],
+  };
+  const saved = await send("add_receipt", balanced);
+  expect(saved.structuredContent).toMatchObject({
+    status: "queued",
+    printedTotalMismatch: false,
+    totalCheck: "verified",
+    entry: {
+      date: header.date,
+      time: header.time,
+      linesTotal: "-47.5",
+      printedTotal: "-47.5",
+      purchaseLineCount: 2,
+      adjustmentCount: 2,
+    },
+  });
+  const stored = await queued();
+  expect(stored).toHaveLength(1);
+  const op = JSON.parse(stored[0].payload);
+  const check = await send("get_entry_context", {
+    date: header.date,
+    receipt: {
+      merchant: header.merchant,
+      time: "17:42:15",
+      printedTotal: "47,50",
+      labels: ["Päron", "Mineralvatten"],
+    },
+  });
+  expect(check.structuredContent).toMatchObject({
+    receipt: {
+      lines: [{ index: 0, categoryId: "cat-groceries" }, {
+        index: 1,
+        categoryId: "cat-groceries",
+      }],
+      possibleDuplicates: [{ recordId: op.receipt.id, pending: true }],
+    },
+  });
+  expect(op.purchaseLines).toMatchObject([
+    {
+      description: "Päron",
+      quantity: "0.325",
+      unitPrice: "40",
+      lineTotal: "-13",
+    },
+    { lineTotal: "-37.5", unitPrice: "18.75" },
+  ]);
+  expect(op.adjustments).toMatchObject([
+    {
+      amount: "-2",
+      lineId: op.purchaseLines[1].id,
+      categoryId: "cat-groceries",
+    },
+    {
+      amount: "5",
+      lineId: op.purchaseLines[1].id,
+      categoryId: "cat-groceries",
+    },
+  ]);
+  expect((await send("add_receipt", balanced)).structuredContent).toMatchObject(
+    {
+      status: "already_queued",
+      opId: saved.structuredContent?.opId,
+    },
+  );
+  expect(await queued()).toHaveLength(1);
+  expect(
+    (await send("add_receipt", {
+      ...base,
+      printedTotal: "1,200.50",
+      idempotencyKey: "invalid",
+    })).isError,
+  ).toBe(true);
+  expect(await queued()).toHaveLength(1);
+  expect(
+    (await send("add_receipt", {
+      ...base,
+      date: "2026-12-09",
+      confirmMismatch: true,
+      idempotencyKey: "confirmed",
+    })).structuredContent,
+  ).toMatchObject({
+    status: "queued",
+    printedTotalMismatch: true,
+    mismatchDifference: "-3",
+  });
+  expect(await queued()).toHaveLength(2);
+});
+
+test("one photo lookup matches each product across visits without exposing past purchases", () => {
+  const snapshot = makeSnapshot("Alice", "home", "SEK");
+  const base = snapshot.expenses[0];
+  const groceries = "cat-groceries";
+  snapshot.categories.push({
+    ...snapshot.categories.find((category) => !category.system)!,
+    id: "household",
+    name: "Household",
+  });
+  snapshot.expenses = [
+    {
+      ...base,
+      id: "e-1",
+      description: "Diskmedel 500 ml",
+      categoryId: "household",
+    },
+    {
+      ...base,
+      id: "e-2",
+      description: "DISKMEDEL 250ml refill",
+      categoryId: "household",
+    },
+    { ...base, id: "e-3", description: "Äpple" },
+    { ...base, id: "e-4", description: "Grönt te" },
+    { ...base, id: "e-5", description: "Grönt te", categoryId: "household" },
+    {
+      ...base,
+      id: "e-6",
+      description: "Hidden history",
+      merchant: "Private shop",
+    },
+    { ...base, id: "e-7", description: "Coffee", currency: "EUR" },
+  ];
+  snapshot.receipts.push({
+    schemaVersion: 1,
+    type: "receipt",
+    id: "r1",
+    projectId: "home",
+    date: "2026-12-01",
+    time: "12:05",
+    merchant: "Alice Market",
+    currency: "SEK",
+    printedTotal: "-100",
+  });
+  snapshot.receiptPurchaseLines.push(
+    ...["Toast Original", "Toast Salt"].map((description, i) => ({
+      schemaVersion: 1 as const,
+      type: "receipt-purchase-line" as const,
+      id: "p-" + i,
+      receiptId: "r1",
+      projectId: "home",
+      description,
+      categoryId: groceries,
+      lineTotal: "-50",
+    })),
+  );
+  const input = {
+    date: "2026-12-02",
+    receipt: {
+      merchant: "Alice Market",
+      currency: "SEK",
+      time: "16:30",
+      printedTotal: "99,90",
+      labels: [
+        "APPLE",
+        "Diskmedel 750 ml",
+        "Grönt te",
+        "Coffee",
+        "Toast Mini",
+        "New item",
+        "Toast Salt",
+      ],
+    },
+  };
+  const result = getEntryContext(
+    EntryContextInput.parse(input),
+    overlayInboxOnSnapshot(snapshot, []),
+    new Date(),
+  );
+  expect(result.receipt).toMatchObject({
+    projectId: "home",
+    currency: "SEK",
+    possibleDuplicates: [],
+    lines: [
+      { index: 0, categoryId: groceries, basis: "item", purchases: 1 },
+      {
+        index: 1,
+        candidateCategoryId: "household",
+        basis: "shared words",
+        purchases: 2,
+      },
+      { index: 2, basis: "mixed" },
+      { index: 3, basis: "unknown" },
+      { index: 4, basis: "unknown" },
+      { index: 5, basis: "unknown" },
+      { index: 6, categoryId: groceries, basis: "item", purchases: 1 },
+    ],
+  });
+  for (const index of [1, 2, 3, 4, 5]) {
+    expect(result.receipt?.lines[index].categoryId).toBeUndefined();
+  }
+  expect(JSON.stringify(result)).not.toMatch(
+    /Private shop|Hidden history|refill|500 ml|12:05|Toast Original|-100/,
+  );
+  expect(
+    EntryContextInput.safeParse({ ...input, items: [{ amount: "-1" }] })
+      .success,
+  ).toBe(false);
+  expect(
+    EntryContextInput.safeParse({
+      receipt: { labels: Array(200).fill("Oats") },
+    }).success,
+  ).toBe(true);
 });

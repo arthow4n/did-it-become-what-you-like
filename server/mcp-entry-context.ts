@@ -5,18 +5,20 @@ import {
   expandExpenseRecords,
   expenseDateForLocalNow,
   type ExpenseListItem,
+  expenseTimeForLocalNow,
 } from "../src/domain/queries/index.ts";
 import {
   CalendarDateSchema,
-  CanonicalDecimalSchema,
   CurrencyCodeSchema,
   StableIdSchema,
 } from "../src/domain/schema/index.ts";
+import { ReceiptClues, receiptContext } from "./mcp-receipt-context.ts";
+import { EntryDecimal, normalize } from "./mcp-entry-values.ts";
 
 const EntryHint = z.object({
   merchant: z.string().trim().min(1).max(240).optional(),
   description: z.string().trim().min(1).max(240).optional(),
-  amount: CanonicalDecimalSchema.optional(),
+  amount: EntryDecimal.optional(),
   currency: CurrencyCodeSchema.optional(),
   repeat: z.union([z.enum(["last", "usual", "yesterday"]), CalendarDateSchema])
     .optional(),
@@ -46,25 +48,62 @@ export function clientTimeZone(meta: unknown): string | undefined {
 }
 
 export const EntryContextInput = z.object({
+  receipt: ReceiptClues.optional(),
   items: z.array(EntryHint).min(1).max(30).optional(),
   projectId: StableIdSchema.optional(),
   date: CalendarDateSchema.optional(),
   timeZone: TimeZone.optional(),
-}).strict();
+}).strict().refine(
+  (value) => !value.receipt || !value.items,
+  "Use receipt for a photo or items for standalone purchases, not both.",
+);
 
 export const ENTRY_CONTEXT_TOOL = {
   name: "get_entry_context",
   description:
-    "Start here for a new expense or receipt. One read returns active project/category IDs, defaultDate (bookkeeping day) and localDate (calendar day) when the client or you supply a zone, and compact matching patterns from the owner's history including queued entries. Send the clues already supplied, in any language. Use repeat only for explicit requests such as same again or the usual. No writes. No need to list projects/categories separately.",
+    "First step for logging. One private lookup returns active project/category IDs, local dates and per-item category hints from past and pending purchases. For a photo use receipt with the printed details and purchase labels in order. For standalone expenses use items. No writes or separate list calls.",
   inputSchema: {
     type: "object",
     properties: {
+      receipt: {
+        type: "object",
+        description:
+          "One photographed receipt. Put the printed date at the top level. Send the header once and each product label in purchase order. Exclude adjustments, tax and payment rows. Returns receipt.lines keyed by zero-based index and possibleDuplicates for the whole purchase.",
+        properties: {
+          merchant: {
+            type: "string",
+            description: "Shop as printed, including a legible branch.",
+          },
+          time: {
+            type: "string",
+            description: "Printed local time, HH:mm or HH:mm:ss.",
+          },
+          currency: {
+            type: "string",
+            description: "Printed ISO currency code if known.",
+          },
+          printedTotal: {
+            type: "string",
+            description: "Final paid amount as printed, e.g. 45,90.",
+          },
+          labels: {
+            type: "array",
+            minItems: 1,
+            maxItems: 200,
+            items: { type: "string", minLength: 1, maxLength: 500 },
+            description:
+              "Original product descriptions only. Preserve order and repeated lines.",
+          },
+        },
+        required: ["labels"],
+        additionalProperties: false,
+      },
       items: {
         type: "array",
         minItems: 1,
         maxItems: 30,
         description:
-          "One hint per purchase or receipt line, in order. Separate merchant from item words when possible. A single clue can match either field. Omit unknowns. Do not send the whole chat.",
+          "One hint per standalone purchase, in order. Separate merchant from item words when possible. A single clue can match either field. Omit unknowns. Do not send the whole chat.",
         items: {
           type: "object",
           properties: {
@@ -150,13 +189,8 @@ export function expenseDateHints(
   return {
     defaultDate: expenseDateForLocalNow(local, boundary),
     localDate: expenseDateForLocalNow(local, "00:00"),
+    localTime: expenseTimeForLocalNow(local),
   };
-}
-
-function normalize(text?: string) {
-  return (text ?? "").normalize("NFKD").toLowerCase()
-    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
 function matches(text: string, clue: string) {
@@ -452,7 +486,15 @@ export function getEntryContext(
   const history = allHistory.filter((row) =>
     categoryIds.has(row.item.categoryId)
   );
-  const suggestions = (input.items ?? [{}]).map((hint) => {
+  const receipt = input.receipt
+    ? receiptContext(
+      input.receipt,
+      overlay,
+      projects.length === 1 ? projects[0] : undefined,
+      input.date,
+    )
+    : undefined;
+  const suggestions = (input.items ?? (receipt ? [] : [{}])).map((hint) => {
     const repeat = repeatPurchase(
       hint,
       allHistory,
@@ -533,6 +575,10 @@ export function getEntryContext(
   return {
     defaultDate,
     localDate: dates.localDate,
+    localTime: !receipt && input.date === undefined
+      ? dates.localTime
+      : undefined,
+    receipt,
     expenseDayBoundary,
     projects,
     categories,

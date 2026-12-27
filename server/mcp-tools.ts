@@ -58,6 +58,7 @@ import {
   expenseDateHints,
   getEntryContext,
 } from "./mcp-entry-context.ts";
+import { EntryDecimal } from "./mcp-entry-values.ts";
 import type { McpDriveState } from "./mcp-drive.ts";
 import type { McpInboxRow, McpStore } from "./mcp-store.ts";
 
@@ -354,7 +355,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "add_receipt",
     description:
-      "Use get_entry_context for IDs and line categories. Queue a multi-line receipt atomically into the inbox (parent + purchase lines + optional discounts/deposits/adjustments + optional receipt-level barcode/URL/article observations and line associations). Purchase lines are normalized to negative outflows. Adjustment amounts keep their sign: positive for discounts/refunds/returns, negative for bottle-deposit charges or fees.",
+      "Log a photographed or itemized receipt in one write after get_entry_context(receipt). Use printed date/time, labels and line totals. Keep quantities and unit prices. Separate discounts/refunds (+) and charges/deposits (-). Include the printed final total. A needs_review result means nothing was queued. Recheck the photo before asking the owner. Never add a balancing line.",
     inputSchema: {
       type: "object",
       properties: {
@@ -376,7 +377,12 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         printedTotal: {
           type: "string",
           description:
-            "Optional printed receipt total as a decimal string. Defaults to the sum of all lines.",
+            "Final amount actually paid, including discounts and charges. Use the printed total whenever visible so DIBWYL can check the math. If missing, defaults to the sum of all lines.",
+        },
+        confirmMismatch: {
+          type: "boolean",
+          description:
+            "Only after a needs_review result AND the owner explicitly agrees to keep that exact difference. Never set on the first attempt.",
         },
         barcodes: barcodesInputDescription(
           "Shorthand unassigned receipt-level barcode, product URL, or article reference strings. Leading zeros are preserved.",
@@ -427,7 +433,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
               lineTotal: {
                 type: "string",
                 description:
-                  "Purchase line total as a decimal string (normalized to negative outflow).",
+                  "Use the printed line total, even if quantity times unit price rounds differently. Purchase outflow sign applied automatically.",
               },
             },
             required: ["description", "lineTotal"],
@@ -450,7 +456,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
                 type: "integer",
                 minimum: 0,
                 description:
-                  "Optional 0-based index into purchaseLines when this adjustment belongs to one specific line.",
+                  "0-based index for a discount or charge on one specific item. Inherits that line's category unless explicitly overridden.",
               },
             },
             required: ["description", "amount"],
@@ -610,7 +616,7 @@ const AddExpenseInputSchema = z.object({
   categoryId: StableIdSchema.optional(),
   date: CalendarDateSchema,
   time: TimeOfDaySchema.optional(),
-  amount: CanonicalDecimalSchema,
+  amount: EntryDecimal,
   currency: CurrencyCodeSchema.optional(),
   merchant: NonEmptyTextSchema.optional(),
   description: z.string().trim().max(500).optional(),
@@ -626,7 +632,8 @@ const AddReceiptInputSchema = z.object({
   time: TimeOfDaySchema.optional(),
   merchant: NonEmptyTextSchema.optional(),
   currency: CurrencyCodeSchema.optional(),
-  printedTotal: CanonicalDecimalSchema.optional(),
+  printedTotal: EntryDecimal.optional(),
+  confirmMismatch: z.boolean().optional(),
   barcodes: z.array(BarcodeRawValueSchema).max(100).optional(),
   barcodeObservations: z.array(ReceiptBarcodeObservationInputSchema).max(200)
     .optional(),
@@ -634,9 +641,9 @@ const AddReceiptInputSchema = z.object({
     z.object({
       description: NonEmptyTextSchema,
       categoryId: StableIdSchema.optional(),
-      quantity: CanonicalDecimalSchema.optional(),
-      unitPrice: CanonicalDecimalSchema.optional(),
-      lineTotal: CanonicalDecimalSchema,
+      quantity: EntryDecimal.optional(),
+      unitPrice: EntryDecimal.optional(),
+      lineTotal: EntryDecimal,
       barcodes: z.array(BarcodeRawValueSchema).max(50).optional(),
     }).strict(),
   ).min(1).max(200),
@@ -644,7 +651,7 @@ const AddReceiptInputSchema = z.object({
     z.object({
       description: NonEmptyTextSchema,
       categoryId: StableIdSchema.optional(),
-      amount: CanonicalDecimalSchema,
+      amount: EntryDecimal,
       purchaseLineIndex: z.number().int().min(0).optional(),
     }).strict(),
   ).max(100).optional(),
@@ -1547,21 +1554,20 @@ export async function executeMcpTool(
 
     const adjustments: ReceiptAdjustment[] = [];
     for (const [index, adj] of (input.adjustments ?? []).entries()) {
-      const categoryId = adj.categoryId ?? UNCATEGORIZED_CATEGORY_ID;
+      const target = adj.purchaseLineIndex === undefined
+        ? undefined
+        : purchaseLines[adj.purchaseLineIndex];
+      if (adj.purchaseLineIndex !== undefined && !target) {
+        return toolError(
+          `adjustments[${index}].purchaseLineIndex ${adj.purchaseLineIndex} is out of bounds.`,
+        );
+      }
+      const categoryId = adj.categoryId ?? target?.categoryId ??
+        UNCATEGORIZED_CATEGORY_ID;
       if (!activeCategories.has(categoryId)) {
         return toolError(
           `adjustments[${index}].categoryId "${categoryId}" does not exist or is archived.`,
         );
-      }
-      let linkedLineId: string | undefined;
-      if (adj.purchaseLineIndex !== undefined) {
-        const target = purchaseLines[adj.purchaseLineIndex];
-        if (!target) {
-          return toolError(
-            `adjustments[${index}].purchaseLineIndex ${adj.purchaseLineIndex} is out of bounds.`,
-          );
-        }
-        linkedLineId = target.id;
       }
       adjustments.push({
         schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -1572,7 +1578,34 @@ export async function executeMcpTool(
         categoryId,
         description: adj.description,
         amount: adj.amount,
-        ...(linkedLineId === undefined ? {} : { lineId: linkedLineId }),
+        ...(target ? { lineId: target.id } : {}),
+      });
+    }
+
+    const linesSum = moneySum([
+      ...purchaseLines.map((line) => line.lineTotal),
+      ...adjustments.map((adj) => adj.amount),
+    ]);
+    const printedTotal = input.printedTotal === undefined
+      ? linesSum
+      : normalizeReceiptPrintedTotal(input.printedTotal, linesSum);
+    const mismatchDifference = moneySubtract(linesSum, printedTotal);
+    const printedTotalMismatch = moneyCompare(mismatchDifference, "0") !== 0;
+
+    const currency = input.currency ?? project.defaultCurrency;
+    if (printedTotalMismatch && !input.confirmMismatch) {
+      return toolText({
+        status: "needs_review",
+        queued: false,
+        printedTotalMismatch,
+        printedTotal,
+        linesTotal: linesSum,
+        mismatchDifference,
+        currency,
+        purchaseLineCount: purchaseLines.length,
+        adjustmentCount: adjustments.length,
+        message:
+          "Nothing queued. Recheck the photo for a missed line, decimal, discount, deposit or fee. Exclude tax summaries and tender. Correct the lines and retry with the same key. Never invent a balancing item or omit the visible total. If still unclear, ask about only the difference. Use confirmMismatch only after explicit approval.",
       });
     }
 
@@ -1753,17 +1786,6 @@ export async function executeMcpTool(
       }
     }
 
-    const linesSum = moneySum([
-      ...purchaseLines.map((line) => line.lineTotal),
-      ...adjustments.map((adj) => adj.amount),
-    ]);
-    const printedTotal = input.printedTotal === undefined
-      ? linesSum
-      : normalizeReceiptPrintedTotal(input.printedTotal, linesSum);
-    const mismatchDifference = moneySubtract(linesSum, printedTotal);
-    const printedTotalMismatch = moneyCompare(mismatchDifference, "0") !== 0;
-
-    const currency = input.currency ?? project.defaultCurrency;
     const opId = ctx.randomId("mcp-op");
 
     const op = McpInboxOperationSchema.parse({
@@ -1811,6 +1833,11 @@ export async function executeMcpTool(
         "Receipt queued atomically in the inbox. It will be added automatically the next time the app syncs.",
       opId: op.opId,
       printedTotalMismatch,
+      totalCheck: input.printedTotal === undefined
+        ? "no_printed_total"
+        : printedTotalMismatch
+        ? "accepted_difference"
+        : "verified",
       ...(printedTotalMismatch ? { mismatchDifference } : {}),
       entry: summarizePendingOp(op),
     });

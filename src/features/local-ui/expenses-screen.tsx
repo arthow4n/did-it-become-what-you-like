@@ -218,9 +218,9 @@ export function ExpensesScreen({
   onViewChange?: (view: ExpenseView) => void;
   drafts?: ReactNode;
   onCheckConnection?: () => void;
-  onAdd: () => void;
-  onEdit: (expense: Expense) => void;
-  onViewReceipt: (receiptId: string, focusedLineId?: string) => void;
+  onAdd?: () => void;
+  onEdit?: (expense: Expense) => void;
+  onViewReceipt?: (receiptId: string, focusedLineId?: string) => void;
   onProjectChange: (projectId: string) => void;
 }) {
   const currentProject =
@@ -412,17 +412,19 @@ export function ExpensesScreen({
         >
           Expenses
         </Heading>
-        <PwaUpdateNotice />
+        {onAdd && <PwaUpdateNotice />}
         {drafts}
         {offline
           ? <ExpensesOfflineNotice onCheckConnection={onCheckConnection} />
           : null}
-        <ExpensesAiActivityBanner
-          expenses={state.expenses}
-          receipts={state.receipts}
-          onEdit={onEdit}
-          onViewReceipt={onViewReceipt}
-        />
+        {onEdit && onViewReceipt && (
+          <ExpensesAiActivityBanner
+            expenses={state.expenses}
+            receipts={state.receipts}
+            onEdit={onEdit}
+            onViewReceipt={onViewReceipt}
+          />
+        )}
         <div className="local-ui-expenses-toolbar">
           <ProjectPicker
             className="local-ui-expenses-project-picker"
@@ -599,7 +601,7 @@ export function ExpensesScreen({
                         Clear filters
                       </Button>
                     )
-                    : (
+                    : onAdd && (
                       <Button data-expenses-add="true" onPress={onAdd}>
                         Add an expense
                       </Button>
@@ -648,8 +650,8 @@ const ExpenseFeed = memo(function ExpenseFeed({
   filtered: boolean;
   categoryById: ReadonlyMap<string, ProjectCategoryState["categories"][number]>;
   expenses: readonly Expense[];
-  onEdit: (expense: Expense) => void;
-  onViewReceipt: (receiptId: string, focusedLineId?: string) => void;
+  onEdit?: (expense: Expense) => void;
+  onViewReceipt?: (receiptId: string, focusedLineId?: string) => void;
 }) {
   return (
     <>
@@ -679,14 +681,14 @@ const ExpenseFeed = memo(function ExpenseFeed({
                     category: categoryById.get(entry.item.categoryId)?.name ??
                       entry.item.categoryId,
                   }}
-                  onSelect={(id) => {
+                  onSelect={onEdit && ((id) => {
                     const expense = expenses.find((
                       candidate,
                     ) => candidate.id === id);
                     if (expense) {
                       onEdit(expense);
                     }
-                  }}
+                  })}
                 />
               )
               : (
@@ -712,10 +714,10 @@ const ExpenseFeed = memo(function ExpenseFeed({
                       (showDate === false && entry.group.lines.length <= 5)}
                     time={entry.group.receipt.time}
                     filtered={filtered}
-                    onViewReceipt={() => onViewReceipt(entry.group.id)}
-                    onSelectLine={(id) => {
-                      onViewReceipt(entry.group.id, id);
-                    }}
+                    onViewReceipt={onViewReceipt &&
+                      (() => onViewReceipt(entry.group.id))}
+                    onSelectLine={onViewReceipt &&
+                      ((id) => onViewReceipt(entry.group.id, id))}
                   />
                 </li>
               )

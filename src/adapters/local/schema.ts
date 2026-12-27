@@ -11,6 +11,7 @@ import {
   type JsonObject,
   type JsonValue,
   type OperationOptions,
+  throwIfAborted,
 } from "../ports/common.ts";
 import {
   LOCAL_COLLECTIONS,
@@ -117,6 +118,10 @@ export type LocalOpenStage =
   | "connect"
   | "upgrade"
   | "read"
+  | "validate"
+  | "backups"
+  | "rebuild"
+  | "finish"
   | "initialize"
   | "recover";
 
@@ -428,6 +433,35 @@ export function projectionId(
   key: string,
 ): string {
   return JSON.stringify([collection, index, value, key]);
+}
+
+export async function readRecordPages<T>(
+  store: IDBObjectStore,
+  keyRange: typeof IDBKeyRange,
+  map: (entry: StoredEntry) => T,
+  signal?: AbortSignal,
+  beforeRequest?: (operation: string) => void,
+): Promise<T[]> {
+  const mapped: Array<{ key: string; value: T }> = [];
+  let range: IDBKeyRange | undefined;
+  const batchSize = 120;
+  while (true) {
+    throwIfAborted(signal);
+    // Each IndexedDB response is a separate task. The next request stays in
+    // this transaction, so all pages see the same state.
+    const entries = await request(
+      store.getAll(range, batchSize),
+      "local.records.batch",
+      beforeRequest,
+    ) as StoredEntry[];
+    for (const item of entries) {
+      mapped.push({ key: item.key, value: map(item) });
+    }
+    if (entries.length < batchSize) break;
+    range = keyRange.lowerBound(entries[entries.length - 1].key, true);
+  }
+  return mapped.sort((left, right) => left.key.localeCompare(right.key, "en"))
+    .map((entry) => entry.value);
 }
 
 export async function readAllEntries(

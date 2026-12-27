@@ -56,6 +56,7 @@ import {
   type ProjectionEntry,
   publicStore,
   readAllEntries,
+  readRecordPages,
   readRevision,
   RECORD_STORE,
   request,
@@ -213,6 +214,25 @@ export class IndexedDbLocalRepository implements LocalRepository {
     }
   }
 
+  // Use one bounded cursor read for the large binary value. On mobile a
+  // pending get() on this store can otherwise block every launch and save.
+  private async readDocumentEntry(
+    tx: IDBTransaction,
+    operation: string,
+  ): Promise<StoredDocument | undefined> {
+    const cursor = await request(
+      tx.objectStore(DOCUMENT_STORE).openCursor(LOCAL_DOCUMENT_KEY),
+      operation,
+      this.options.beforeRequest,
+    );
+    if (!cursor) return undefined;
+    const value = cursor.value as StoredDocument;
+    if (!value || value.key !== LOCAL_DOCUMENT_KEY) {
+      throw adapterError("corrupt-data", operation);
+    }
+    return value;
+  }
+
   private async hydrate(): Promise<void> {
     this.ensureOpen();
     const transaction = this.database.transaction(
@@ -239,14 +259,14 @@ export class IndexedDbLocalRepository implements LocalRepository {
       document: Automerge.Doc<LocalDocument>;
     } | undefined;
     try {
-      documentEntry = await request(
-        transaction.objectStore(DOCUMENT_STORE).get(LOCAL_DOCUMENT_KEY),
+      documentEntry = await this.readDocumentEntry(
+        transaction,
         "local.document.get",
-        this.options.beforeRequest,
-      ) as StoredDocument | undefined;
+      );
       // Only a database without a document needs reconstruction. Reading and
       // cloning all records here doubles peak memory during an ordinary launch.
       if (!documentEntry) {
+        this.options.onOpenStage?.("rebuild");
         records = await readAllEntries(
           transaction.objectStore(RECORD_STORE),
           "local.records.hydrate",
@@ -254,39 +274,54 @@ export class IndexedDbLocalRepository implements LocalRepository {
         );
       }
       if (documentEntry) {
+        this.options.onOpenStage?.("validate");
         try {
           const loaded = loadAutomergeDocument(
             documentEntry.bytes,
             "local.document.load",
           );
-          this.setCachedDocument(documentEntry.bytes, loaded);
+          // Neither value has escaped this connection. The cache's readers
+          // clone before editing, so a second full copy here is redundant.
+          this.cachedDocument = {
+            bytes: documentEntry.bytes,
+            document: loaded,
+          };
         } catch {
-          const backups = await request(
-            transaction.objectStore(BACKUP_STORE).getAll(),
+          this.options.onOpenStage?.("backups");
+          // Never materialize every backup and load all of them into WASM.
+          const index = transaction.objectStore(BACKUP_STORE).index(
+            "by-sequence",
+          );
+          const ids = await request(
+            index.getAllKeys(),
             "local.backup.list",
             this.options.beforeRequest,
-          ) as StoredBackup[];
-          recoveryCandidate = backups
-            .sort((left, right) => right.sequence - left.sequence)
-            .map((backup) => {
-              try {
-                return {
-                  backup,
-                  document: loadAutomergeDocument(
-                    backup.bytes,
-                    "local.backup.load",
-                  ),
-                };
-              } catch {
-                return undefined;
-              }
-            })
-            .find((candidate) => candidate !== undefined);
+          );
+          for (const id of ids.reverse()) {
+            const backup = await request(
+              transaction.objectStore(BACKUP_STORE).get(id),
+              "local.backup.read",
+              this.options.beforeRequest,
+            ) as StoredBackup;
+            try {
+              recoveryCandidate = {
+                backup,
+                document: loadAutomergeDocument(
+                  backup.bytes,
+                  "local.backup.load",
+                ),
+              };
+              break;
+            } catch {
+              // Try the previous backup only if this copy is invalid.
+            }
+          }
           if (!recoveryCandidate) {
             throw adapterError("corrupt-data", "local.document.load");
           }
         }
       }
+      this.options.onOpenStage?.("finish");
       await done;
     } catch (error) {
       try {
@@ -326,10 +361,9 @@ export class IndexedDbLocalRepository implements LocalRepository {
     );
     const done = idbDone(transaction);
     try {
-      const current = await request(
-        transaction.objectStore(DOCUMENT_STORE).get(LOCAL_DOCUMENT_KEY),
+      const current = await this.readDocumentEntry(
+        transaction,
         "local.document.recheck",
-        this.options.beforeRequest,
       );
       if (!current) {
         const bytes = documentBytes(document);
@@ -467,22 +501,25 @@ export class IndexedDbLocalRepository implements LocalRepository {
     context: MutableTransactionContext,
   ): Promise<void> {
     if (context.backupWritten) return;
-    const current = await request(
-      transaction.objectStore(DOCUMENT_STORE).get(LOCAL_DOCUMENT_KEY),
+    const current = await this.readDocumentEntry(
+      transaction,
       "local.document.backup-read",
-      this.options.beforeRequest,
-    ) as StoredDocument | undefined;
+    );
     context.backupWritten = true;
     if (!current) return;
-    const backups = await request(
-      transaction.objectStore(BACKUP_STORE).getAll(),
+    const index = transaction.objectStore(BACKUP_STORE).index("by-sequence");
+    // Sequence and pruning need keys only, never five complete document blobs.
+    const latest = await request(
+      index.openKeyCursor(null, "prev"),
       "local.backup.sequence",
       this.options.beforeRequest,
-    ) as StoredBackup[];
-    const sequence = backups.reduce(
-      (maximum, backup) => Math.max(maximum, backup.sequence),
-      0,
-    ) + 1;
+    );
+    const sequence = Number(latest?.key ?? 0) + 1;
+    const count = await request(
+      index.count(),
+      "local.backup.count",
+      this.options.beforeRequest,
+    );
     context.backupSequence = sequence;
     const backup: StoredBackup = {
       id: `backup-${sequence}`,
@@ -496,13 +533,15 @@ export class IndexedDbLocalRepository implements LocalRepository {
       "local.backup.write",
       this.options.beforeRequest,
     );
-    if (backups.length >= 5) {
-      const oldest = [...backups].sort((left, right) =>
-        left.sequence - right.sequence
-      )[0];
+    if (count >= 5) {
+      const oldest = await request(
+        index.openKeyCursor(),
+        "local.backup.oldest",
+        this.options.beforeRequest,
+      );
       if (oldest) {
         await request(
-          transaction.objectStore(BACKUP_STORE).delete(oldest.id),
+          transaction.objectStore(BACKUP_STORE).delete(oldest.primaryKey),
           "local.backup.prune",
           this.options.beforeRequest,
         );
@@ -734,11 +773,10 @@ export class IndexedDbLocalRepository implements LocalRepository {
     let documentEntry: Promise<StoredDocument | undefined> | undefined;
     let nextRecordsVersion: string | undefined;
     const readDocument = () =>
-      documentEntry ??= request(
-        idbTransaction.objectStore(DOCUMENT_STORE).get(LOCAL_DOCUMENT_KEY),
+      documentEntry ??= this.readDocumentEntry(
+        idbTransaction,
         "local.document.get",
-        this.options.beforeRequest,
-      ) as Promise<StoredDocument | undefined>;
+      );
     let documentLoading: Promise<void> | undefined;
     const loadDocumentForWrite = (): Promise<void> => {
       documentLoading ??= (async () => {
@@ -894,27 +932,13 @@ export class IndexedDbLocalRepository implements LocalRepository {
         map,
       );
     }
-    const store = transaction.objectStore(RECORD_STORE);
-    const mapped: Array<{ key: string; value: T }> = [];
-    let range: IDBKeyRange | undefined;
-    const batchSize = 120;
-    while (true) {
-      throwIfAborted(signal);
-      // Each IndexedDB response is a separate task. The next request stays in
-      // this transaction, so all pages see the same state.
-      const entries = await request(
-        store.getAll(range, batchSize),
-        "local.records.batch",
-        this.options.beforeRequest,
-      ) as StoredEntry[];
-      for (const item of entries) {
-        mapped.push({ key: item.key, value: map(item) });
-      }
-      if (entries.length < batchSize) break;
-      range = keyRange.lowerBound(entries[entries.length - 1].key, true);
-    }
-    return mapped.sort((left, right) => left.key.localeCompare(right.key, "en"))
-      .map((entry) => entry.value);
+    return readRecordPages(
+      transaction.objectStore(RECORD_STORE),
+      keyRange,
+      map,
+      signal,
+      this.options.beforeRequest,
+    );
   }
 
   private async queryInTransaction<T extends JsonValue>(
@@ -1002,11 +1026,10 @@ export class IndexedDbLocalRepository implements LocalRepository {
     const transaction = this.database.transaction([...ALL_STORES], "readonly");
     const done = idbDone(transaction);
     try {
-      const current = await request(
-        transaction.objectStore(DOCUMENT_STORE).get(LOCAL_DOCUMENT_KEY),
+      const current = await this.readDocumentEntry(
+        transaction,
         "local.document.load",
-        this.options.beforeRequest,
-      ) as StoredDocument | undefined;
+      );
       await done;
       return current
         ? this.resolveAutomergeDocument(current.bytes, "local.document.load")

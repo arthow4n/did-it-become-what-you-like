@@ -332,6 +332,14 @@ function buildState(
   };
 }
 
+/** Construct a view without ensuring categories or writing project selection. */
+export function readOnlyProjectState(
+  records: ParsedRecords,
+  settings?: OrganizationJsonValue,
+): ProjectCategoryState {
+  return buildState(records, parseSettings(settings));
+}
+
 export function redirectDeletedCategoryReference(
   categoryId: StableId,
   categories: readonly Category[],

@@ -541,12 +541,12 @@ test(
       );
       const view = within(document.body);
       await waitFor(() => {
-        assert(view.getByRole("heading", { name: "Enter receipt manually" }));
+        assert(view.getByRole("heading", { name: "New receipt" }));
         assertEquals(view.queryByText(/No items yet\./), null);
         assert(view.getAllByText("Total paid").length >= 1);
       });
       assert(view.queryByRole("checkbox") === null);
-      fireEvent.click(view.getByRole("button", { name: "Edit" }));
+      fireEvent.click(view.getByRole("button", { name: "Edit details" }));
       const metadataDialog = await waitFor(() =>
         view.getByRole("dialog", { name: "Edit receipt details" })
       );
@@ -839,8 +839,10 @@ test("receipt-ui line card exposes uncertainty, selection, edit, and remove acti
         ),
       );
       fireEvent.click(view.getByRole("checkbox"));
-      fireEvent.click(view.getByRole("button", { name: "Edit" }));
-      fireEvent.click(view.getByRole("button", { name: "Remove" }));
+      fireEvent.click(view.getByRole("button", { name: "Edit Unclear item" }));
+      fireEvent.click(
+        view.getByRole("button", { name: "Remove Unclear item" }),
+      );
       assert(selected === true && edited && removed);
     });
   });
@@ -1049,7 +1051,7 @@ test("receipt-ui line editor cancel leaves the review line unchanged", async () 
         }),
       );
       const view = within(document.body);
-      fireEvent.click(view.getByRole("button", { name: "Edit" }));
+      fireEvent.click(view.getByRole("button", { name: "Edit Milk" }));
       await waitFor(() => assert(view.getByRole("dialog")));
       fireEvent.input(view.getAllByRole("textbox")[0], {
         target: { value: "Changed" },

@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import { Card, DefinitionList, MoneyText } from "../primitives.tsx";
-import { InlineNotice } from "../feedback.tsx";
+import { DefinitionList, MoneyText } from "../primitives.tsx";
 
 export type ReceiptReconciliationProps = {
   printed: string;
@@ -24,8 +23,9 @@ export function ReceiptReconciliation(
   }: ReceiptReconciliationProps,
 ) {
   return (
-    <Card>
+    <div className="ds-receipt-summary">
       <DefinitionList
+        className="ds-receipt-summary__totals"
         items={[{
           term: printedLabel,
           description: <MoneyText amount={printed} currency={currency} />,
@@ -38,18 +38,21 @@ export function ReceiptReconciliation(
             <MoneyText
               amount={difference}
               currency={currency}
-              tone={difference === "0" ? "positive" : "negative"}
+              className={difference === "0"
+                ? undefined
+                : "ds-receipt-summary__difference"}
+              tone={difference === "0" ? "positive" : undefined}
             />
           ),
         }]}
       />
       {difference !== "0"
         ? (
-          <InlineNotice tone="warning">
+          <p role="status" className="ds-receipt-summary__warning">
             {mismatchMessage}
-          </InlineNotice>
+          </p>
         )
         : null}
-    </Card>
+    </div>
   );
 }

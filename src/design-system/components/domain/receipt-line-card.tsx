@@ -1,13 +1,6 @@
 import type { ReactNode } from "react";
 import { Minus, Pencil, Plus, Trash2 } from "lucide-react";
-import {
-  Card,
-  IconButton,
-  Inline,
-  MoneyText,
-  Stack,
-  Text,
-} from "../primitives.tsx";
+import { IconButton, Inline, MoneyText, Stack, Text } from "../primitives.tsx";
 import { Checkbox } from "../fields.tsx";
 import { InlineNotice } from "../feedback.tsx";
 
@@ -54,8 +47,8 @@ export function ReceiptLineCard(
   }: ReceiptLineCardProps,
 ) {
   return (
-    <Card as="section">
-      <Inline justify="space-between">
+    <section className="ds-receipt-line" data-selected={line.selected}>
+      <div className="ds-receipt-line__main">
         {mode === "management" || mode === "manual"
           ? <strong>{line.description || "Unclear item"}</strong>
           : (
@@ -72,14 +65,17 @@ export function ReceiptLineCard(
           currency={currency}
           tone={line.amount.startsWith("-") ? "negative" : "positive"}
         />
-      </Inline>
-      <Inline justify="space-between">
+      </div>
+      {(line.quantity || line.unitPrice || line.linkedLineDescription) && (
         <Stack gap={1}>
-          {categoryControl ?? <Text tone="secondary">{line.category}</Text>}
           {line.quantity || line.unitPrice
             ? (
               <Text size="label" tone="muted">
-                {line.quantity ?? "?"} × {line.unitPrice ?? "?"}
+                {line.quantity && line.unitPrice
+                  ? `${line.quantity} × ${line.unitPrice}`
+                  : line.quantity
+                  ? `Quantity ${line.quantity}`
+                  : `Unit price ${line.unitPrice}`}
               </Text>
             )
             : null}
@@ -91,10 +87,14 @@ export function ReceiptLineCard(
             )
             : null}
         </Stack>
+      )}
+      <div className="ds-receipt-line__actions">
+        {categoryControl ?? <Text tone="secondary">{line.category}</Text>}
         <Inline gap={1}>
-          {onQuantityChange && line.type === "purchase"
+          {onQuantityChange && line.type === "purchase" &&
+              (!line.quantity || Number.isSafeInteger(Number(line.quantity)))
             ? (
-              <Inline gap={1} className="ds-quantity-stepper">
+              <div className="ds-quantity-stepper">
                 <IconButton
                   icon={<Minus size={16} />}
                   aria-label={`Decrease quantity of ${
@@ -114,7 +114,7 @@ export function ReceiptLineCard(
                 />
                 <Text
                   style={{
-                    minWidth: "1.25rem",
+                    minWidth: "1rem",
                     textAlign: "center",
                     fontVariantNumeric: "tabular-nums",
                   }}
@@ -144,7 +144,7 @@ export function ReceiptLineCard(
                     }
                   }}
                 />
-              </Inline>
+              </div>
             )
             : null}
           {editControl}
@@ -152,7 +152,7 @@ export function ReceiptLineCard(
             ? (
               <IconButton
                 icon={<Pencil size={18} />}
-                aria-label="Edit"
+                aria-label={`Edit ${line.description || "item"}`}
                 variant="quiet"
                 isDisabled={isDisabled}
                 onPress={onEdit}
@@ -163,7 +163,8 @@ export function ReceiptLineCard(
             ? (
               <IconButton
                 icon={<Trash2 size={18} />}
-                aria-label="Remove"
+                aria-label={`Remove ${line.description || "item"}`}
+                className="ds-receipt-line__remove"
                 variant="quiet"
                 isDisabled={isDisabled}
                 onPress={onRemove}
@@ -171,7 +172,7 @@ export function ReceiptLineCard(
             )
             : null}
         </Inline>
-      </Inline>
+      </div>
       {line.uncertain
         ? (
           <InlineNotice tone="warning" title="Review this line">
@@ -187,6 +188,6 @@ export function ReceiptLineCard(
           </Text>
         )
         : null}
-    </Card>
+    </section>
   );
 }

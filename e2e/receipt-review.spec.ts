@@ -229,7 +229,7 @@ test(
     await expect(page.getByText("Second fake item")).toBeVisible();
     await expect(page.getByText("Freight", { exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: "Edit" }).first().click();
+    await page.getByRole("button", { name: "Edit details" }).click();
     const metadataEditor = page.getByRole("dialog", {
       name: "Edit receipt details",
     });
@@ -242,7 +242,7 @@ test(
     const freightLine = page.getByText("Freight", { exact: true }).locator(
       "xpath=ancestor::section[1]",
     );
-    await freightLine.getByRole("button", { name: "Remove" }).click();
+    await freightLine.getByRole("button", { name: "Remove Freight" }).click();
     await expect(page.getByText("Freight", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Save 2 selected entries" }).click();
     await expect(page.getByRole("heading", { name: "Expenses", exact: true }))

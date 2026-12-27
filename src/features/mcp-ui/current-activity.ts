@@ -1,3 +1,4 @@
+import { moneySum, receiptLineAmount } from "../../domain/index.ts";
 import type { McpActivityEntry } from "../../domain/mcp/index.ts";
 import type { ProjectCategoryState } from "../../domain/organization.ts";
 
@@ -12,12 +13,18 @@ export function currentActivity(
   const categories = new Map(ledger.categories.map((c) => [c.id, c.name]));
   const expenses = new Map(ledger.expenses.map((e) => [e.id, e]));
   const receipts = new Map(ledger.receipts.map((r) => [r.id, r]));
-  const lineCounts = new Map<string, number>();
-  for (const line of ledger.receiptPurchaseLines) {
-    lineCounts.set(line.receiptId, (lineCounts.get(line.receiptId) ?? 0) + 1);
-  }
-  for (const line of ledger.receiptAdjustments) {
-    lineCounts.set(line.receiptId, (lineCounts.get(line.receiptId) ?? 0) + 1);
+  // The ledger counts items and signed adjustments. The printed total is
+  // a reference for reconciliation and can legitimately differ after edits.
+  const totals = new Map(
+    entries.filter((entry) => entry.kind === "receipt")
+      .map((entry) => [entry.recordId, [] as string[]]),
+  );
+  for (
+    const lines of [ledger.receiptPurchaseLines, ledger.receiptAdjustments]
+  ) {
+    for (const line of lines) {
+      totals.get(line.receiptId)?.push(receiptLineAmount(line));
+    }
   }
   return entries.map((entry) => {
     const record = entry.kind === "receipt"
@@ -34,11 +41,12 @@ export function currentActivity(
       time,
       currency,
     };
+    const lines = totals.get(record.id);
     return "printedTotal" in record
       ? {
         ...current,
-        amount: record.printedTotal,
-        lineCount: lineCounts.get(record.id) ?? entry.lineCount,
+        amount: lines?.length ? moneySum(lines) : entry.amount,
+        lineCount: lines?.length || entry.lineCount,
         description: "",
       }
       : {

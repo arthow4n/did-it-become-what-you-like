@@ -60,6 +60,7 @@ export const ReceiptReviewLine = memo(function ReceiptReviewLine({
   return (
     <ReceiptLineCard
       line={lineViewModel(line, categories)}
+      isDisabled={saving}
       currency={currency}
       mode={mode === "manual" ? "manual" : mode === "menu" ? "menu" : "review"}
       onSelectedChange={mode === "manual" ? undefined : (selected) =>
@@ -94,6 +95,7 @@ export const ReceiptReviewLine = memo(function ReceiptReviewLine({
           categories={categories}
           linkOptions={links}
           triggerLabel="Edit"
+          isDisabled={saving}
           onSave={(next) =>
             send({ type: "receipt.review.edit-line", line: next })}
           manual={mode === "manual"}

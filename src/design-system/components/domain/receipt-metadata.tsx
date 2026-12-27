@@ -1,10 +1,7 @@
 import type { ReactNode } from "react";
-import { Pencil } from "lucide-react";
 import {
-  Badge,
-  Card,
+  Button,
   Heading,
-  IconButton,
   Inline,
   MoneyText,
   Stack,
@@ -26,6 +23,8 @@ export type ReceiptMetadataProps = {
   onEdit?: () => void;
   totalLabel?: ReactNode;
   hideTotal?: boolean;
+  merchantInHeading?: boolean;
+  isDisabled?: boolean;
 };
 
 export function ReceiptMetadata(
@@ -34,38 +33,30 @@ export function ReceiptMetadata(
     onEdit,
     totalLabel = "Receipt total",
     hideTotal = false,
+    merchantInHeading = false,
+    isDisabled,
   }: ReceiptMetadataProps,
 ) {
   const merchantName = metadata.merchant?.trim();
   const barcodeCount = metadata.barcodeCount ?? 0;
   return (
-    <Card as="section">
-      <Inline justify="space-between">
+    <section className="ds-receipt-metadata">
+      <div className="ds-receipt-metadata__main">
         <Stack gap={1}>
-          {merchantName
-            ? <Heading size="sm">{merchantName}</Heading>
-            : (
-              <Inline gap={2}>
-                <Heading size="sm">No merchant</Heading>
-                <Badge tone="warning">Not filled</Badge>
-              </Inline>
-            )}
-          <Text tone="secondary">
+          {!merchantInHeading && (
+            <Heading size="sm">{merchantName || "No merchant"}</Heading>
+          )}
+          <Text size="label" tone="secondary">
             {metadata.date}
             {metadata.time ? ` · ${metadata.time}` : ""} · {metadata.currency}
           </Text>
         </Stack>
-        {onEdit
-          ? (
-            <IconButton
-              icon={<Pencil size={18} />}
-              aria-label="Edit"
-              variant="quiet"
-              onPress={onEdit}
-            />
-          )
-          : null}
-      </Inline>
+        {onEdit && (
+          <Button isDisabled={isDisabled} variant="secondary" onPress={onEdit}>
+            Edit details
+          </Button>
+        )}
+      </div>
       {barcodeCount > 0
         ? (
           <Stack gap={1}>
@@ -96,6 +87,6 @@ export function ReceiptMetadata(
           </Inline>
         )
         : null}
-    </Card>
+    </section>
   );
 }

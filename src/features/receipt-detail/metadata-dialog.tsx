@@ -92,7 +92,7 @@ export function ReceiptMetadataEditorDialog({
             <MoneyField
               label="Printed receipt total"
               currency={currency}
-              value={metadataDraft.printedTotal}
+              value={metadataDraft.printedTotal?.replace(/^-/, "")}
               onChange={(printedTotal) =>
                 onChange({
                   ...metadataDraft,
@@ -117,7 +117,7 @@ export function ReceiptMetadataEditorDialog({
                 </InlineNotice>
               )
               : null}
-            <FormActions>
+            <FormActions className="ds-dialog__pair ds-dialog__footer">
               <Button variant="secondary" onPress={onClose}>
                 Cancel
               </Button>

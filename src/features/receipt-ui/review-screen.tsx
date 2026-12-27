@@ -23,6 +23,7 @@ import {
   AdaptiveDialog,
   Button,
   ContentContainer,
+  DecimalField,
   ErrorState,
   FormActions,
   formatMoney,
@@ -92,7 +93,7 @@ export function ReceiptReviewScreen({
   const isManual = mode === "manual";
   const isMenu = mode === "menu";
   const pageTitle = isManual
-    ? "Enter receipt manually"
+    ? "New receipt"
     : isMenu
     ? "Review menu items"
     : "Review receipt";
@@ -119,6 +120,9 @@ export function ReceiptReviewScreen({
   const links = useSelector(actor, selectReviewLinks, sameReviewLinks);
   const [openSent, setOpenSent] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(false);
+  // A render-time initializer can be reused by React Compiler across adds.
+  // Reserve one ID for the open editor and rotate it after each accepted line.
+  const [nextLineId, setNextLineId] = useState(makeLineId);
   const [metadataError, setMetadataError] = useState<string>();
   const doneRef = useRef(false);
   const syncMutationHandled = useRef(false);
@@ -285,6 +289,7 @@ export function ReceiptReviewScreen({
   }
   const selectedTotal = receiptSelectedTotal(review);
   const difference = receiptMismatchDifference(review);
+  const emptyManual = isManual && !review.lines.length;
   const selectedCount = review.lines.filter((line) => line.selected).length;
   const categories = state.categories;
   const updateParent = (parent: ReceiptReviewDraft["parent"]) => {
@@ -305,7 +310,7 @@ export function ReceiptReviewScreen({
   };
   const newLine = {
     type: "purchase" as const,
-    id: makeLineId(),
+    id: nextLineId,
     description: "",
     categoryId: categories.find((category) => !category.archived)?.id ??
       "category-uncategorized",
@@ -313,6 +318,28 @@ export function ReceiptReviewScreen({
     selected: false,
     uncertain: false,
   } satisfies ReceiptDraftLine;
+  const adjustment: ReceiptDraftLine = {
+    type: "adjustment",
+    id: nextLineId,
+    description: "",
+    categoryId: newLine.categoryId,
+    amount: "0",
+    selected: true,
+    uncertain: false,
+  };
+  const saving = snapshot.hasTag("saving");
+  const addLine = (line: ReceiptDraftLine) => {
+    if (
+      actor.getSnapshot().context.review?.lines.some((item) =>
+        item.id === line.id
+      )
+    ) return;
+    send({
+      type: "receipt.review.add-line",
+      line: { ...line, selected: true },
+    });
+    setNextLineId(makeLineId());
+  };
   const closeReview = () => {
     if (snapshot.hasTag("saving")) return;
     if (isManual && !dirty) {
@@ -324,7 +351,7 @@ export function ReceiptReviewScreen({
 
   return (
     <ContentContainer size="review">
-      <Stack gap={5}>
+      <Stack gap={3}>
         <div className="local-ui-compact-header">
           <PageHeader
             title={pageTitle}
@@ -406,11 +433,12 @@ export function ReceiptReviewScreen({
             : isMenu
             ? "Bill total"
             : undefined}
-          hideTotal={isMenu &&
+          isDisabled={saving}
+          hideTotal={(!isMenu && !emptyManual) ||
             moneyCompare(review.parent.printedTotal, "0") === 0}
           onEdit={openMetadata}
         />
-        {!isMenu
+        {!isMenu && !emptyManual
           ? (
             <ReceiptReconciliation
               printed={review.parent.printedTotal}
@@ -481,31 +509,27 @@ export function ReceiptReviewScreen({
           )
           : null}
         <Stack
-          gap={3}
+          gap={1}
           as="section"
-          aria-label={isManual ? "Items" : undefined}
+          aria-label="Items"
         >
-          {isManual
-            ? (
-              <Inline justify="space-between">
-                <Heading level={2} size="md">Items</Heading>
-                <LineEditorDialog
-                  line={newLine}
-                  categories={categories}
-                  linkOptions={links}
-                  triggerLabel="Add item"
-                  triggerVariant="secondary"
-                  dialogTitle="Add receipt item"
-                  manual
-                  onSave={(line) =>
-                    send({
-                      type: "receipt.review.add-line",
-                      line: { ...line, selected: true },
-                    })}
-                />
-              </Inline>
-            )
-            : null}
+          <Inline justify="space-between">
+            <Heading level={2} size="md">
+              {emptyManual ? "Receipt items" : `Items (${review.lines.length})`}
+            </Heading>
+            <LineEditorDialog
+              line={newLine}
+              categories={categories}
+              linkOptions={links}
+              triggerLabel={isManual ? "Add item" : "Add missing line"}
+              triggerVariant={emptyManual ? "primary" : "secondary"}
+              dialogTitle="Add receipt item"
+              manual={isManual}
+              adding
+              isDisabled={saving}
+              onSave={addLine}
+            />
+          </Inline>
           {review.lines.map((line) => (
             <ReceiptReviewLine
               key={line.id}
@@ -517,46 +541,57 @@ export function ReceiptReviewScreen({
             />
           ))}
         </Stack>
-        {!isManual
+        {!isMenu && review.lines.some((line) => line.type === "purchase") && (
+          <LineEditorDialog
+            line={adjustment}
+            categories={categories}
+            linkOptions={links}
+            triggerLabel="Add adjustment"
+            triggerVariant="secondary"
+            dialogTitle="Add adjustment"
+            manual={isManual}
+            adding
+            isDisabled={saving}
+            onSave={addLine}
+          />
+        )}
+        {emptyManual
           ? (
-            <LineEditorDialog
-              line={newLine}
-              categories={categories}
-              linkOptions={links}
-              triggerLabel="Add missing line"
-              triggerVariant="secondary"
-              fullWidth
-              onSave={(line) => send({ type: "receipt.review.add-line", line })}
-            />
+            <Text size="label" tone="secondary">
+              Enter the total in Edit details. Add discounts and extra charges
+              after your first item.
+            </Text>
           )
-          : null}
-        <StickyActionBar>
-          <Button
-            pending={snapshot.matches("saving") ||
-              snapshot.matches("clearing")}
-            isDisabled={snapshot.hasTag("saving") ||
-              snapshot.matches("failed") || selectedCount === 0}
-            onPress={() => send({
-              type: "receipt.review.submit",
-              confirmMismatch: isMenu || snapshot.matches("mismatch"),
-            })}
-          >
-            {isManual
-              ? "Save receipt with " + selectedCount + " " +
-                (selectedCount === 1 ? "item" : "items")
-              : isMenu
-              ? selectedCount === 0
-                ? "Save 0 selected items"
-                : "Save " + selectedCount + " selected " +
-                  (selectedCount === 1 ? "item" : "items") + " · " +
-                  formatMoney(
-                    unsignedDecimal(selectedTotal),
-                    review.parent.currency,
-                  )
-              : "Save " + selectedCount + " selected " +
-                (selectedCount === 1 ? "entry" : "entries")}
-          </Button>
-        </StickyActionBar>
+          : (
+            <StickyActionBar>
+              <Button
+                pending={snapshot.matches("saving") ||
+                  snapshot.matches("clearing")}
+                isDisabled={snapshot.hasTag("saving") ||
+                  snapshot.matches("failed") || selectedCount === 0}
+                onPress={() =>
+                  send({
+                    type: "receipt.review.submit",
+                    confirmMismatch: isMenu || snapshot.matches("mismatch"),
+                  })}
+              >
+                {selectedCount === 0
+                  ? "Select items to save"
+                  : isManual
+                  ? "Save receipt with " + selectedCount + " " +
+                    (selectedCount === 1 ? "item" : "items")
+                  : isMenu
+                  ? "Save " + selectedCount + " selected " +
+                    (selectedCount === 1 ? "item" : "items") + " · " +
+                    formatMoney(
+                      unsignedDecimal(selectedTotal),
+                      review.parent.currency,
+                    )
+                  : "Save " + selectedCount + " selected " +
+                    (selectedCount === 1 ? "entry" : "entries")}
+              </Button>
+            </StickyActionBar>
+          )}
       </Stack>
       {metadataOpen
         ? (
@@ -604,22 +639,8 @@ export function ReceiptMetadataEditor({
   );
   return (
     <AdaptiveDialog
-      trigger={
-        <Button
-          className="receipt-ui-dialog-trigger"
-          aria-hidden="true"
-          isDisabled
-          variant="quiet"
-        >
-          Open metadata dialog
-        </Button>
-      }
       isOpen
-      title={manual
-        ? "Edit receipt details"
-        : menu
-        ? "Edit restaurant details"
-        : "Edit receipt details"}
+      title={menu ? "Edit restaurant details" : "Edit receipt details"}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -644,8 +665,12 @@ export function ReceiptMetadataEditor({
             onChange={(event) => setTime(event.currentTarget.value)}
           />
         </div>
-        <TextField label="Currency" value={currency} onChange={setCurrency} />
         <TextField
+          label="Currency"
+          value={currency}
+          onChange={(value) => setCurrency(value.toUpperCase())}
+        />
+        <DecimalField
           label={manual
             ? "Total paid"
             : menu
@@ -653,6 +678,9 @@ export function ReceiptMetadataEditor({
             : "Printed receipt total"}
           value={printedTotal}
           onChange={setPrintedTotal}
+          signToggleLabel={manual || menu
+            ? undefined
+            : "Change receipt total sign"}
           description={menu
             ? "Leave blank to use the selected items’ total."
             : undefined}
@@ -664,7 +692,7 @@ export function ReceiptMetadataEditor({
             </InlineNotice>
           )
           : null}
-        <FormActions>
+        <FormActions className="ds-dialog__pair ds-dialog__footer">
           <Button variant="secondary" onPress={onClose}>
             Cancel
           </Button>

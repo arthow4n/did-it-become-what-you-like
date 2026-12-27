@@ -16,6 +16,7 @@ export type ReceiptDetailScreenProps = {
   categories: readonly Category[];
   focusedLineId?: StableId;
   discardRequest?: number;
+  backLabel?: string;
   onDirtyChange?: (dirty: boolean) => void;
   onDirtyDiscarded?: () => void;
   onBack?: () => void;

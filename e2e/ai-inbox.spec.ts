@@ -85,3 +85,80 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   await expect(rows).toContainText("SEK -45.50");
   await expect(button("Mark all reviewed")).toHaveCount(0);
 });
+
+test("the chat receipt, inbox and ledger agree after changing an item and adding a discount", async ({ isolatedContext }) => {
+  const page = await isolatedContext.newPage();
+  const button = (name: string | RegExp) =>
+    page.getByRole("button", { name, exact: typeof name === "string" });
+  await page.clock.setFixedTime(new Date(2026, 11, 27, 12));
+  await installRecoveryDrive(page, false, true);
+  await page.goto("./");
+  await button("Connect Google Drive").tap();
+  await page.getByRole("heading", { name: "Google Drive and synchronization" })
+    .waitFor();
+  await button("Connect Google Drive").tap();
+  await page.getByText("Synced", { exact: true }).waitFor();
+  await button("AI inbox").tap();
+  const receipt = {
+    opType: "add_receipt",
+    opId: "op-r1",
+    generation: 1,
+    createdAt: "2026-12-27T09:00:00.000Z",
+    receipt: {
+      schemaVersion: 1,
+      type: "receipt",
+      id: "r1",
+      merchant: "ICA Nära",
+      projectId: "project-se",
+      currency: "SEK",
+      date: "2026-12-27",
+      printedTotal: "-192",
+    },
+    purchaseLines: ["Bröd", "蛋糕", "Kaffe", "Te", "Mjölk", "Ägg"].map((
+      description,
+      i,
+    ) => ({
+      schemaVersion: 1,
+      type: "receipt-purchase-line",
+      id: "line-" + i,
+      projectId: "project-se",
+      categoryId: "category-uncategorized",
+      receiptId: "r1",
+      description,
+      lineTotal: "-32",
+    })),
+    adjustments: [],
+  };
+  await page.evaluate((op) => Reflect.get(window, "queueAi")([op]), receipt);
+  await button("Check inbox").tap();
+  const rows = page.getByRole("list", { name: "Recent AI activity" });
+  await rows.getByText("ICA Nära", { exact: true }).tap();
+  const firstItem = page.locator("[data-receipt-line-id]").first();
+  const dialog = page.getByRole("dialog");
+  await expect(page.getByText("Te", { exact: true })).toBeInViewport();
+  const category = firstItem.getByRole("button", { name: /Category/ });
+  expect((await category.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await firstItem.getByRole("button", { name: /Edit/ }).tap();
+  const amount = dialog.getByRole("textbox", { name: /Line total/ });
+  await amount.fill("25,50");
+  await page.setViewportSize({ width: 360, height: 420 });
+  await expect(button("Save changes")).toBeInViewport({ ratio: 1 });
+  await button("Save changes").tap();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expect(firstItem).toContainText("SEK -25.50");
+  await page.getByRole("button", { name: /Back to/ }).tap();
+  await expect(rows).toContainText("SEK -185.50");
+  await rows.getByText("ICA Nära", { exact: true }).tap();
+  await button("Add adjustment").tap();
+  await dialog.getByRole("textbox", { name: /Description/ }).fill("Rabatt");
+  await dialog.getByRole("textbox", { name: /Adjustment amount/ }).fill("4,50");
+  await expect(dialog.getByRole("radio", { name: "Discount / refund" }))
+    .toBeChecked();
+  await button("Add line").tap();
+  await expect(page.getByText("Rabatt", { exact: true })).toBeVisible();
+  await button("Back to AI inbox").tap();
+  await expect(rows).toContainText("SEK -181");
+  await button("Expenses").tap();
+  await expect(page.getByRole("group", { name: "Money summary" }))
+    .toContainText("-195.50");
+});

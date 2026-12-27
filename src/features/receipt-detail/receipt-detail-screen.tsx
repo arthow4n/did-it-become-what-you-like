@@ -64,6 +64,7 @@ export function ReceiptDetailScreen({
   receiptId,
   categories,
   focusedLineId,
+  backLabel = "Back to expenses",
   discardRequest,
   onDirtyChange,
   onDirtyDiscarded,
@@ -381,7 +382,7 @@ export function ReceiptDetailScreen({
 
   return (
     <ContentContainer size="review" className="local-ui-receipt-detail">
-      <Stack gap={5}>
+      <Stack gap={3}>
         <div className="local-ui-compact-header">
           <PageHeader
             title={receipt.merchant || "Receipt"}
@@ -390,7 +391,7 @@ export function ReceiptDetailScreen({
             leading={
               <IconButton
                 icon={<ArrowLeft />}
-                aria-label="Back to expenses"
+                aria-label={backLabel}
                 variant="quiet"
                 onPress={() => send({ type: "receipt.detail.back" })}
               />
@@ -438,6 +439,9 @@ export function ReceiptDetailScreen({
         </div>
 
         <ReceiptMetadata
+          merchantInHeading
+          hideTotal
+          isDisabled={isMutating}
           metadata={{
             merchant: receipt.merchant,
             date: receipt.date,
@@ -456,13 +460,16 @@ export function ReceiptDetailScreen({
         <ReceiptReconciliation
           printed={receipt.printedTotal}
           selected={selectedTotal}
+          selectedLabel="Items total"
           difference={difference}
           currency={receipt.currency}
         />
 
-        <Stack gap={3} as="section" aria-label="Purchase lines">
+        <Stack gap={1} as="section" aria-label="Purchase lines">
           <Inline justify="space-between">
-            <Heading level={2} size="md">Purchase lines</Heading>
+            <Heading level={2} size="md">
+              Items ({purchaseLines.length})
+            </Heading>
             <Button
               variant="secondary"
               isDisabled={isMutating}
@@ -485,7 +492,7 @@ export function ReceiptDetailScreen({
               <Icon>
                 <Plus />
               </Icon>{" "}
-              Add purchase line
+              Add item
             </Button>
           </Inline>
           {purchaseLines.length === 0
@@ -539,7 +546,7 @@ export function ReceiptDetailScreen({
             ))}
         </Stack>
 
-        <Stack gap={3} as="section" aria-label="Adjustments">
+        <Stack gap={1} as="section" aria-label="Adjustments">
           <Inline justify="space-between">
             <Heading level={2} size="md">Adjustments</Heading>
             <Button
@@ -569,7 +576,11 @@ export function ReceiptDetailScreen({
             </Button>
           </Inline>
           {adjustments.length === 0
-            ? <Text tone="secondary">No adjustments on this receipt.</Text>
+            ? (
+              <Text size="label" tone="muted">
+                Discounts, returns and extra charges
+              </Text>
+            )
             : adjustments.map((line) => (
               <div
                 key={line.id}
@@ -678,7 +689,7 @@ export function ReceiptDetailScreen({
       <ConfirmDialog
         trigger={null}
         title="Discard receipt changes?"
-        description="Discard unsaved receipt changes?"
+        description="The saved receipt will stay as it was."
         confirmLabel="Discard changes"
         confirmVariant="danger"
         isOpen={view.confirmingDiscard}

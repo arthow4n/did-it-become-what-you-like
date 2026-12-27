@@ -146,7 +146,7 @@ test("receipt detail renders saved management and stages metadata changes", asyn
       const view = within(document.body);
       await waitFor(() => {
         assert(
-          view.getAllByRole("heading", { name: "Evening Market" }).length >= 2,
+          view.getByRole("heading", { name: "Evening Market", level: 1 }),
         );
         assert(view.getByText(/18:42/));
         assert(view.getByText("Coffee"));
@@ -175,8 +175,7 @@ test("receipt detail renders saved management and stages metadata changes", asyn
       );
       assert(focused && document.activeElement === focused);
 
-      const editButtons = view.getAllByRole("button", { name: "Edit" });
-      fireEvent.click(editButtons[0]);
+      fireEvent.click(view.getByRole("button", { name: "Edit details" }));
       await waitFor(() =>
         assert(view.getByRole("dialog", { name: "Edit receipt details" }))
       );
@@ -185,13 +184,10 @@ test("receipt detail renders saved management and stages metadata changes", asyn
       });
       fireEvent.click(view.getByRole("button", { name: "Save changes" }));
       await waitFor(() =>
-        assert(view.getAllByText("Updated Market").length >= 2)
+        assert(view.getByRole("heading", { name: "Updated Market", level: 1 }))
       );
 
-      const refreshedEditButtons = view.getAllByRole("button", {
-        name: "Edit",
-      });
-      fireEvent.click(refreshedEditButtons[1]);
+      fireEvent.click(view.getByRole("button", { name: "Edit Coffee" }));
       await waitFor(() =>
         assert(view.getByRole("dialog", { name: "Edit receipt line" }))
       );
@@ -227,7 +223,7 @@ test("receipt detail exposes scoped line and whole-receipt confirmations", async
       const view = within(document.body);
       await waitFor(() => assert(view.getByText("Coffee")));
 
-      const removeButtons = view.getAllByRole("button", { name: "Remove" });
+      const removeButtons = view.getAllByRole("button", { name: /^Remove / });
       fireEvent.click(removeButtons[0]);
       const lineDialog = view.getByRole("dialog", {
         name: "Delete this line?",
@@ -309,7 +305,7 @@ test("receipt detail adds purchase lines and adjustments with focus return", asy
       const view = within(document.body);
       await waitFor(() => assert(view.getByText("Coffee")));
 
-      fireEvent.click(view.getByRole("button", { name: "Add purchase line" }));
+      fireEvent.click(view.getByRole("button", { name: "Add item" }));
       await waitFor(() =>
         assert(view.getByRole("dialog", { name: "Add receipt line" }))
       );
@@ -333,7 +329,7 @@ test("receipt detail adds purchase lines and adjustments with focus return", asy
       fireEvent.input(view.getByLabelText(/Description/), {
         target: { value: "Bottle return" },
       });
-      fireEvent.input(view.getByLabelText(/Signed adjustment/), {
+      fireEvent.input(view.getByLabelText(/Adjustment amount/), {
         target: { value: "1" },
       });
       fireEvent.click(view.getByRole("button", { name: "Add line" }));
@@ -362,8 +358,7 @@ test(
         );
         const view = within(document.body);
         await waitFor(() => assert(view.getByText("Coffee")));
-        const editButtons = view.getAllByRole("button", { name: "Edit" });
-        fireEvent.click(editButtons[1]);
+        fireEvent.click(view.getByRole("button", { name: "Edit Coffee" }));
         await waitFor(() =>
           assert(view.getByRole("dialog", { name: "Edit receipt line" }))
         );
@@ -377,12 +372,13 @@ test(
         );
         assert(coffeeLine);
         assert(
-          within(coffeeLine).getByRole("button", { name: "Edit" }).hasAttribute(
-            "disabled",
-          ),
+          within(coffeeLine).getByRole("button", { name: /^Edit / })
+            .hasAttribute(
+              "disabled",
+            ),
         );
         assert(
-          within(coffeeLine).getByRole("button", { name: "Remove" })
+          within(coffeeLine).getByRole("button", { name: /^Remove / })
             .hasAttribute("disabled"),
         );
         resolveUpdate?.(aggregate);
@@ -437,7 +433,7 @@ test(
         const view = within(document.body);
         await waitFor(() => assert(view.getByText("Coffee")));
         fireEvent.click(
-          view.getAllByRole("button", { name: "Remove" })[0],
+          view.getAllByRole("button", { name: /^Remove / })[0],
         );
         const dialog = view.getByRole("dialog", {
           name: "Delete this line?",
@@ -559,7 +555,7 @@ test("receipt detail draft typing does not reproject the saved receipt lines", a
       assert(mounted.getByRole("heading", { name: "Evening Market", level: 1 }))
     );
     fireEvent.click(
-      mounted.getAllByRole("button", { name: "Edit" })[1],
+      mounted.getByRole("button", { name: "Edit Coffee" }),
     );
     const dialog = await waitFor(() =>
       within(document.body).getByRole("dialog", {
@@ -578,7 +574,7 @@ test("receipt detail draft typing does not reproject the saved receipt lines", a
       "Editing a dialog draft reprojected the unchanged saved lines",
     );
     await discardEditor(dialog);
-    fireEvent.click(mounted.getAllByRole("button", { name: "Edit" })[0]);
+    fireEvent.click(mounted.getByRole("button", { name: "Edit details" }));
     const metadata = await waitFor(() =>
       within(document.body).getByRole("dialog", {
         name: "Edit receipt details",
@@ -596,7 +592,7 @@ test("receipt detail draft typing does not reproject the saved receipt lines", a
       "Metadata typing reprojected saved lines",
     );
     await discardEditor(metadata);
-    fireEvent.click(mounted.getByRole("button", { name: "Add purchase line" }));
+    fireEvent.click(mounted.getByRole("button", { name: "Add item" }));
     const adding = await waitFor(() =>
       within(document.body).getByRole("dialog", { name: "Add receipt line" })
     );

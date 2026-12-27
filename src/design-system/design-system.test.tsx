@@ -1413,7 +1413,7 @@ test("design-system receipt metadata displays merchant name or clearly shows unf
       );
       const view1 = within(document.body);
       assert(view1.getByText("Supermarket"));
-      assertEqual(view1.queryByText("Not filled"), null);
+      assertEqual(view1.queryByText("No merchant"), null);
       mountedWithMerchant.unmount();
 
       // 2. Without merchant name (unfilled)
@@ -1428,8 +1428,8 @@ test("design-system receipt metadata displays merchant name or clearly shows unf
         }),
       );
       const view2 = within(document.body);
-      assert(view2.getByText("No merchant"));
-      assert(view2.getByText("Not filled"));
+      assert(view2.getByRole("heading", { name: "No merchant" }));
+      assert(view2.getByText(/2026-09-24.*EUR/));
       assert(view2.getByText("Receipt total"));
       mountedUnfilled.unmount();
 

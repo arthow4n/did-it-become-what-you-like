@@ -933,17 +933,23 @@ export function LocalUiRuntime(
                 service={receiptManagement}
                 receiptId={receiptDetail.receiptId}
                 focusedLineId={receiptDetail.focusedLineId}
+                backLabel={returnTo === "/inbox"
+                  ? "Back to AI inbox"
+                  : returnTo
+                  ? "Back to AI settings"
+                  : undefined}
                 categories={state.categories}
                 discardRequest={discardRequest}
                 onDirtyChange={(dirty) => reportRouteDirty(contentPath, dirty)}
-                onDirtyDiscarded={() => finishDirtyNavigation("/expenses")}
+                onDirtyDiscarded={() =>
+                  finishDirtyNavigation(returnTo ?? "/expenses")}
                 onBack={() => {
                   expenseReturnFocusRef.current = {
                     kind: "receipt",
                     receiptId: receiptDetail.receiptId,
                   };
                   setDirtyPath(null);
-                  navigate("/expenses");
+                  navigate(returnTo ?? "/expenses");
                 }}
                 onComplete={completeReceiptDetail}
               />

@@ -73,7 +73,7 @@ export function ReceiptLineEditorDialog({
                 </InlineNotice>
               )
               : null}
-            <FormActions>
+            <FormActions className="ds-dialog__pair ds-dialog__footer">
               <Button variant="secondary" onPress={onClose}>
                 Cancel
               </Button>

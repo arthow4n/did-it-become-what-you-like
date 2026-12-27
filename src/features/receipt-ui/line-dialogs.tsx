@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { useState } from "react";
+import { Check, ChevronDown, Pencil } from "lucide-react";
 import {
   CanonicalDecimalSchema,
   type Category,
@@ -9,13 +9,14 @@ import type { ReceiptDraftLine } from "../../domain/receipt.ts";
 import {
   AdaptiveDialog,
   Button,
-  CategoryPicker,
   FormActions,
+  IconButton,
   Inline,
   InlineNotice,
   ReceiptLineEditor,
   Stack,
   Text,
+  TextField,
 } from "../../design-system/index.ts";
 import { categoryOptions } from "./types.ts";
 
@@ -105,6 +106,8 @@ export function LineEditorDialog({
   fullWidth,
   dialogTitle,
   manual = false,
+  isDisabled,
+  adding,
 }: {
   line: ReceiptDraftLine;
   categories: readonly Category[];
@@ -116,21 +119,39 @@ export function LineEditorDialog({
   fullWidth?: boolean;
   dialogTitle?: string;
   manual?: boolean;
+  isDisabled?: boolean;
+  adding?: boolean;
 }) {
   const [value, setValue] = useState(editorValue(line, manual));
   const [error, setError] = useState<string>();
 
-  useEffect(() => {
-    setValue(editorValue(line, manual));
-    setError(undefined);
-  }, [line, manual]);
   return (
     <AdaptiveDialog
-      trigger={
-        <Button variant={triggerVariant} fullWidth={fullWidth}>
-          {triggerLabel}
-        </Button>
-      }
+      onOpenChange={(open) => {
+        if (open) {
+          // Snapshot on opening. A background refresh must not reset typing.
+          const initial = editorValue(line, manual);
+          setValue(adding ? { ...initial, amount: "" } : initial);
+          setError(undefined);
+        }
+      }}
+      trigger={!adding
+        ? (
+          <IconButton
+            icon={<Pencil size={18} />}
+            aria-label={`Edit ${line.description || "item"}`}
+            isDisabled={isDisabled}
+          />
+        )
+        : (
+          <Button
+            variant={triggerVariant}
+            fullWidth={fullWidth}
+            isDisabled={isDisabled}
+          >
+            {triggerLabel}
+          </Button>
+        )}
       title={dialogTitle ??
         (line.type === "purchase" ? "Edit receipt line" : "Edit adjustment")}
     >
@@ -153,12 +174,13 @@ export function LineEditorDialog({
               </InlineNotice>
             )
             : null}
-          <FormActions>
+          <FormActions className="ds-dialog__pair ds-dialog__footer">
             <Button variant="secondary" onPress={close}>
               Cancel
             </Button>
             <Button
-              isDisabled={value.description.trim().length === 0}
+              isDisabled={isDisabled || !value.description.trim() ||
+                !value.amount.trim() || value.amount === "-"}
               onPress={() => {
                 const next = updatedLine(line, value, manual);
                 if (!next) {
@@ -195,7 +217,12 @@ export function QuickCategoryDialog({
   const currentCategory =
     categories.find((c) => c.id === line.categoryId)?.name ??
       line.categoryId;
-  const options = categoryOptions(categories);
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const options = open ? categoryOptions(categories) : [];
+  const matches = options.filter((option) =>
+    option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+  );
 
   return (
     <AdaptiveDialog
@@ -213,21 +240,43 @@ export function QuickCategoryDialog({
         </Button>
       }
       title="Change category"
+      isOpen={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQuery("");
+      }}
     >
       {(close) => (
-        <Stack gap={4}>
-          <Text size="body" tone="secondary">
+        <Stack gap={2}>
+          <Text size="label" tone="secondary">
             {line.description || "Unclear item"}
           </Text>
-          <CategoryPicker
-            label="Category"
-            categories={options}
-            value={line.categoryId}
-            onValueChange={(categoryId) => {
-              onSelect(categoryId);
-              close();
-            }}
-          />
+          {options.length > 7 && (
+            <TextField
+              type="search"
+              label="Find category"
+              value={query}
+              onChange={setQuery}
+            />
+          )}
+          {matches.length === 0 && <Text>No matching categories</Text>}
+          {matches.map((option) => (
+            <Button
+              key={option.id}
+              variant="quiet"
+              className="local-ui-category-option"
+              aria-pressed={option.id === line.categoryId}
+              onPress={() => {
+                if (line.categoryId !== option.id) onSelect(option.id);
+                close();
+              }}
+            >
+              {option.label}
+              {option.id === line.categoryId && (
+                <Check size={18} aria-hidden="true" />
+              )}
+            </Button>
+          ))}
         </Stack>
       )}
     </AdaptiveDialog>

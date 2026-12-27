@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 export type SyncNetworkMode = "online" | "offline" | "reconnecting";
 
 export type ConfiguredSyncMode =
@@ -91,6 +92,7 @@ export type SyncAccountPanelCallbacks = {
 };
 
 export type SyncAccountPanelProps = SyncAccountPanelCallbacks & {
+  readonly recovery?: ReactNode;
   readonly view: SyncConnectionViewModel;
   readonly knownDeviceCount: number;
   readonly connectionMode?: "persisted" | "direct";

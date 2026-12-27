@@ -1,3 +1,4 @@
+import { PwaUpdateNotice } from "../settings-pwa/pwa-runtime.tsx";
 import { AlertTriangle, ArrowLeft, Cloud } from "lucide-react";
 import {
   Button,
@@ -201,6 +202,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
           )
           : null}
 
+        {props.recovery}
         <DefinitionList
           items={[
             ...(props.connectionMode !== undefined
@@ -306,7 +308,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
                   </Button>
                   {view.sync === "error" &&
                       view.errorCode === "corrupt-data" &&
-                      view.recoveryAvailable
+                      view.recoveryAvailable && props.onRecoverCorruptData
                     ? (
                       <ConfirmDialog
                         trigger={
@@ -484,6 +486,7 @@ export function GoogleDriveSyncScreen(
             )
             : null}
         />
+        <PwaUpdateNotice />
         <SyncAccountPanel {...props} />
       </Stack>
     </ContentContainer>

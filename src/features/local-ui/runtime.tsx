@@ -794,6 +794,7 @@ export function LocalUiRuntime(
           secretStorage={secretStorage}
           onSyncSummary={setSyncSummary}
           onMcpSummary={setMcpSummary}
+          hasProjects={state.projects.length > 0}
           existingExpenseIds={existingExpenseIds}
           existingReceiptIds={existingReceiptIds}
           onSyncCompleted={() =>

@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
+import { DriveRecovery } from "./drive-recovery.tsx";
 import type { DriveAdapter } from "../../adapters/drive/index.ts";
 import type {
   SyncActorDependencies,
@@ -54,6 +55,7 @@ export type SyncPortabilityScreenHostProps = {
   readonly handleSyncServerUrlChange: (url: string) => void;
   readonly handleConnect: (mode?: "persisted" | "direct") => void;
   readonly sendSync: (event: SyncActorEvent) => void;
+  readonly hasProjects: boolean;
   readonly driveAdapter: DriveAdapter | null;
   readonly handleReconnect: () => void;
   readonly handleCheckConnection?: () => void;
@@ -116,6 +118,7 @@ export function SyncPortabilityScreenHost({
   handleConnect,
   sendSync,
   driveAdapter,
+  hasProjects,
   handleReconnect,
   handleCheckConnection,
   onNavigate,
@@ -158,6 +161,10 @@ export function SyncPortabilityScreenHost({
     return (
       <GoogleDriveSyncScreen
         view={syncView}
+        recovery={driveAdapter?.status() === "authorized" &&
+            syncView.mode === "configured" && syncView.sync !== "retired"
+          ? <DriveRecovery key={syncView.accountEmail} drive={driveAdapter} />
+          : null}
         knownDeviceCount={deviceProjection.devices.length}
         connectionMode={connectionMode}
         syncServerUrl={syncServerUrl}
@@ -166,8 +173,9 @@ export function SyncPortabilityScreenHost({
         onSyncServerUrlChange={handleSyncServerUrlChange}
         onConnect={handleConnect}
         onRetry={() => sendSync({ type: "sync.retry" })}
-        onRecoverCorruptData={() =>
-          sendSync({ type: "sync.recover-corrupt-data" })}
+        onRecoverCorruptData={hasProjects
+          ? () => sendSync({ type: "sync.recover-corrupt-data" })
+          : undefined}
         onSyncNow={() =>
           sendSync({ type: "sync.request", request: { reason: "manual" } })}
         onOpenConflicts={() => onNavigate("/settings/conflicts")}

@@ -119,6 +119,7 @@ export function SyncPortabilityRuntime({
   onLocalErased,
   onSyncSummary,
   onMcpSummary,
+  hasProjects = true,
   existingExpenseIds,
   existingReceiptIds,
   onSyncCompleted,
@@ -132,6 +133,7 @@ export function SyncPortabilityRuntime({
   readonly onLocalErased?: (scope: "local" | "everywhere") => void;
   readonly onSyncSummary?: (summary: string) => void;
   readonly onMcpSummary?: (summary: string) => void;
+  readonly hasProjects?: boolean;
   readonly existingExpenseIds?: ReadonlySet<string>;
   readonly existingReceiptIds?: ReadonlySet<string>;
   readonly onSyncCompleted?: () => void;
@@ -1021,7 +1023,9 @@ export function SyncPortabilityRuntime({
       launchedAdapter.current = driveAdapter;
       syncAfterAuthorization.current = false;
     }
-    const delay = automaticSyncDelay(
+    // The localStorage cooldown can outlive the IndexedDB ledger. Never
+    // postpone the first pull into an empty device behind an old timestamp.
+    const delay = launchRequested && !hasProjects ? 0 : automaticSyncDelay(
       automaticSyncState.lastSuccessfulSyncAt,
     );
     if (
@@ -1042,7 +1046,13 @@ export function SyncPortabilityRuntime({
       sendSync({ type: "sync.request", request: { reason: "local-change" } });
     }, delay);
     return () => clearTimeout(timer);
-  }, [automaticSyncAllowed, automaticSyncState, driveAdapter, sendSync]);
+  }, [
+    automaticSyncAllowed,
+    automaticSyncState,
+    driveAdapter,
+    hasProjects,
+    sendSync,
+  ]);
 
   const authorizeDrive = useCallback(
     (
@@ -1401,7 +1411,11 @@ export function SyncPortabilityRuntime({
     driveAuthorized: driveAdapter?.status() === "authorized",
     mcpClient,
     mcpEndpoint,
+    // A freshly connected device has no project data to publish yet.
+    // Wait for the real ledger before processing or acknowledging AI entries.
     persistedDriveReady,
+    awaitingFirstPull: !hasProjects &&
+      syncSnapshot.context.lastSyncedAt === null,
     isMcpScreen: screen === "mcp",
     syncLastSyncedAt: syncSnapshot.context.lastSyncedAt,
     existingExpenseIds: existingExpenseIds ?? emptyIdSet,
@@ -1443,6 +1457,7 @@ export function SyncPortabilityRuntime({
 
   const content = (
     <SyncPortabilityScreenHost
+      hasProjects={hasProjects}
       screen={screen}
       mcp={mcpScreenProps}
       syncView={syncView}

@@ -112,8 +112,7 @@ export function Startup({
             </Text>
           </Stack>
         </ContentContainer>
-        {(retryable && stage !== "connect" && stage !== "upgrade" &&
-          stage !== "records") && <RecoveryLedger />}
+        {(retryable || stage === "records") && <RecoveryLedger />}
       </Stack>
     </PwaRuntime>
   );

@@ -31,6 +31,7 @@ export type UseMcpRuntimeInput = {
   readonly mcpClient: McpServerClient | null;
   readonly mcpEndpoint: string;
   readonly persistedDriveReady: boolean;
+  readonly awaitingFirstPull?: boolean;
   readonly isMcpScreen: boolean;
   readonly syncLastSyncedAt: string | null;
   readonly existingExpenseIds: ReadonlySet<string>;
@@ -61,6 +62,7 @@ export function useMcpRuntime({
   mcpClient,
   mcpEndpoint,
   persistedDriveReady,
+  awaitingFirstPull = false,
   isMcpScreen,
   syncLastSyncedAt,
   existingExpenseIds,
@@ -192,7 +194,7 @@ export function useMcpRuntime({
         mcpEndpoint: created.mcpEndpoint,
         pendingInboxCount: current?.pendingInboxCount ?? 0,
       }));
-      if (driveAdapter?.status() === "authorized") {
+      if (!awaitingFirstPull && driveAdapter?.status() === "authorized") {
         await publishMcpSnapshotIfChanged(repository, driveAdapter, {
           force: true,
         });
@@ -205,7 +207,14 @@ export function useMcpRuntime({
     } finally {
       setBusy(false);
     }
-  }, [driveAdapter, mcpClient, onNotice, persistedDriveReady, repository]);
+  }, [
+    awaitingFirstPull,
+    driveAdapter,
+    mcpClient,
+    onNotice,
+    persistedDriveReady,
+    repository,
+  ]);
 
   const handleRevokeKey = useCallback(async () => {
     if (!mcpClient || !persistedDriveReady) return;
@@ -244,6 +253,7 @@ export function useMcpRuntime({
   const runInboxReconcile = useCallback(
     async (surfaceErrorNotice: boolean) => {
       if (
+        awaitingFirstPull ||
         !mcpClient ||
         !driveAdapter ||
         !driveAuthorized ||
@@ -303,7 +313,7 @@ export function useMcpRuntime({
         }
       }
     },
-    [driveAdapter, driveAuthorized, mcpClient, repository],
+    [awaitingFirstPull, driveAdapter, driveAuthorized, mcpClient, repository],
   );
 
   // Reconcile after every completed Google Drive sync.

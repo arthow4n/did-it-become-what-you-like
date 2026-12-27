@@ -106,7 +106,7 @@ export function usePwaController(): PwaController {
   return useContext(PwaContext);
 }
 
-/** This banner belongs to the expense overview, not the editor or app shell. */
+/** Only offer a reload on screens where an update cannot discard an edit. */
 export function PwaUpdateNotice() {
   const pwa = usePwaController();
   if (!pwa.showUpdateOffer) return null;

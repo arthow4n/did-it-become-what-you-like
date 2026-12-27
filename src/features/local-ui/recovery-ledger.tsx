@@ -1,16 +1,12 @@
 import { useEffect, useState } from "react";
 import { readRecoveryLedger } from "../../adapters/local/recovery-ledger.ts";
+import { DriveRecovery } from "../sync-runtime/drive-recovery.tsx";
+import { RecoveryDownload } from "../sync-runtime/recovery-download.tsx";
 import {
-  createCanonicalExport,
-  serializeCanonicalExport,
-} from "../../domain/import-export/index.ts";
-import {
-  Button,
   ContentContainer,
   InlineNotice,
   Stack,
 } from "../../design-system/index.ts";
-import { createBrowserFileShare } from "../sync-runtime/runtime-helpers.ts";
 import { ExpensesScreen } from "./expenses-screen.tsx";
 
 export function RecoveryLedger() {
@@ -18,7 +14,6 @@ export function RecoveryLedger() {
     Awaited<ReturnType<typeof readRecoveryLedger>>
   >();
   const [failed, setFailed] = useState(false);
-  const [download, setDownload] = useState<"idle" | "saving" | "error">("idle");
   useEffect(() => {
     const controller = new AbortController();
     void readRecoveryLedger(controller.signal).then((result) => {
@@ -28,32 +23,17 @@ export function RecoveryLedger() {
     });
     return () => controller.abort();
   }, []);
-  const save = async () => {
-    if (!copy || download === "saving") return;
-    setDownload("saving");
-    try {
-      const exportedAt = new Date().toISOString();
-      const json = serializeCanonicalExport(
-        createCanonicalExport({ dataset: copy.dataset, exportedAt }),
-      );
-      await createBrowserFileShare().save({
-        name: "dibwyl-recovery-" + exportedAt.slice(0, 10) + ".json",
-        mimeType: "application/json",
-        bytes: new TextEncoder().encode(json),
-      });
-      setDownload("idle");
-    } catch {
-      setDownload("error");
-    }
-  };
   if (!copy) {
     return (
       <ContentContainer size="readable">
-        <div role="status">
-          {failed
-            ? "Couldn’t open a separate copy of the saved records."
-            : "Opening saved records separately…"}
-        </div>
+        <Stack gap={3}>
+          <div role="status">
+            {failed
+              ? "Couldn’t open a separate copy of the saved records."
+              : "Checking device storage for a local JSON export…"}
+          </div>
+          <DriveRecovery />
+        </Stack>
       </ContentContainer>
     );
   }
@@ -77,14 +57,8 @@ export function RecoveryLedger() {
             sync are paused. The download includes all projects, excluding
             drafts and sync history.
           </InlineNotice>
-          <Button onPress={() => void save()} disabled={download === "saving"}>
-            Download recovery JSON
-          </Button>
-          {download === "error" && (
-            <div role="alert">
-              Couldn’t download the file. Check available space and try again.
-            </div>
-          )}
+          <RecoveryDownload dataset={dataset} source="local" />
+          <DriveRecovery />
         </Stack>
       </ContentContainer>
       {state.selectedProjectId && (

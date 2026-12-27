@@ -921,7 +921,17 @@ function envelopeBody(snapshot: CausalSnapshot): string {
   });
 }
 
-function parseEnvelope(body: string): CausalSnapshot {
+// Recovery must stay available even when validating or replaying the
+// history would stall. Decode and validate the materialized dataset only.
+// This view must never be used as input to synchronization.
+export function readDriveRecoveryDataset(
+  body: string,
+): { dataset: PortableDataset; generation: number } {
+  const snapshot = parseEnvelope(body, true);
+  return { dataset: snapshot.dataset, generation: snapshot.generation };
+}
+
+function parseEnvelope(body: string, datasetOnly = false): CausalSnapshot {
   try {
     const parsed = JSON.parse(body) as unknown;
     const object = asJsonRecord(parsed);
@@ -929,9 +939,12 @@ function parseEnvelope(body: string): CausalSnapshot {
       (object?.schemaVersion !== 1 && object?.schemaVersion !== 2) ||
       object.type !== "causal-sync-envelope"
     ) throw new Error("invalid envelope");
+    const value = datasetOnly
+      ? { ...asJsonRecord(object.snapshot), changes: [] }
+      : object.snapshot;
     return object.schemaVersion === 2
-      ? expandCausalSnapshot(object.snapshot)
-      : parseCausalSnapshot(object.snapshot);
+      ? expandCausalSnapshot(value)
+      : parseCausalSnapshot(value);
   } catch (error) {
     if (error instanceof Error && error.name === "AdapterError") throw error;
     throw adapterError("corrupt-data", "sync.remote-envelope");

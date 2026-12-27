@@ -25,6 +25,8 @@ export type ManualExpenseDraft = {
   readonly categoryId: string;
   readonly date: string;
   readonly time?: string;
+  /** Draft-only. A clock suggestion belongs to its original calendar date. */
+  readonly timePrefilled?: true;
   /** The form always contains a positive magnitude; direction owns the sign. */
   readonly amount: string;
   readonly currency: string;
@@ -79,6 +81,7 @@ export type ManualExpenseEvent =
     readonly observations: readonly BarcodeObservation[];
     readonly productLabels: Readonly<Record<string, string>>;
   }
+  | { readonly type: "expense.check-calendar"; readonly today: string }
   | { readonly type: "expense.change"; readonly draft: ManualExpenseDraft }
   | { readonly type: "expense.submit" }
   | { readonly type: "expense.submit-and-add-another" }

@@ -42,6 +42,22 @@ async function open(
       await page.evaluate(() => document.documentElement.scrollWidth),
       name,
     ).toBeLessThanOrEqual(width);
+    if (width < 720) {
+      // A sticky footer can be fully on screen but float above the bottom
+      // navigation when a page is short or the user reaches the last field.
+      const gaps = await page.locator("main .ds-sticky-action-bar:visible")
+        .evaluateAll((bars) => {
+          const nav = document.querySelector(".ds-navigation")
+            ?.getBoundingClientRect();
+          const edge = nav?.height ? nav.top : innerHeight;
+          return bars.map((bar) =>
+            Math.abs(edge - bar.getBoundingClientRect().bottom)
+          );
+        });
+      for (const gap of gaps) {
+        expect(gap, name + " action bar gap").toBeLessThanOrEqual(1);
+      }
+    }
     if (primary) {
       await expect(primary).toBeInViewport({ ratio: 1 });
       expect(
@@ -200,7 +216,7 @@ for (const [width, height] of sizes) {
       const merchant = page.getByRole("searchbox", { name: "Merchant" });
       await text("Amount").fill("450");
       await merchant.fill("Nordic Market");
-      await text("Description (optional)").fill("Weekly grocery shopping");
+      await text("Description").fill("Weekly grocery shopping");
       await snap("manual-filled", button("Save + next"));
       await press("Save + next");
       await expect(text("Amount")).toHaveValue("");

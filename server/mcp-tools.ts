@@ -301,7 +301,8 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         date: { type: "string", description: "Calendar date (YYYY-MM-DD)." },
         time: {
           type: "string",
-          description: "Optional local time (HH:mm or HH:mm:ss).",
+          description:
+            "Local time (HH:mm or HH:mm:ss) when supplied. Use the clock only for a purchase made now on the local calendar date. Otherwise omit.",
         },
         amount: {
           type: "string",
@@ -364,7 +365,8 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         date: { type: "string", description: "Calendar date (YYYY-MM-DD)." },
         time: {
           type: "string",
-          description: "Optional local time (HH:mm or HH:mm:ss).",
+          description:
+            "Printed or user-supplied local time (HH:mm or HH:mm:ss). Omit when unknown.",
         },
         merchant: {
           type: "string",

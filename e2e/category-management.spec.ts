@@ -155,7 +155,7 @@ test("form input keeps keyboard traversal and immediate edits responsive", async
   await expect(merchant).toBeFocused();
   await merchant.pressSequentially("Corner store ");
   const description = page.getByRole("textbox", {
-    name: "Description (optional)",
+    name: "Description",
   });
   await description.pressSequentially("Weekly groceries");
   await expect(amount).toHaveValue("12.50");
@@ -169,7 +169,7 @@ test("form input keeps keyboard traversal and immediate edits responsive", async
   const name = page.getByRole("textbox", { name: "Category name" });
   await name.pressSequentially("Food and drinks");
   const matching = page.getByRole("textbox", {
-    name: "AI matching description (optional)",
+    name: "AI matching description",
   });
   await matching.pressSequentially("Coffee, bread and pantry items");
   await name.focus();

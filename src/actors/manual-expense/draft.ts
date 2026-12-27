@@ -6,11 +6,15 @@ import {
   canonicalDecimal,
   CurrencyCodeSchema,
   type Expense,
+  type Project,
   StableIdSchema,
   TimeOfDaySchema,
   UNCATEGORIZED_CATEGORY_ID,
 } from "../../domain/index.ts";
-import { expenseTimeForLocalNow } from "../../domain/queries/calendar.ts";
+import {
+  expenseDateForLocalNow,
+  expenseTimeForLocalNow,
+} from "../../domain/queries/calendar.ts";
 import { moneyCompare, moneySubtract } from "../../domain/money/index.ts";
 import type { ProjectCategoryState } from "../../domain/organization.ts";
 import type {
@@ -39,10 +43,22 @@ export function normalizeManualExpenseDraft(
   };
 }
 
-export function draftForEditing(draft: ManualExpenseDraft): ManualExpenseDraft {
+export function draftForEditing(
+  draft: ManualExpenseDraft,
+  previous?: ManualExpenseDraft | null,
+): ManualExpenseDraft {
   const normalized = normalizeManualExpenseDraft(draft);
+  // Clearing or typing a time ends the suggestion. Existing records and
+  // recovered drafts without a marker always keep their explicit times.
+  const changedTime = previous && previous.time !== normalized.time;
+  const clearClock = previous?.timePrefilled &&
+    previous.date !== normalized.date && !changedTime;
   return {
     ...normalized,
+    time: clearClock ? undefined : normalized.time,
+    timePrefilled: changedTime || clearClock
+      ? undefined
+      : normalized.timePrefilled,
     // Keep editable fields lossless while they are controlled by the form.
     // Their normalized values are still used for validation and commit.
     amount: draft.amount.trim(),
@@ -234,21 +250,26 @@ export function isDraftModified(
 export function initialDraftFromRequest(
   request?: ManualExpenseOpenRequest,
 ): ManualExpenseDraft | null {
-  if (!request) return null;
-  if (request.initialDraft) {
-    return request.initialDraft;
-  }
-  if (request.expense) {
-    return draftFromExpense(request.expense);
-  }
-  const now = new Date();
+  // Project-only requests get the configured date boundary and currency
+  // from openExpense. Never substitute a UTC date while that loads.
+  return request?.initialDraft ??
+    (request?.expense ? draftFromExpense(request.expense) : null);
+}
+
+export function newManualExpenseDraft(
+  project: Pick<Project, "id" | "defaultCurrency">,
+  date: string,
+  now: Date,
+): ManualExpenseDraft {
   return {
-    projectId: request.projectId ?? "",
+    projectId: project.id,
     categoryId: UNCATEGORIZED_CATEGORY_ID,
-    date: now.toISOString().slice(0, 10),
-    time: expenseTimeForLocalNow(now),
+    date,
+    ...(date === expenseDateForLocalNow(now, "00:00")
+      ? { time: expenseTimeForLocalNow(now), timePrefilled: true as const }
+      : {}),
     amount: "",
-    currency: "EUR",
+    currency: project.defaultCurrency,
     description: "",
     direction: "spent",
   };
@@ -260,6 +281,7 @@ export function storageDraft(draft: ManualExpenseDraft): ManualExpenseDraft {
     categoryId: draft.categoryId,
     date: draft.date,
     ...(draft.time === undefined ? {} : { time: draft.time }),
+    ...(draft.timePrefilled ? { timePrefilled: true as const } : {}),
     amount: draft.amount,
     currency: draft.currency,
     ...(draft.merchant === undefined ? {} : { merchant: draft.merchant }),

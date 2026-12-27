@@ -86,12 +86,12 @@ export function ReceiptLineEditor(
         ? (
           <div className="ds-receipt-line-editor__quantity">
             <DecimalField
-              label="Quantity (optional)"
+              label="Quantity"
               value={value.quantity ?? ""}
               onChange={(quantity) => onChange({ ...value, quantity })}
             />
             <DecimalField
-              label="Unit price (optional)"
+              label="Unit price"
               value={value.unitPrice ?? ""}
               onChange={(unitPrice) => onChange({ ...value, unitPrice })}
             />
@@ -99,7 +99,7 @@ export function ReceiptLineEditor(
         )
         : (
           <SelectField
-            label="Link to purchase (optional)"
+            label="Link to purchase"
             options={[
               { id: "", label: "Receipt-wide adjustment" },
               ...linkOptions,

@@ -100,6 +100,11 @@ and multi-device synchronization according to the agreed sync design.
   boundary** for automatic manual-entry dates. For example, with a boundary of
   03:00, a new form opened at 01:30 defaults to the previous calendar date,
   matching the owner's lived day after returning home past midnight.
+- Suggest the current time on a new manual expense only when the date matches
+  the local calendar day. Drop this suggestion if the date changes or the
+  draft outlasts that day. Preserve explicit times and existing records.
+  Save + next carries the date but makes a fresh time suggestion only for
+  the current calendar day.
 - The boundary uses the device's current local wall-clock time and timezone when
   a new manual form opens, including while travelling. Its native time input
   must show a live example with concrete dates.
@@ -848,7 +853,8 @@ and multi-device synchronization according to the agreed sync design.
   A client-supplied time-zone hint enables separate local calendar
   and bookkeeping dates, including before the day boundary. The hint is
   optional, is never persisted, and does not override an explicit zone or
-  date. Use local time for a purchase made now. Preserve receipt dates and
+  date. Only suggest the current time for a purchase made now on the local
+  calendar date. Preserve explicit times, receipt dates and
   printed times. Only the existing write tools can queue an entry.
 - For a photo in a logging conversation, use the receipt argument of
   `get_entry_context` with the printed date, a single header and the product

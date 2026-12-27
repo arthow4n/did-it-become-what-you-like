@@ -92,7 +92,7 @@ export const manualExpenseSetup = setup({
     persistDraftChange: assign({
       draft: ({ context, event }) =>
         event.type === "expense.change"
-          ? draftForEditing(event.draft)
+          ? draftForEditing(event.draft, context.draft)
           : context.draft,
       validation: ({ context }) =>
         Object.keys(context.validation).length ? {} : context.validation,
@@ -328,6 +328,26 @@ export const manualExpenseMachine = manualExpenseSetup.createMachine({
     editing: {
       tags: ["dirty"],
       on: {
+        "expense.check-calendar": {
+          guard: ({ context, event }) =>
+            context.draft?.timePrefilled === true &&
+            context.draft.date !== event.today,
+          // A clock suggestion expiring is not an edit. Clear the same value
+          // from the pristine comparison without checkpointing an empty form.
+          actions: assign(({ context }) => {
+            const initial = context.openRequest?.initialDraft;
+            const clearTime = { time: undefined, timePrefilled: undefined };
+            return {
+              draft: { ...context.draft!, ...clearTime },
+              openRequest: initial?.timePrefilled
+                ? {
+                  ...context.openRequest,
+                  initialDraft: { ...initial, ...clearTime },
+                }
+                : context.openRequest,
+            };
+          }),
+        },
         "expense.checkpoint-failed": {
           guard: ({ context, event }) =>
             context.persistenceRevision === event.revision,

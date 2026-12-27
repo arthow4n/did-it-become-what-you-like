@@ -174,6 +174,7 @@ test("manual-expense: required and invalid decimals stay editable at the 03:00 b
   beforeActor.send({ type: "expense.open" });
   await settle();
   assertEquals(beforeActor.getSnapshot().context.draft?.date, "2026-08-23");
+  assertEquals(beforeActor.getSnapshot().context.draft?.time, undefined);
   beforeActor.stop();
 
   const atBoundary = await createHarness(new Date(2026, 7, 24, 3, 0, 0));
@@ -181,6 +182,7 @@ test("manual-expense: required and invalid decimals stay editable at the 03:00 b
   atActor.send({ type: "expense.open" });
   await settle();
   assertEquals(atActor.getSnapshot().context.draft?.date, "2026-08-24");
+  assertEquals(atActor.getSnapshot().context.draft?.time, "03:00");
 
   const draft = atActor.getSnapshot().context.draft;
   assert(draft !== null);

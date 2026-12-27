@@ -591,11 +591,11 @@ test("local UI isolates edit drafts from the new-expense draft key", async () =>
       );
       const view = within(document.body);
       await waitFor(() =>
-        assert(view.getByRole("textbox", { name: "Description (optional)" }))
+        assert(view.getByRole("textbox", { name: "Description" }))
       );
       const merchant = view.getByRole("searchbox", { name: "Merchant" });
       const description = view.getByRole("textbox", {
-        name: "Description (optional)",
+        name: "Description",
       }) as HTMLTextAreaElement;
       assertEquals(description.value, "Existing expense description");
       assert(
@@ -650,7 +650,7 @@ test("local UI manual expense edit accepts fluent immediate input without blocki
       assertEquals(merchantInput.value, "Nordic Corner Store");
 
       const descriptionInput = view.getByRole("textbox", {
-        name: "Description (optional)",
+        name: "Description",
       }) as HTMLTextAreaElement;
       fireEvent.input(descriptionInput, {
         target: { value: "Updated groceries description" },
@@ -693,7 +693,7 @@ test("local UI manual new expense accepts fluent immediate typing without blocki
       assertEquals(merchantInput.value, "Quick Espresso Bar");
 
       const descInput = view.getByRole("textbox", {
-        name: "Description (optional)",
+        name: "Description",
       }) as HTMLTextAreaElement;
       fireEvent.input(descInput, { target: { value: "Morning coffee" } });
       assertEquals(descInput.value, "Morning coffee");
@@ -1730,12 +1730,12 @@ test("local UI category editor keeps built-in Uncategorized protected", async ()
       assert(view.getByRole("textbox", { name: "Category name" }));
       assert(
         view.getByRole("textbox", {
-          name: "AI matching description (optional)",
+          name: "AI matching description",
         }),
       );
-      assert(view.getByRole("group", { name: "Category color (optional)" }));
+      assert(view.getByRole("group", { name: "Category color" }));
       assert(
-        view.getByLabelText("Choose custom Category color (optional)"),
+        view.getByLabelText("Choose custom Category color"),
         "category color should expose a custom value control",
       );
     });
@@ -1777,7 +1777,7 @@ test("local UI category manager creates and updates category with AI matching de
       );
       const nameInput = view.getByRole("textbox", { name: "Category name" });
       const descInput = view.getByRole("textbox", {
-        name: "AI matching description (optional)",
+        name: "AI matching description",
       });
       fireEvent.change(nameInput, { target: { value: "Groceries" } });
       fireEvent.change(descInput, {

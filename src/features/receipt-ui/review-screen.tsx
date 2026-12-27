@@ -675,7 +675,7 @@ export function ReceiptMetadataEditor({
             onChange={(event) => setDate(event.currentTarget.value)}
           />
           <NativeTimeField
-            label="Time (optional)"
+            label="Time"
             value={time}
             onChange={(event) => setTime(event.currentTarget.value)}
           />
@@ -689,7 +689,7 @@ export function ReceiptMetadataEditor({
           label={manual
             ? "Total paid"
             : menu
-            ? "Bill total (optional)"
+            ? "Bill total"
             : "Printed receipt total"}
           value={printedTotal}
           onChange={setPrintedTotal}

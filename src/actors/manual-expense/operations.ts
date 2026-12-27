@@ -21,12 +21,8 @@ import {
   ProjectSchema,
   type StableId,
   StableIdSchema,
-  UNCATEGORIZED_CATEGORY_ID,
 } from "../../domain/index.ts";
-import {
-  expenseDateForLocalNow,
-  expenseTimeForLocalNow,
-} from "../../domain/queries/calendar.ts";
+import { expenseDateForLocalNow } from "../../domain/queries/calendar.ts";
 import type { ProjectCategoryState } from "../../domain/organization.ts";
 import type { ExpenseCommitOutput } from "../contracts/index.ts";
 import type {
@@ -46,6 +42,7 @@ import { DEFAULT_EXPENSE_DAY_BOUNDARY, RECOVERY_KEY_PREFIX } from "./types.ts";
 import {
   draftForEditing,
   draftFromExpense,
+  newManualExpenseDraft,
   observationDraftsFromRecords,
   signedAmount,
   storageDraft,
@@ -236,18 +233,8 @@ export async function openExpense(
     dependencies.expenseDayBoundary ??
       await expenseDayBoundary(dependencies.local),
   );
-  const time = expenseTimeForLocalNow(now);
   return {
-    draft: {
-      projectId: project.id,
-      categoryId: UNCATEGORIZED_CATEGORY_ID,
-      date,
-      time,
-      amount: "",
-      currency: project.defaultCurrency,
-      description: "",
-      direction: "spent",
-    },
+    draft: newManualExpenseDraft(project, date, now),
     originalExpense: null,
     originalObservations: [],
     barcodeProductLabels: {},

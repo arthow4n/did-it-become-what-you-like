@@ -1407,6 +1407,33 @@
   }
 
   @media (max-width: 719px) {
+    /* Use the remaining page height for short forms. On longer forms the
+       footer stays in flow and sticky, even at the last scroll position. */
+    .ds-app-frame:not(:has(.ds-app-frame__navigation)) {
+      --nav-bar-height-mobile: 0px;
+    }
+
+    .ds-app-frame__main:has(.ds-sticky-action-bar) {
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+      padding-bottom: var(--nav-bar-height-mobile);
+    }
+
+    .ds-app-frame__main :where(.ds-content-container, .ds-stack, .ds-form-layout, form):has(.ds-sticky-action-bar) {
+      display: flex;
+      flex-direction: column;
+      flex: 1 0 auto;
+    }
+
+    .ds-content-container:has(> .ds-sticky-action-bar) {
+      row-gap: var(--space-3);
+    }
+
+    .ds-app-frame__main .ds-sticky-action-bar {
+      margin-top: auto;
+    }
+
     .ds-sticky-action-bar {
       position: sticky;
       bottom: var(--nav-bar-height-mobile);

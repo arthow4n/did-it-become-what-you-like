@@ -753,6 +753,7 @@ export function ReceiptDetailScreen({
               trigger={
                 <Button
                   variant="quiet"
+                  className="local-ui-delete-trigger"
                   isDisabled={isMutating}
                   onPress={() =>
                     send({ type: "receipt.detail.request-receipt-delete" })}

@@ -341,14 +341,14 @@ export function CategoryManager({
                   : undefined}
               />
               <TextArea
-                label="AI matching description (optional)"
+                label="AI matching description"
                 description="Help ChatGPT and receipt scans recognise what belongs here."
                 placeholder="For example, café drinks and fika, excluding coffee beans"
                 value={description}
                 onChange={setDescription}
               />
               <ColorChoiceField
-                label="Category color (optional)"
+                label="Category color"
                 value={color}
                 onValueChange={setColor}
               />

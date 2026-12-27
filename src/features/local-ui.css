@@ -97,10 +97,6 @@
     display: flex;
     flex-direction: column;
     flex: 1;
-    min-height: calc(100dvh - var(--space-4) * 2 -
-      var(--nav-bar-height-mobile));
-    margin-bottom: calc(-1 * (var(--sticky-bar-clearance-mobile) -
-      var(--nav-bar-height-mobile)));
   }
 
   @media (min-width: 720px) {
@@ -151,7 +147,7 @@
     scroll-margin-block-start: var(--space-4);
   }
 
-  .ds-app-frame:not(:has(.ds-app-frame__navigation)) .ds-app-frame__main {
+  .ds-app-frame:not(:has(.ds-app-frame__navigation)) .ds-app-frame__main:not(:has(.ds-sticky-action-bar)) {
     padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
   }
 
@@ -528,6 +524,14 @@
     }
   }
 
+  @media (max-width: 719px) {
+    .local-ui-manual-expense__form {
+      display: flex;
+      flex-direction: column;
+      flex: 1 0 auto;
+    }
+  }
+
   .local-ui-manual-expense__form > .ds-form-layout > .ds-stack {
     gap: var(--space-3);
   }
@@ -536,7 +540,6 @@
     flex-direction: row;
     flex-wrap: nowrap;
     gap: var(--space-2);
-    margin-top: var(--space-2);
     padding-block: var(--space-2);
   }
 
@@ -712,7 +715,6 @@
   .local-ui-receipt-detail__review {
     gap: var(--space-2);
     padding-block: var(--space-2);
-    margin-top: var(--space-3);
   }
 
   .local-ui-receipt-detail__review > .ds-button {
@@ -839,6 +841,10 @@
     border-radius: var(--radius-pill);
     border: 1px solid var(--color-border-subtle);
     flex-shrink: 0;
+  }
+
+  .ds-button.local-ui-delete-trigger[data-variant="quiet"] {
+    color: var(--color-danger);
   }
 
   .local-ui-delete-actions {

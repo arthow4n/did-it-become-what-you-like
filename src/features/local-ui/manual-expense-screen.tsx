@@ -3,7 +3,7 @@ import type { ExpenseCommitOutput } from "../../actors/contracts/index.ts";
 import { useActorRef, useSelector } from "@xstate/react";
 import type { ActorRefFrom, SnapshotFrom } from "xstate";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, Trash2, X } from "lucide-react";
 import {
   createManualExpenseMachine,
   currentProject,
@@ -11,15 +11,13 @@ import {
   isDraftModified,
   type ManualExpenseOpenRequest,
   type ManualExpenseValidationErrors,
+  newManualExpenseDraft,
   newRecoveryKey,
 } from "../../actors/manual-expense.ts";
 import { loadExpenseObservations } from "../../actors/manual-expense/operations.ts";
 import type { LocalPort } from "../../adapters/ports/local.ts";
-import { type Expense, UNCATEGORIZED_CATEGORY_ID } from "../../domain/index.ts";
-import {
-  expenseDateForLocalNow,
-  expenseTimeForLocalNow,
-} from "../../domain/queries/calendar.ts";
+import type { Expense } from "../../domain/index.ts";
+import { expenseDateForLocalNow } from "../../domain/queries/calendar.ts";
 import type {
   ProjectCategoryService,
   ProjectCategoryState,
@@ -44,6 +42,7 @@ import {
   ExpenseBarcodeAction,
   ManualExpenseFields,
 } from "./manual-expense-fields.tsx";
+import { useCalendarToday } from "./local-calendar.ts";
 import { LoadingScreen } from "./navigation.tsx";
 
 export function ManualExpenseRecoveryScreen({
@@ -191,16 +190,11 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
       const project = currentProject(state, request.projectId);
       const boundary = expenseDayBoundary ?? DEFAULT_EXPENSE_DAY_BOUNDARY;
       const now = new Date();
-      return {
-        projectId: project.id,
-        categoryId: UNCATEGORIZED_CATEGORY_ID,
-        date: expenseDateForLocalNow(now, boundary),
-        time: expenseTimeForLocalNow(now),
-        amount: "",
-        currency: project.defaultCurrency,
-        description: "",
-        direction: "spent" as const,
-      };
+      return newManualExpenseDraft(
+        project,
+        expenseDateForLocalNow(now, boundary),
+        now,
+      );
     } catch {
       return null;
     }
@@ -238,6 +232,11 @@ export const ManualExpenseScreen = memo(function ManualExpenseScreen({
     onDraftKey?.(snapshot.context.persistenceKey);
   }, [snapshot.context.persistenceKey, onDraftKey]);
   const send = actor.send;
+  const today = useCalendarToday();
+  const editing = snapshot.matches("editing");
+  useEffect(() => {
+    if (editing) send({ type: "expense.check-calendar", today });
+  }, [editing, send, today]);
   const completionHandled = useRef(false);
   const notifiedResultId = useRef<string | null>(null);
   const savedResultId = useRef<string | null>(null);
@@ -727,35 +726,58 @@ function ManualExpenseFormContent({
               validation={validation}
               isDisabled={formLocked}
             />
+            {snapshot.matches("discardFailed")
+              ? (
+                <InlineNotice tone="danger" title="Changes were not discarded">
+                  <Button
+                    variant="secondary"
+                    onPress={() => send({ type: "expense.retry-discard" })}
+                  >
+                    Retry discard
+                  </Button>
+                </InlineNotice>
+              )
+              : null}
+            {snapshot.context.originalExpense &&
+                !snapshot.matches("deleteConfirming") &&
+                !deleteFailed
+              ? (
+                <FormActions className="local-ui-delete-actions">
+                  <Button
+                    variant="quiet"
+                    isDisabled={formLocked}
+                    onPress={handleDelete}
+                    className="local-ui-delete-trigger"
+                  >
+                    <Trash2 size={18} aria-hidden="true" /> Delete this expense
+                  </Button>
+                </FormActions>
+              )
+              : null}
+            {deleteFailed
+              ? (
+                <InlineNotice tone="danger" title="Expense deletion failed">
+                  {snapshot.context.error?.message ??
+                    "The expense could not be deleted."}
+                  <FormActions className="local-ui-delete-actions">
+                    <Button
+                      variant="secondary"
+                      onPress={() => send({ type: "expense.retry-delete" })}
+                    >
+                      Retry deletion
+                    </Button>
+                    <Button
+                      variant="quiet"
+                      onPress={() => send({ type: "expense.cancel-delete" })}
+                    >
+                      Keep expense
+                    </Button>
+                  </FormActions>
+                </InlineNotice>
+              )
+              : null}
           </ExpenseForm>
         </div>
-        {snapshot.matches("discardFailed")
-          ? (
-            <InlineNotice tone="danger" title="Changes were not discarded">
-              <Button
-                variant="secondary"
-                onPress={() => send({ type: "expense.retry-discard" })}
-              >
-                Retry discard
-              </Button>
-            </InlineNotice>
-          )
-          : null}
-        {snapshot.context.originalExpense &&
-            !snapshot.matches("deleteConfirming") &&
-            !deleteFailed
-          ? (
-            <FormActions className="local-ui-delete-actions">
-              <Button
-                variant="quiet"
-                isDisabled={formLocked}
-                onPress={handleDelete}
-              >
-                Delete this expense
-              </Button>
-            </FormActions>
-          )
-          : null}
         <ConfirmDialog
           title="Discard unsaved changes?"
           description={isEditingExisting
@@ -790,28 +812,6 @@ function ManualExpenseFormContent({
             onConfirm={handleConfirmDelete}
           />
         )}
-        {deleteFailed
-          ? (
-            <InlineNotice tone="danger" title="Expense deletion failed">
-              {snapshot.context.error?.message ??
-                "The expense could not be deleted."}
-              <FormActions className="local-ui-delete-actions">
-                <Button
-                  variant="secondary"
-                  onPress={() => send({ type: "expense.retry-delete" })}
-                >
-                  Retry deletion
-                </Button>
-                <Button
-                  variant="quiet"
-                  onPress={() => send({ type: "expense.cancel-delete" })}
-                >
-                  Keep expense
-                </Button>
-              </FormActions>
-            </InlineNotice>
-          )
-          : null}
       </Stack>
     </ContentContainer>
   );

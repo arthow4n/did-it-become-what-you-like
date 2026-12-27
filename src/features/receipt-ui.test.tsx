@@ -1115,7 +1115,7 @@ test("receipt-ui metadata editor edits and saves receipt time", async () => {
       );
       const view = within(document.body);
       await waitFor(() => assert(view.getByRole("dialog")));
-      const timeInput = view.getByLabelText("Time (optional)");
+      const timeInput = view.getByLabelText("Time");
       assert(timeInput);
       assertEquals((timeInput as HTMLInputElement).value, "12:00");
       fireEvent.change(timeInput, {

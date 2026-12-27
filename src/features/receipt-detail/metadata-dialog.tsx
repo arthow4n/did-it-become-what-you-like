@@ -79,7 +79,7 @@ export function ReceiptMetadataEditorDialog({
                 disabled={mutationFailure}
               />
               <NativeTimeField
-                label="Time (optional)"
+                label="Time"
                 value={metadataDraft.time ?? ""}
                 onChange={(event) =>
                   onChange({

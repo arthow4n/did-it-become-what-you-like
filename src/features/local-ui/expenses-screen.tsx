@@ -45,40 +45,10 @@ import {
   ExpensesOfflineNotice,
   ExpensesSyncStatus,
 } from "./expenses-sync-status.tsx";
+import { localCalendarDate, useCalendarToday } from "./local-calendar.ts";
 import { SpendingBreakdown } from "./spending-breakdown.tsx";
 import { PwaUpdateNotice } from "../settings-pwa/pwa-runtime.tsx";
 type CustomPeriodKind = "day" | "month" | "year";
-function localCalendarDate(now = new Date()): string {
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-// Browsing follows the local calendar. The bookkeeping cutoff only affects entry.
-function useCalendarToday() {
-  const [today, setToday] = useState(localCalendarDate);
-  useEffect(() => {
-    let timer: number;
-    function refresh() {
-      window.clearTimeout(timer);
-      if (document.hidden) return;
-      const now = new Date();
-      setToday(localCalendarDate(now));
-      const midnight = new Date(now);
-      midnight.setHours(24, 0, 0, 0);
-      timer = window.setTimeout(refresh, midnight.getTime() - now.getTime());
-    }
-    refresh();
-    document.addEventListener("visibilitychange", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
-  return today;
-}
 function periodUnitForValue(value: string): CustomPeriodKind {
   return value === "month" || value === "year" ? value : "day";
 }

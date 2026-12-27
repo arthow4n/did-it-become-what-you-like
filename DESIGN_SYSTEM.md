@@ -238,8 +238,12 @@ Initial content-driven ranges, subject to visual verification, are:
   the current value, and keep the whole list searchable where useful.
   See [shared category choices](src/features/category-choices.tsx) and
   [CategoryPicker](src/design-system/components/domain/category-picker.tsx).
-- Keep frequent saves reachable with reduced height, the bottom navigation and
-  safe-area insets. In a long AdaptiveDialog, use FormActions with
+- Mark required fields. Skip repeated “(optional)” labels. Explain a blank
+  value when it affects the result, as with a menu bill total.
+- End page forms with StickyActionBar. On phones it meets the navigation bar
+  or the bottom of the viewport, including at the end of a long form. Keep
+  secondary controls inside the scrollable content above it. In a long
+  AdaptiveDialog, use FormActions with
   `ds-dialog__pair ds-dialog__footer` for two short actions. Check that the last
   field scrolls clear of the footer. Leave room for errors. Toasts must leave
   actionable controls usable.

@@ -208,7 +208,7 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
       <ExpenseDraftField actor={actor} field="description">
         {(value, onChange) => (
           <TextField
-            label="Description (optional)"
+            label="Description"
             value={value}
             onChange={onChange}
             error={validation.description}
@@ -232,7 +232,7 @@ export const ManualExpenseFields = memo(function ManualExpenseFields({
         <ExpenseDraftField actor={actor} field="time">
           {(value, onChange) => (
             <NativeTimeField
-              label="Time (optional)"
+              label="Time"
               value={value ?? ""}
               onChange={(event) =>
                 onChange(event.currentTarget.value || undefined)}

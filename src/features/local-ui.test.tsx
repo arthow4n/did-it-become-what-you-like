@@ -1552,7 +1552,10 @@ test("local UI project editor and manager expose safe ordering and confirmations
       );
       const view = within(document.body);
       await waitFor(() =>
-        assert(view.getAllByRole("button", { name: "Use" }).length === 2)
+        assert(
+          view.getAllByRole("button", { name: /^Use (Other|Third) project$/ })
+            .length === 2,
+        )
       );
       assert(
         view.getByRole("heading", {
@@ -1561,10 +1564,19 @@ test("local UI project editor and manager expose safe ordering and confirmations
         }),
       );
       assert(
+        !view.queryByRole("button", {
+          name: "More actions for Sweden project",
+        }),
+      );
+      fireEvent.click(
+        view.getByRole("button", { name: "Edit Sweden project" }),
+      );
+      assert(
         view.getByText(
           "Switch to another project before archiving Sweden project.",
         ),
       );
+      fireEvent.click(view.getByRole("button", { name: "Cancel" }));
       fireEvent.click(
         view.getByRole("button", { name: "Archived projects (1)" }),
       );
@@ -1572,8 +1584,16 @@ test("local UI project editor and manager expose safe ordering and confirmations
       const otherProjects = within(
         view.getByRole("region", { name: "Other projects" }),
       );
+      assert(!otherProjects.queryByRole("button", { name: "Archive" }));
+      for (const project of ["Other project", "Third project"]) {
+        fireEvent.click(
+          otherProjects.getByRole("button", {
+            name: "More actions for " + project,
+          }),
+        );
+      }
       const moveButtons = view.getAllByRole("button", {
-        name: /Move (up|down)/,
+        name: /Move .+ (up|down)/,
       });
       assert(
         moveButtons.length === 4,
@@ -1632,6 +1652,11 @@ test("local UI archived empty projects can be deleted directly", async () => {
       );
       const archivedRow = view.getByText("Archived project").closest("li");
       assert(archivedRow);
+      fireEvent.click(
+        within(archivedRow).getByRole("button", {
+          name: "More actions for Archived project",
+        }),
+      );
       fireEvent.click(
         within(archivedRow).getByRole("button", { name: "Delete empty" }),
       );
@@ -1809,14 +1834,23 @@ test("local UI category conflict is anchored to the category name field", async 
   });
 });
 
-test("local UI category manager exposes a level-one page heading", async () => {
-  await withComponentHarness(async ({ window, render, waitFor }) => {
-    const { service } = createTestService(categoryState);
+test("category manager keeps editing direct and groups secondary actions", async () => {
+  await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
+    const state = {
+      ...categoryState,
+      categories: [...categoryState.categories, {
+        ...customCategory,
+        id: "category-books",
+        name: "Books",
+        sortOrder: 2,
+      }],
+    };
+    const { service } = createTestService(state);
     await withAriaDomGlobals(window, async () => {
       render(
         createElement(CategoryManager, {
           service,
-          state: categoryState,
+          state,
           onStateChange: () => undefined,
           onNavigate: () => undefined,
         }),
@@ -1833,6 +1867,14 @@ test("local UI category manager exposes a level-one page heading", async () => {
       const foodActions = view.getByRole("group", {
         name: "Actions for Food",
       });
+      assert(
+        !within(foodActions).queryByRole("button", { name: "Delete Food" }),
+      );
+      fireEvent.click(
+        within(foodActions).getByRole("button", {
+          name: "More actions for Food",
+        }),
+      );
       assert(within(foodActions).getByRole("button", { name: "Move Food up" }));
       assert(
         within(foodActions).getByRole("button", { name: "Move Food down" }),
@@ -1930,7 +1972,7 @@ for (
       entityName: "project",
       initialState: organizedState,
       fieldName: "Project name",
-      editButtonName: "Edit",
+      editButtonName: "Edit Sweden project",
       headingName: "Edit project",
       draftValue: "My draft",
       makeManager: (s: ProjectCategoryState, service: ProjectCategoryService) =>
@@ -2137,6 +2179,9 @@ test("local UI category deletion exposes replacement selection and affected coun
         }),
       );
       const view = within(document.body);
+      fireEvent.click(
+        view.getByRole("button", { name: "More actions for Food" }),
+      );
       await waitFor(() =>
         assert(view.getByRole("button", { name: "Delete Food" }))
       );
@@ -2162,10 +2207,12 @@ for (
       openDelete: (
         view: ReturnType<typeof within>,
         fireEvent: { click: (el: Element) => void },
-      ) =>
+      ) => {
         fireEvent.click(
-          view.getByRole("button", { name: "Delete project" }),
-        ),
+          view.getByRole("button", { name: "More actions for Other project" }),
+        );
+        fireEvent.click(view.getByRole("button", { name: "Delete project" }));
+      },
     },
     {
       name: "archived populated-project-delete",
@@ -2187,6 +2234,11 @@ for (
         );
         const row = view.getByText("Other project").closest("li");
         assert(row);
+        fireEvent.click(
+          within(row).getByRole("button", {
+            name: "More actions for Other project",
+          }),
+        );
         fireEvent.click(
           within(row).getByRole("button", { name: "Delete project" }),
         );
@@ -2413,6 +2465,9 @@ test("category search reuses reference counts instead of rescanning expenses per
     );
     assertEquals(reads, beforeSearch);
     fireEvent.click(
+      mounted.getByRole("button", { name: "More actions for Cost category 1" }),
+    );
+    fireEvent.click(
       mounted.getByRole("button", {
         name: "Delete Cost category 1",
       }),
@@ -2463,6 +2518,11 @@ test("project list indexes occupancy once instead of rescanning records per proj
       reads > 0 && reads <= expenses.length,
       `Expected one occupancy pass, observed ${reads} reads`,
     );
+    for (
+      const action of mounted.getAllByRole("button", {
+        name: /More actions for Project /,
+      })
+    ) fireEvent.click(action);
     // The 18 empty other projects keep their deletion action; the populated one does not.
     assertEquals(
       mounted.getAllByRole("button", { name: "Delete empty" }).length,

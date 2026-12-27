@@ -217,6 +217,19 @@ test("organization: current-project archive guard, restore, active invariant, an
   assert(rejected, "the selected project cannot be archived");
 });
 
+test("organization: removing another project keeps the selected ledger", async () => {
+  const { service } = createService();
+  const work = { ...projectOne, id: "project-work", name: "Work" };
+  for (const project of [projectOne, projectTwo, work]) {
+    await service.commitProject({ type: "create", project });
+  }
+  await service.commitProject({ type: "select", projectId: projectTwo.id });
+  await service.commitProject({ type: "delete-empty", projectId: work.id }, {
+    confirmed: true,
+  });
+  assertEquals((await service.getState()).selectedProjectId, projectTwo.id);
+});
+
 test("organization: confirmed empty deletion preserves at least one project", async () => {
   const { service } = createService();
   await service.commitProject({ type: "create", project: projectOne });

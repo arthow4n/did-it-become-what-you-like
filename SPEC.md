@@ -141,7 +141,7 @@ and multi-device synchronization according to the agreed sync design.
   active receipt-AI provider's category catalogue. A category requires a
   case-insensitively unique trimmed active name, may have an optional color
   which is never its sole identifier, may have an optional description used
-  solely for receipt-AI matching and not displayed in expense views, and does
+  for assistant and receipt matching, hidden in expense views, and does
   not require an icon in the initial release.
 - Archiving a category preserves historical relationships while excluding it
   from new-entry and receipt-AI choices. Empty custom categories can be deleted.

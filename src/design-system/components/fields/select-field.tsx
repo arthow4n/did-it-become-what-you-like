@@ -7,11 +7,27 @@ import { type SelectOption, validationAttributes } from "./shared.ts";
 
 const SELECT_COMBOBOX_PROPS = {
   withinPortal: false,
+  // Keep the options inside the dialog focus trap, and let the actual scroll
+  // container bound the list instead of hiding choices behind a sheet header.
+  middlewares: {
+    flip: true,
+    shift: true,
+    size: {
+      apply({ elements, availableHeight }) {
+        elements.floating.style.setProperty(
+          "--select-space",
+          `${availableHeight}px`,
+        );
+      },
+    },
+  },
   // Retain the empty listbox so Mantine can establish its ARIA/keyboard target
   // before opening; the filter below omits its expensive option subtree.
   keepMounted: true,
   transitionProps: { duration: 0, exitDuration: 0 },
-} as const;
+} as const satisfies NonNullable<
+  ComponentProps<typeof MantineSelect>["comboboxProps"]
+>;
 const SELECT_CLASS_NAMES = {
   input: "ds-field-control ds-select-trigger",
   options: "ds-select-options",

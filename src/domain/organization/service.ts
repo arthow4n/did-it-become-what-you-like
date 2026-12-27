@@ -706,7 +706,10 @@ export function createProjectCategoryService(
           const nextProjects = state.projects.filter((candidate) =>
             candidate.id !== project.id
           );
-          const nextSelected = selectCurrentProject(nextProjects, undefined)
+          const nextSelected = selectCurrentProject(
+            nextProjects,
+            state.selectedProjectId,
+          )
             ?.id;
           await setLastSelected(transaction, {
             ...state,

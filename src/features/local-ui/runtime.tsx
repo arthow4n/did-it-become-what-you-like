@@ -468,7 +468,12 @@ export function LocalUiRuntime(
     if (redirect !== undefined) navigate(redirect);
   }, [navigate, path, shellReady, state]);
   const requestNavigation = (nextPath: LocalUiPath) => {
-    if (nextPath === activePathRef.current) return;
+    // Embedded organization editors close to their own route.
+    if (
+      nextPath === activePathRef.current &&
+      !(dirtyNavigationRef.current &&
+        (nextPath === "/categories" || nextPath === "/projects"))
+    ) return;
     if (dirtyNavigationRef.current) {
       pendingNavigationRef.current = { kind: "route", path: nextPath };
       setDirtyExitOpen(true);
@@ -745,6 +750,12 @@ export function LocalUiRuntime(
   const selectNavigation = (id: string) => {
     if (id === "manual") return requestNavigation("/expense/new");
     if (id === "inbox") return requestNavigation("/inbox");
+    if (
+      id === "organize" && selectedNavigation !== "organize" &&
+      state.projects.filter((project) => !project.archived).length === 1
+    ) {
+      return requestNavigation("/categories");
+    }
     if (id === "organize" || id === "settings" || id === "expenses") {
       requestNavigation(`/${id}` as LocalUiPath);
     }

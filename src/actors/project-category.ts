@@ -262,6 +262,17 @@ export function createProjectOrganizationMachine(
             }),
           },
           "project.retry": "mutating",
+          "project.set-default-currency": {
+            target: "mutating",
+            actions: assign({
+              pending: ({ event }) => ({
+                type: "set-default-currency",
+                projectId: event.projectId,
+                currency: event.currency,
+              }),
+              error: () => null,
+            }),
+          },
           "project.command": {
             target: "mutating",
             actions: assign({

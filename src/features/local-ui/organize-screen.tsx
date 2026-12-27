@@ -205,7 +205,7 @@ export function OrganizeScreen({
 
   return (
     <ContentContainer>
-      <Stack gap={5}>
+      <Stack gap={3}>
         {!isEditing && <PageHeader title="Organize" headingLevel={1} />}
         {!isEditing && (
           <SegmentedControl

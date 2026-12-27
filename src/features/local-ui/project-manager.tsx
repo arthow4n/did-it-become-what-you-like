@@ -1,6 +1,7 @@
 import { useActor } from "@xstate/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Pencil } from "lucide-react";
+import { OrganizationRow, useOrganizationReturn } from "./organization-row.tsx";
+import { ArrowLeft } from "lucide-react";
 import {
   createProjectDeletionDependencies,
   createProjectDeletionMachine,
@@ -16,7 +17,6 @@ import {
   AdaptiveDialog,
   Badge,
   Button,
-  Card,
   ConfirmDialog,
   ContentContainer,
   CurrencyPicker,
@@ -29,9 +29,9 @@ import {
   Inline,
   InlineNotice,
   List,
-  ListRow,
   PageHeader,
   Stack,
+  StickyActionBar,
   Text,
   TextField,
 } from "../../design-system/index.ts";
@@ -342,6 +342,7 @@ export function ProjectManager({
   const [editor, setEditor] = useState<EditorState<Project> | null>(
     initialCreate ? { kind: "create" } : null,
   );
+  useOrganizationReturn(editor?.kind === "edit" ? editor.record.id : undefined);
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("SEK");
   const [saveTarget, setSaveTarget] = useState<Project | null>(null);
@@ -369,22 +370,15 @@ export function ProjectManager({
     state.receiptPurchaseLines,
     state.receiptAdjustments,
   ]);
+  // The host supplies refreshes. Publish committed results only, or an
+  // incoming refresh and an outgoing edit can echo each other indefinitely.
   useEffect(() => {
-    if (snapshot.matches("closed")) {
-      send({ type: "project.open", state });
-    }
-  }, [send, snapshot, state]);
+    send({ type: "project.open", state });
+  }, [send, state]);
   useEffect(() => {
-    if (snapshot.context.state) onStateChange(snapshot.context.state);
-  }, [onStateChange, snapshot.context.state]);
-  useEffect(() => {
-    if (
-      (snapshot.matches("ready") || snapshot.matches("failed")) &&
-      snapshot.context.state !== state
-    ) {
-      send({ type: "project.open", state });
-    }
-  }, [send, snapshot, state]);
+    const result = snapshot.context.result;
+    if (result) onStateChange(result.state);
+  }, [onStateChange, snapshot.context.result]);
   useEffect(() => {
     if (initialCreate && !handledInitialCreate.current) {
       handledInitialCreate.current = true;
@@ -502,7 +496,10 @@ export function ProjectManager({
     setEditor(nextEditor);
   };
   const submitEditor = () => {
-    if (!name.trim() || !snapshot.matches("ready")) return;
+    if (
+      !name.trim() || recordDeleted ||
+      !(snapshot.matches("ready") || snapshot.matches("failed"))
+    ) return;
     if (editor?.kind === "create") {
       isSubmittingRef.current = true;
       send({
@@ -545,6 +542,14 @@ export function ProjectManager({
   };
   if (editor) {
     const isSaving = snapshot.hasTag("saving");
+    const closeEditor = () => {
+      // Cancel only the draft. The manager remains mounted for the next operation.
+      send({ type: "project.open", state });
+      isSubmittingRef.current = false;
+      setEditor(null);
+      setSaveTarget(null);
+      onComplete?.();
+    };
     return (
       <ContentContainer size="form">
         <Stack gap={5}>
@@ -556,11 +561,17 @@ export function ProjectManager({
                 icon={<ArrowLeft />}
                 aria-label="Back"
                 variant="quiet"
-                onPress={() => onNavigate("/projects")}
+                isDisabled={isSaving}
+                onPress={() => dirty ? onNavigate("/projects") : closeEditor()}
               />
             }
           />
-          <Card as="section">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              submitEditor();
+            }}
+          >
             <Stack gap={5}>
               <TextField
                 label="Project name"
@@ -580,6 +591,14 @@ export function ProjectManager({
                 value={currency}
                 onValueChange={setCurrency}
               />
+              {editor.kind === "edit" &&
+                editor.record.id === state.selectedProjectId &&
+                (
+                  <Text tone="secondary" size="label">
+                    Switch to another project before archiving{" "}
+                    {editor.record.name}.
+                  </Text>
+                )}
               {recordDeleted
                 ? (
                   <InlineNotice
@@ -596,37 +615,38 @@ export function ProjectManager({
                   </InlineNotice>
                 )
                 : null}
-              <FormActions>
-                <Button
-                  variant="secondary"
-                  onPress={() => {
-                    send({ type: "project.cancel" });
-                    setEditor(null);
-                    onComplete?.();
-                  }}
-                >
-                  {recordDeleted ? "Discard draft" : "Cancel"}
-                </Button>
-                {snapshot.matches("failed")
-                  ? (
-                    <Button
-                      variant="secondary"
-                      onPress={() => send({ type: "project.retry" })}
-                    >
-                      Retry
-                    </Button>
-                  )
-                  : null}
-                <Button
-                  pending={isSaving}
-                  isDisabled={recordDeleted || isSaving || !name.trim()}
-                  onPress={submitEditor}
-                >
-                  Save project
-                </Button>
-              </FormActions>
+              <StickyActionBar>
+                <FormActions className="local-ui-organization-editor-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    isDisabled={isSaving}
+                    onPress={closeEditor}
+                  >
+                    {recordDeleted ? "Discard draft" : "Cancel"}
+                  </Button>
+                  {snapshot.matches("failed")
+                    ? (
+                      <Button
+                        variant="secondary"
+                        type="button"
+                        onPress={() => send({ type: "project.retry" })}
+                      >
+                        Retry
+                      </Button>
+                    )
+                    : null}
+                  <Button
+                    pending={isSaving}
+                    isDisabled={recordDeleted || isSaving || !name.trim()}
+                    type="submit"
+                  >
+                    Save project
+                  </Button>
+                </FormActions>
+              </StickyActionBar>
             </Stack>
-          </Card>
+          </form>
         </Stack>
       </ContentContainer>
     );
@@ -657,8 +677,40 @@ export function ProjectManager({
       },
     });
   };
+  const saving = snapshot.hasTag("saving");
+  const edit = (record: Project) => () => openEditor({ kind: "edit", record });
+  const deleteAction = (project: Project) =>
+    !populatedProjectIds.has(project.id)
+      ? (
+        <ConfirmDialog
+          trigger={
+            <Button variant="quiet" isDisabled={saving}>Delete empty</Button>
+          }
+          title={`Delete ${project.name}?`}
+          description="This permanently removes the empty project."
+          confirmLabel="Delete project"
+          confirmVariant="danger"
+          onConfirm={() =>
+            send({
+              type: "project.command",
+              command: { type: "delete-empty", projectId: project.id },
+            })}
+        />
+      )
+      : repository
+      ? (
+        <ProjectDeletionReview
+          repository={repository}
+          state={state}
+          project={project}
+          onDeleted={() => {
+            void service.getState().then(onStateChange);
+          }}
+        />
+      )
+      : <Text size="caption" tone="muted">Deletion unavailable.</Text>;
   const content = (
-    <Stack gap={5}>
+    <Stack gap={3}>
       {!isEmbedded
         ? (
           <PageHeader
@@ -694,29 +746,17 @@ export function ProjectManager({
           </InlineNotice>
         )
         : null}
-      <section
-        className="local-ui-management-section"
-        aria-label="Current project"
-      >
-        <Heading size="sm">Current project</Heading>
+      <section aria-label="Current project">
+        <h2 className="local-ui-screen-reader-heading">Current project</h2>
         {current
           ? (
-            <List>
-              <ListRow trailing={<Badge tone="positive">Current</Badge>}>
-                <Inline justify="space-between">
-                  <Stack gap={1}>
-                    <strong>{current.name}</strong>
-                    <Text tone="secondary">{current.defaultCurrency}</Text>
-                  </Stack>
-                  <IconButton
-                    icon={<Pencil size={18} />}
-                    aria-label="Edit"
-                    variant="quiet"
-                    onPress={() =>
-                      openEditor({ kind: "edit", record: current })}
-                  />
-                </Inline>
-              </ListRow>
+            <List className="local-ui-organization-list">
+              <OrganizationRow
+                record={current}
+                detail={current.defaultCurrency}
+                onEdit={edit(current)}
+                trailing={<Badge tone="positive">Current</Badge>}
+              />
             </List>
           )
           : (
@@ -725,205 +765,84 @@ export function ProjectManager({
             </EmptyState>
           )}
       </section>
-      <section
-        className="local-ui-management-section"
-        aria-label="Other projects"
-      >
-        <Heading size="sm">Other projects</Heading>
-        <List>
-          {activeOthers.map((project, index) => (
-            <ListRow key={project.id}>
-              <Stack gap={2}>
-                <Inline justify="space-between">
-                  <Stack gap={1}>
-                    <strong>{project.name}</strong>
-                    <Text tone="secondary">{project.defaultCurrency}</Text>
-                  </Stack>
-                  <Inline gap={2}>
-                    <Button
-                      variant="secondary"
-                      onPress={() =>
-                        send({
-                          type: "project.command",
-                          command: { type: "select", projectId: project.id },
-                        })}
-                    >
-                      Use
-                    </Button>
-                    <IconButton
-                      icon={<Pencil size={18} />}
-                      aria-label="Edit"
-                      variant="quiet"
-                      onPress={() =>
-                        openEditor({ kind: "edit", record: project })}
-                    />
-                  </Inline>
-                </Inline>
-                <div className="local-ui-card-actions--primary-stack">
-                  <div className="local-ui-card-actions--grid">
-                    <Button
-                      variant="quiet"
-                      isDisabled={index === 0 || snapshot.hasTag("saving")}
-                      onPress={() => moveOther(project.id, -1)}
-                    >
-                      Move up
-                    </Button>
-                    <Button
-                      variant="quiet"
-                      isDisabled={index === activeOthers.length - 1 ||
-                        snapshot.hasTag("saving")}
-                      onPress={() => moveOther(project.id, 1)}
-                    >
-                      Move down
-                    </Button>
-                    <ConfirmDialog
-                      trigger={
-                        <Button
-                          variant="quiet"
-                          isDisabled={snapshot.hasTag("saving")}
-                        >
-                          Archive
-                        </Button>
-                      }
-                      title={`Archive ${project.name}?`}
-                      description="You can restore this project and its expenses later."
-                      confirmLabel="Archive project"
-                      onConfirm={() =>
-                        send({
-                          type: "project.command",
-                          command: { type: "archive", projectId: project.id },
-                        })}
-                    />
-                    {!populatedProjectIds.has(project.id)
-                      ? (
-                        <ConfirmDialog
-                          trigger={
-                            <Button variant="quiet">Delete empty</Button>
-                          }
-                          title={`Delete ${project.name}?`}
-                          description="This permanently removes the empty project from this browser."
-                          confirmLabel="Delete project"
-                          confirmVariant="danger"
-                          onConfirm={() =>
-                            send({
-                              type: "project.command",
-                              command: {
-                                type: "delete-empty",
-                                projectId: project.id,
-                              },
-                            })}
-                        />
-                      )
-                      : repository
-                      ? (
-                        <ProjectDeletionReview
-                          repository={repository}
-                          state={state}
-                          project={project}
-                          onDeleted={() => {
-                            void service.getState().then(onStateChange);
-                          }}
-                        />
-                      )
-                      : (
-                        <Text size="caption" tone="muted">
-                          Deletion unavailable.
-                        </Text>
-                      )}
-                  </div>
-                </div>
-              </Stack>
-            </ListRow>
-          ))}
-        </List>
-      </section>
-      {current
-        ? (
-          <Text tone="secondary">
-            Switch to another project before archiving {current.name}.
-          </Text>
-        )
-        : null}
-      <Disclosure title={`Archived projects (${archived.length})`}>
-        {archived.length
-          ? (
-            <List>
-              {archived.map((project) => (
-                <ListRow key={project.id} trailing={<Badge>Archived</Badge>}>
-                  <Stack gap={2}>
-                    <Inline justify="space-between">
-                      <Stack gap={1}>
-                        <strong>{project.name}</strong>
-                        <Text tone="secondary">
-                          {project.defaultCurrency}
-                        </Text>
-                      </Stack>
-                      <IconButton
-                        icon={<Pencil size={18} />}
-                        aria-label="Edit"
-                        variant="quiet"
-                        onPress={() =>
-                          openEditor({ kind: "edit", record: project })}
-                      />
-                    </Inline>
-                    <div className="local-ui-card-actions--grid">
-                      <Button
-                        variant="secondary"
-                        onPress={() =>
-                          send({
-                            type: "project.command",
-                            command: {
-                              type: "restore",
-                              projectId: project.id,
-                            },
-                          })}
-                      >
-                        Restore
-                      </Button>
-                      {!populatedProjectIds.has(project.id)
-                        ? (
-                          <ConfirmDialog
-                            trigger={
-                              <Button variant="quiet">Delete empty</Button>
-                            }
-                            title={`Delete ${project.name}?`}
-                            description="This permanently removes the empty project from this browser."
-                            confirmLabel="Delete project"
-                            confirmVariant="danger"
-                            onConfirm={() =>
-                              send({
-                                type: "project.command",
-                                command: {
-                                  type: "delete-empty",
-                                  projectId: project.id,
-                                },
-                              })}
-                          />
-                        )
-                        : repository
-                        ? (
-                          <ProjectDeletionReview
-                            repository={repository}
-                            state={state}
-                            project={project}
-                            onDeleted={() => {
-                              void service.getState().then(onStateChange);
-                            }}
-                          />
-                        )
-                        : (
-                          <Text size="caption" tone="muted">
-                            Deletion unavailable.
-                          </Text>
-                        )}
-                    </div>
-                  </Stack>
-                </ListRow>
-              ))}
-            </List>
-          )
-          : null}
-      </Disclosure>
+      {activeOthers.length > 0 && (
+        <section aria-label="Other projects">
+          <List className="local-ui-organization-list">
+            {activeOthers.map((project, index) => (
+              <OrganizationRow
+                key={project.id}
+                record={project}
+                detail={project.defaultCurrency}
+                onEdit={edit(project)}
+                trailing={
+                  <Button
+                    variant="secondary"
+                    isDisabled={saving}
+                    aria-label={`Use ${project.name}`}
+                    onPress={() =>
+                      send({
+                        type: "project.command",
+                        command: { type: "select", projectId: project.id },
+                      })}
+                  >
+                    Use
+                  </Button>
+                }
+                order={{
+                  index,
+                  count: activeOthers.length,
+                  disabled: saving,
+                  move: (direction) => moveOther(project.id, direction),
+                }}
+              >
+                <ConfirmDialog
+                  trigger={
+                    <Button variant="quiet" isDisabled={saving}>Archive</Button>
+                  }
+                  title={`Archive ${project.name}?`}
+                  description="You can restore this project and its expenses later."
+                  confirmLabel="Archive project"
+                  onConfirm={() =>
+                    send({
+                      type: "project.command",
+                      command: { type: "archive", projectId: project.id },
+                    })}
+                />
+                {deleteAction(project)}
+              </OrganizationRow>
+            ))}
+          </List>
+        </section>
+      )}
+      {archived.length > 0 && (
+        <Disclosure title={`Archived projects (${archived.length})`}>
+          <List className="local-ui-organization-list">
+            {archived.map((project) => (
+              <OrganizationRow
+                key={project.id}
+                record={project}
+                detail={project.defaultCurrency}
+                onEdit={edit(project)}
+                trailing={
+                  <Button
+                    variant="secondary"
+                    isDisabled={saving}
+                    onPress={() =>
+                      send({
+                        type: "project.command",
+                        command: { type: "restore", projectId: project.id },
+                      })}
+                  >
+                    Restore
+                  </Button>
+                }
+              >
+                {deleteAction(project)}
+              </OrganizationRow>
+            ))}
+          </List>
+        </Disclosure>
+      )}
     </Stack>
   );
 

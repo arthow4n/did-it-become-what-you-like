@@ -1,13 +1,7 @@
 import { useActor } from "@xstate/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Archive,
-  ArrowDown,
-  ArrowLeft,
-  ArrowUp,
-  Pencil,
-  Trash2,
-} from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import { OrganizationRow, useOrganizationReturn } from "./organization-row.tsx";
 import { createCategoryOrganizationMachine } from "../../actors/project-category.ts";
 import type { Category } from "../../domain/index.ts";
 import type {
@@ -17,7 +11,6 @@ import type {
 import {
   Badge,
   Button,
-  Card,
   ColorChoiceField,
   ConfirmDialog,
   ContentContainer,
@@ -30,15 +23,22 @@ import {
   Inline,
   InlineNotice,
   List,
-  ListRow,
   PageHeader,
   SearchField,
   Stack,
-  Text,
+  StickyActionBar,
   TextArea,
   TextField,
 } from "../../design-system/index.ts";
 import { type EditorState, idFor, type LocalUiPath } from "./types.ts";
+function matchesSearch(name: string, description = "", search = "") {
+  const query = search.trim().toLocaleLowerCase("en-US");
+  return !query ||
+    [name, description].some((value) =>
+      value.toLocaleLowerCase("en-US").includes(query)
+    );
+}
+
 export function CategoryManager({
   service,
   state,
@@ -71,10 +71,12 @@ export function CategoryManager({
   const [editor, setEditor] = useState<EditorState<Category> | null>(
     initialCreate ? { kind: "create" } : null,
   );
+  useOrganizationReturn(editor?.kind === "edit" ? editor.record.id : undefined);
   const [name, setName] = useState("");
   const [color, setColor] = useState<string | undefined>(undefined);
   const [description, setDescription] = useState("");
   const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [recordDeleted, setRecordDeleted] = useState(false);
   const handledInitialCreate = useRef(false);
   const isSubmittingRef = useRef(false);
@@ -95,21 +97,15 @@ export function CategoryManager({
       .concat(uncategorized ? [uncategorized] : [])
       .map((category) => ({ id: category.id, label: category.name }));
   }, [state.categories]);
+  // The host supplies refreshes. Publish committed results only, or an
+  // incoming refresh and an outgoing edit can echo each other indefinitely.
   useEffect(() => {
-    if (snapshot.matches("closed")) send({ type: "category.open", state });
-  }, [send, snapshot, state]);
+    send({ type: "category.open", state });
+  }, [send, state]);
   useEffect(() => {
-    if (snapshot.context.state) onStateChange(snapshot.context.state);
-  }, [onStateChange, snapshot.context.state]);
-  useEffect(() => {
-    if (
-      !isSubmittingRef.current &&
-      (snapshot.matches("ready") || snapshot.matches("failed")) &&
-      snapshot.context.state !== state
-    ) {
-      send({ type: "category.open", state });
-    }
-  }, [send, snapshot, state]);
+    const result = snapshot.context.result;
+    if (result) onStateChange(result.state);
+  }, [onStateChange, snapshot.context.result]);
   useEffect(() => {
     if (initialCreate && !handledInitialCreate.current) {
       handledInitialCreate.current = true;
@@ -183,10 +179,13 @@ export function CategoryManager({
       snapshot.matches("ready")
     ) {
       isSubmittingRef.current = false;
+      if (
+        editor.kind === "create" || !matchesSearch(name, description, search)
+      ) setSearch("");
       setEditor(null);
       onComplete?.();
     }
-  }, [editor, onComplete, snapshot]);
+  }, [editor, onComplete, snapshot, name, description, search]);
   const dirty = editor !== null && (
     editor.kind === "create"
       ? name.length > 0 || color !== undefined || description.length > 0
@@ -280,34 +279,36 @@ export function CategoryManager({
           </InlineNotice>
         )
         : null}
-      <FormActions>
-        <Button
-          type="button"
-          variant="secondary"
-          onPress={closeEditor}
-        >
-          {recordDeleted ? "Discard draft" : "Cancel"}
-        </Button>
-        {failed
-          ? (
-            <Button
-              type="button"
-              variant="secondary"
-              onPress={retry}
-            >
-              Retry
-            </Button>
-          )
-          : null}
-        <Button
-          pending={saving}
-          isDisabled={recordDeleted || saving ||
-            !canSubmit}
-          type="submit"
-        >
-          Save category
-        </Button>
-      </FormActions>
+      <StickyActionBar>
+        <FormActions className="local-ui-organization-editor-actions">
+          <Button
+            type="button"
+            variant="secondary"
+            onPress={closeEditor}
+          >
+            {recordDeleted ? "Discard draft" : "Cancel"}
+          </Button>
+          {failed
+            ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onPress={retry}
+              >
+                Retry
+              </Button>
+            )
+            : null}
+          <Button
+            pending={saving}
+            isDisabled={recordDeleted || saving ||
+              !canSubmit}
+            type="submit"
+          >
+            Save category
+          </Button>
+        </FormActions>
+      </StickyActionBar>
     </>
   ), [
     recordDeleted,
@@ -329,51 +330,49 @@ export function CategoryManager({
               submitEditor();
             }}
           >
-            <Card as="section">
-              <Stack gap={5}>
-                <TextField
-                  label="Category name"
-                  isRequired
-                  value={name}
-                  onChange={setName}
-                  error={snapshot.context.error?.code === "conflict"
-                    ? snapshot.context.error.message
-                    : undefined}
-                />
-                <ColorChoiceField
-                  label="Category color (optional)"
-                  value={color}
-                  onValueChange={setColor}
-                />
-                {color
-                  ? (
-                    <Button
-                      type="button"
-                      variant="quiet"
-                      onPress={() => setColor(undefined)}
-                    >
-                      Clear color
-                    </Button>
-                  )
-                  : null}
-                <TextArea
-                  label="AI matching description (optional)"
-                  placeholder="e.g., Groceries, pantry items, coffee beans, snacks"
-                  value={description}
-                  onChange={setDescription}
-                />
-                {editorFeedbackAndActions}
-              </Stack>
-            </Card>
+            <Stack gap={5}>
+              <TextField
+                label="Category name"
+                isRequired
+                value={name}
+                onChange={setName}
+                error={snapshot.context.error?.code === "conflict"
+                  ? snapshot.context.error.message
+                  : undefined}
+              />
+              <TextArea
+                label="AI matching description (optional)"
+                description="Help ChatGPT and receipt scans recognise what belongs here."
+                placeholder="For example, café drinks and fika, excluding coffee beans"
+                value={description}
+                onChange={setDescription}
+              />
+              <ColorChoiceField
+                label="Category color (optional)"
+                value={color}
+                onValueChange={setColor}
+              />
+              {color
+                ? (
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    onPress={() => setColor(undefined)}
+                  >
+                    Clear color
+                  </Button>
+                )
+                : null}
+              {editorFeedbackAndActions}
+            </Stack>
           </form>
         </Stack>
       </ContentContainer>
     );
   }
-  const normalizedSearch = search.trim().toLocaleLowerCase("en-US");
+  const searching = Boolean(search.trim());
   const matches = (category: Category) =>
-    !normalizedSearch ||
-    category.name.toLocaleLowerCase("en-US").includes(normalizedSearch);
+    matchesSearch(category.name, category.description, search);
   const active = state.categories.filter((category) =>
     !category.archived && matches(category)
   );
@@ -401,7 +400,7 @@ export function CategoryManager({
   };
   const uncategorized = state.categories.find((category) => category.system);
   const listContent = (
-    <Stack gap={5}>
+    <Stack gap={3}>
       {!isEmbedded
         ? (
           <PageHeader
@@ -423,7 +422,7 @@ export function CategoryManager({
           />
         )
         : (
-          <Inline justify="space-between" className="local-ui-category-header">
+          <Inline justify="space-between">
             <Heading size="sm">Categories</Heading>
             <Button onPress={() => openEditor({ kind: "create" })}>
               Create category
@@ -431,10 +430,15 @@ export function CategoryManager({
           </Inline>
         )}
       <SearchField
-        label="Search categories"
-        placeholder="Find an active or archived category"
+        label={null}
+        aria-label="Search categories"
+        enterKeyHint="search"
+        placeholder="Search names and AI hints"
         value={search}
-        onValueChange={setSearch}
+        onValueChange={(value) => {
+          setSearch(value);
+          setShowArchived(Boolean(value.trim()));
+        }}
       />
       {snapshot.context.error
         ? (
@@ -443,171 +447,116 @@ export function CategoryManager({
           </InlineNotice>
         )
         : null}
-      <List label="Active categories">
+      <List label="Active categories" className="local-ui-organization-list">
         {customActive.map((category, index) => (
-          <ListRow key={category.id}>
-            <Inline
-              justify="space-between"
-              className="local-ui-category-row-inner"
-            >
-              <Inline gap={2} className="local-ui-category-name">
-                {category.color
-                  ? (
-                    <span
-                      className="local-ui-category-swatch"
-                      style={{ backgroundColor: category.color }}
-                      aria-hidden="true"
-                    />
-                  )
-                  : null}
-                <strong>{category.name}</strong>
-              </Inline>
-              <div
-                className="local-ui-category-actions"
-                aria-label={`Actions for ${category.name}`}
-                role="group"
-              >
-                <div
-                  className="local-ui-category-actions__reorder"
-                  role="group"
-                  aria-label="Reorder"
+          <OrganizationRow
+            key={category.id}
+            record={category}
+            color={category.color}
+            detail={category.description}
+            onEdit={() => openEditor({ kind: "edit", record: category })}
+            order={searching ? undefined : {
+              index,
+              count: customActive.length,
+              disabled: saving,
+              move: (direction) => moveCategory(category.id, direction),
+            }}
+          >
+            <ConfirmDialog
+              trigger={
+                <Button
+                  variant="quiet"
+                  aria-label={`Archive ${category.name}`}
+                  isDisabled={saving}
                 >
-                  <IconButton
-                    icon={<ArrowUp size={18} />}
-                    aria-label={`Move ${category.name} up`}
-                    title="Move up"
-                    variant="quiet"
-                    isDisabled={index === 0 || snapshot.hasTag("saving")}
-                    onPress={() => moveCategory(category.id, -1)}
-                  />
-                  <IconButton
-                    icon={<ArrowDown size={18} />}
-                    aria-label={`Move ${category.name} down`}
-                    title="Move down"
-                    variant="quiet"
-                    isDisabled={index === customActive.length - 1 ||
-                      snapshot.hasTag("saving")}
-                    onPress={() => moveCategory(category.id, 1)}
-                  />
-                </div>
-                <div className="local-ui-category-actions__manage">
-                  <IconButton
-                    icon={<Pencil size={18} />}
-                    aria-label={`Edit ${category.name}`}
-                    title="Edit"
-                    variant="quiet"
-                    onPress={() =>
-                      openEditor({ kind: "edit", record: category })}
-                  />
-                  <ConfirmDialog
-                    trigger={
-                      <IconButton
-                        icon={<Archive size={18} />}
-                        aria-label={`Archive ${category.name}`}
-                        title="Archive"
-                        variant="quiet"
-                        isDisabled={snapshot.hasTag("saving")}
-                      />
-                    }
-                    title={`Archive ${category.name}?`}
-                    description="Existing expenses keep this category."
-                    confirmLabel="Archive category"
-                    onConfirm={() =>
-                      send({
-                        type: "category.command",
-                        command: { type: "archive", categoryId: category.id },
-                      })}
-                  />
-                  <DeleteAndReassign
-                    trigger={
-                      <IconButton
-                        icon={<Trash2 size={18} />}
-                        aria-label={`Delete ${category.name}`}
-                        title="Delete and reassign"
-                        variant="quiet"
-                        isDisabled={snapshot.hasTag("saving")}
-                      />
-                    }
-                    title={`Delete ${category.name}?`}
-                    description="All expenses in this category will move to the selected category."
-                    replacementOptions={replacementOptions}
-                    defaultReplacementId={uncategorized?.id ?? ""}
-                    affectedCount={referenceCounts.get(category.id) ?? 0}
-                    onConfirm={(replacementCategoryId) =>
-                      send({
-                        type: "category.command",
-                        command: {
-                          type: "delete-and-reassign",
-                          categoryId: category.id,
-                          replacementCategoryId,
-                        },
-                      })}
-                  />
-                </div>
-              </div>
-            </Inline>
-          </ListRow>
+                  Archive
+                </Button>
+              }
+              title={`Archive ${category.name}?`}
+              description="Existing expenses keep this category."
+              confirmLabel="Archive category"
+              onConfirm={() =>
+                send({
+                  type: "category.command",
+                  command: { type: "archive", categoryId: category.id },
+                })}
+            />
+            <DeleteAndReassign
+              trigger={
+                <Button
+                  variant="quiet"
+                  aria-label={`Delete ${category.name}`}
+                  isDisabled={saving}
+                >
+                  Delete
+                </Button>
+              }
+              title={`Delete ${category.name}?`}
+              description="All expenses in this category will move to the selected category."
+              replacementOptions={replacementOptions.filter((option) =>
+                option.id !== category.id
+              )}
+              defaultReplacementId={uncategorized?.id ?? ""}
+              affectedCount={referenceCounts.get(category.id) ?? 0}
+              onConfirm={(replacementCategoryId) =>
+                send({
+                  type: "category.command",
+                  command: {
+                    type: "delete-and-reassign",
+                    categoryId: category.id,
+                    replacementCategoryId,
+                  },
+                })}
+            />
+          </OrganizationRow>
         ))}
-        {uncategorized && matches(uncategorized)
-          ? (
-            <ListRow
-              className="local-ui-category-builtin"
-              trailing={<Badge>Built-in</Badge>}
-            >
-              <strong>{uncategorized.name}</strong>
-            </ListRow>
-          )
-          : null}
+        {uncategorized && matches(uncategorized) && (
+          <OrganizationRow
+            record={uncategorized}
+            trailing={<Badge>Built-in</Badge>}
+          />
+        )}
       </List>
-      {!active.length
-        ? (
-          <EmptyState title="No matching active categories">
-            Create a category or clear the search.
-          </EmptyState>
-        )
-        : null}
-      <Disclosure title={`Archived categories (${archived.length})`}>
-        {archived.length
-          ? (
-            <List label="Archived categories">
-              {archived.map((category) => (
-                <ListRow key={category.id}>
-                  <Stack gap={2}>
-                    <Inline justify="space-between">
-                      <Stack gap={1}>
-                        <strong>{category.name}</strong>
-                        <Text tone="secondary">Archived</Text>
-                      </Stack>
-                      <IconButton
-                        icon={<Pencil size={18} />}
-                        aria-label="Edit"
-                        variant="quiet"
-                        onPress={() =>
-                          openEditor({ kind: "edit", record: category })}
-                      />
-                    </Inline>
-                    <div className="local-ui-card-actions--grid">
-                      <Button
-                        variant="secondary"
-                        onPress={() =>
-                          send({
-                            type: "category.command",
-                            command: {
-                              type: "restore",
-                              categoryId: category.id,
-                            },
-                          })}
-                      >
-                        Restore
-                      </Button>
-                    </div>
-                  </Stack>
-                </ListRow>
-              ))}
-            </List>
-          )
-          : null}
-      </Disclosure>
+      {!active.length && !archived.length && (
+        <EmptyState title="No matching categories">
+          Clear the search or create a category.
+        </EmptyState>
+      )}
+      {archived.length > 0 && (
+        <Disclosure
+          title={`Archived categories (${archived.length})`}
+          isExpanded={showArchived}
+          onExpandedChange={setShowArchived}
+        >
+          <List
+            label="Archived categories"
+            className="local-ui-organization-list"
+          >
+            {archived.map((category) => (
+              <OrganizationRow
+                key={category.id}
+                record={category}
+                color={category.color}
+                detail={category.description}
+                onEdit={() => openEditor({ kind: "edit", record: category })}
+                trailing={
+                  <Button
+                    variant="secondary"
+                    isDisabled={saving}
+                    onPress={() =>
+                      send({
+                        type: "category.command",
+                        command: { type: "restore", categoryId: category.id },
+                      })}
+                  >
+                    Restore
+                  </Button>
+                }
+              />
+            ))}
+          </List>
+        </Disclosure>
+      )}
     </Stack>
   );
 

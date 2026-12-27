@@ -1,3 +1,4 @@
+import { full, oauthClient } from "./mcp-oauth-fixture.ts";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { buildProductIdentifier } from "../src/domain/barcodes/index.ts";
 import {
@@ -169,7 +170,7 @@ function makeMultiProjectSnapshot(): McpSnapshot {
   );
 }
 
-async function setupClient(snapshot: McpSnapshot) {
+async function setupClient(snapshot: McpSnapshot, mode = "key") {
   const session = randomToken();
   const encrypted = await encryptToken("rt-alice", env.ENCRYPTION_SECRET);
   const now = Date.now();
@@ -221,13 +222,27 @@ async function setupClient(snapshot: McpSnapshot) {
   );
   const { apiKey } = await keyRes.json<{ apiKey: string }>();
 
+  const oauth = oauthClient((path, init) =>
+    handleRequest(
+      new Request(env.SERVER_ORIGIN + path, init),
+      env,
+      store,
+      fetcher,
+      mcpStore,
+    )
+  );
+  const bearer = mode === "key"
+    ? apiKey
+    : (await oauth.grant(apiKey, mode === "full" ? full : undefined))
+      .access_token;
+
   async function call(name: string, args: Record<string, unknown> = {}) {
     const res = await handleRequest(
       new Request(`${env.SERVER_ORIGIN}/mcp`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${bearer}`,
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -254,9 +269,9 @@ async function setupClient(snapshot: McpSnapshot) {
   return { call };
 }
 
-test("end-to-end barcode capture, associations, enrichment, retry, overrides, cross-project reuse, and totals safety", async () => {
+test.each(["key", "full", "omitted"])("end-to-end barcode capture, associations, enrichment, retry, overrides, cross-project reuse, and totals safety (%s)", async (mode) => {
   const snapshot = makeMultiProjectSnapshot();
-  const { call } = await setupClient(snapshot);
+  const { call } = await setupClient(snapshot, mode);
 
   const oatlyEan = "7394376616501";
   const coffeeEan = "4006381333931";
@@ -804,8 +819,8 @@ test("supports product URLs, Swedish article numbers, standardizedName, maker al
   ]);
 });
 
-test("calibrates and corrects observations, identifiers, enrichment state, and duplicate products via MCP", async () => {
-  const { call } = await setupClient(makeMultiProjectSnapshot());
+test.each(["key", "full", "omitted"])("calibrates and corrects observations, identifiers, enrichment state, and duplicate products via MCP (%s)", async (mode) => {
+  const { call } = await setupClient(makeMultiProjectSnapshot(), mode);
 
   // Capture a receipt with a typo barcode, a duplicate observation, and an association.
   const addRec = await call("add_receipt", {

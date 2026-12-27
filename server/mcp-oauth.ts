@@ -226,7 +226,8 @@ function normalizeResource(
     const origin = new URL(serverOrigin).origin;
     const candidate = new URL(resource);
     if (
-      candidate.origin === origin && !candidate.username && !candidate.password &&
+      candidate.origin === origin && !candidate.username &&
+      !candidate.password &&
       !resource.includes("#") && !resource.includes("?") &&
       (candidate.pathname === "/mcp" ||
         candidate.pathname === "/mcp/" ||

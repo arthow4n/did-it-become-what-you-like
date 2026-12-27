@@ -4,6 +4,7 @@ import {
   buildMcpSnapshot,
   MCP_SNAPSHOT_FILE_NAME,
   type McpSnapshot,
+  overlayInboxOnSnapshot,
 } from "../src/domain/mcp/index.ts";
 import {
   CURRENT_SCHEMA_VERSION,
@@ -16,6 +17,7 @@ import {
   oauthChallenge,
   randomToken,
 } from "./crypto.ts";
+import { EntryContextInput, getEntryContext } from "./mcp-entry-context.ts";
 import type { McpStore } from "./mcp-store.ts";
 import { handleRequest } from "./server.ts";
 import type { SessionStore } from "./store.ts";
@@ -586,6 +588,243 @@ test("CIMD validates public HTTPS client metadata and rejects localhost/IP URLs"
   expect(blocked.status).toBe(400);
 });
 
+test("short multilingual clues use repeat purchases without assuming notes, a price, or a branch", () => {
+  const snapshot = makeSnapshot("Alice", "proj-home", "SEK");
+  const base = snapshot.expenses[0];
+  snapshot.categories.push({
+    ...snapshot.categories.find((c) => !c.system)!,
+    id: "coffee",
+    name: "Coffee",
+  });
+  snapshot.expenses = [
+    {
+      ...base,
+      id: "first",
+      merchant: "Hemköp",
+      description: "A long note that should not be returned",
+    },
+    {
+      ...base,
+      id: "second",
+      merchant: "Hemköp",
+      date: "2026-12-03",
+      amount: "-89.5",
+    },
+    {
+      ...base,
+      id: "third",
+      merchant: "Hemköp",
+      description: "咖啡豆",
+      categoryId: "coffee",
+    },
+    {
+      ...base,
+      id: "fourth",
+      merchant: "Hemköp",
+      description: "手沖咖啡",
+      categoryId: "coffee",
+    },
+    { ...base, id: "fifth", merchant: "America", description: "Coffee" },
+  ];
+  const context = getEntryContext(
+    EntryContextInput.parse({
+      items: [
+        { merchant: "hemkop", description: "咖啡", amount: "-35" },
+        { merchant: "HEMKÖP" },
+        { merchant: "ICA" },
+        { description: "咖啡" },
+        {
+          merchant: "hemkop",
+          description: "milk",
+          amount: "-89.50",
+          currency: "SEK",
+        },
+      ],
+      date: "2026-12-03",
+    }),
+    overlayInboxOnSnapshot(snapshot, []),
+    new Date(),
+  );
+  expect(context.suggestions[0]).toMatchObject({
+    projectId: "proj-home",
+    currency: "SEK",
+    categoryId: "coffee",
+    matchedPurchases: 2,
+    matchedBy: "merchant and item",
+    evidence: [{ merchant: "Hemköp", purchases: 2 }],
+  });
+  expect(context.suggestions[1].categoryId).toBeUndefined();
+  expect(context.suggestions[2].matchedPurchases).toBe(0);
+  expect(context.suggestions[3].categoryId).toBe("coffee");
+  expect(context.suggestions[3].evidence[0].merchant).toBeUndefined();
+  expect(context.suggestions[4].possibleDuplicates).toMatchObject([{
+    recordId: "second",
+    pending: false,
+  }]);
+  expect(JSON.stringify(context)).not.toMatch(/A long note|-89.5|-100|手沖/);
+});
+
+test("travel context respects active projects, currency conflicts and the local day boundary", () => {
+  const snapshot = makeSnapshot("Alice", "home", "SEK");
+  const base = snapshot.expenses[0];
+  snapshot.projects.push({
+    ...snapshot.projects[0],
+    id: "travel",
+    name: "Taipei",
+    defaultCurrency: "TWD",
+  }, { ...snapshot.projects[0], id: "old", archived: true });
+  snapshot.categories.push({
+    ...snapshot.categories.find((c) => !c.system)!,
+    id: "hidden",
+    archived: true,
+  });
+  snapshot.expenses.push(
+    { ...base, id: "other", projectId: "travel", currency: "TWD" },
+    { ...base, id: "archived", merchant: "Hidden", projectId: "old" },
+    { ...base, id: "retired", merchant: "Hidden", categoryId: "hidden" },
+    {
+      ...base,
+      id: "trip1",
+      merchant: "全家",
+      projectId: "travel",
+      currency: "TWD",
+    },
+    {
+      ...base,
+      id: "trip2",
+      merchant: "全家",
+      projectId: "travel",
+      currency: "TWD",
+    },
+  );
+  const when = new Date("2026-12-30T00:55:00Z");
+  const ledger = overlayInboxOnSnapshot(snapshot, []);
+  const context = getEntryContext(
+    {
+      timeZone: "Europe/Stockholm",
+      items: [
+        { merchant: "Alice Market" },
+        { merchant: "Hidden" },
+        { merchant: "全家" },
+        { merchant: "全家", currency: "USD" },
+      ],
+    },
+    ledger,
+    when,
+  );
+  expect(context.defaultDate).toBe("2026-12-29");
+  expect(context.suggestions[0].projectId).toBeUndefined();
+  expect(context.suggestions[0].currency).toBeUndefined();
+  expect(context.suggestions[1].evidence).toEqual([]);
+  expect(context.suggestions[2]).toMatchObject({
+    projectId: "travel",
+    currency: "TWD",
+    categoryId: "cat-groceries",
+  });
+  expect(context.suggestions[3].currency).toBe("USD");
+  expect(context.projects).toHaveLength(2);
+  expect(context.categories.map((c) => c.id)).not.toContain("hidden");
+  expect(getEntryContext({ timeZone: "Asia/Taipei" }, ledger, when).defaultDate)
+    .toBe("2026-12-30");
+  expect(
+    getEntryContext(
+      { timeZone: "Europe/Stockholm", date: "2026-12-14" },
+      ledger,
+      when,
+    ).defaultDate,
+  ).toBe("2026-12-14");
+  expect(getEntryContext({}, ledger, when).defaultDate).toBeUndefined();
+  expect(EntryContextInput.safeParse({ timeZone: "Home town" }).success).toBe(
+    false,
+  );
+  expect(
+    getEntryContext(
+      { projectId: "home", items: [{ merchant: "Alice Market" }] },
+      ledger,
+      when,
+    ).suggestions[0],
+  ).toMatchObject({ projectId: "home", currency: "SEK" });
+});
+
+test("a repeat purchase needs one lookup and one write, and a retry is safe", async () => {
+  const cookie = await seedSession("alice@example.test", "rt-alice");
+  const key = (await (await req("/api/mcp/key", {
+    method: "POST",
+    headers: { Origin: frontendOrigin, Cookie: cookie },
+  })).json<{ apiKey: string }>()).apiKey;
+  const snapshot = makeSnapshot("Alice", "home", "SEK");
+  const earlier = { ...snapshot.expenses[0], merchant: "Hemköp" };
+  snapshot.expenses = [earlier, {
+    ...earlier,
+    id: "prior",
+    date: "2026-12-03",
+    amount: "-47.6",
+  }];
+  const fetcher = makeDriveFetcher({ "rt-alice": { snapshot } });
+  async function call<T>(name: string, args: Record<string, unknown>) {
+    const res = await (await rpcCall(
+      key,
+      "tools/call",
+      { name, arguments: args },
+      fetcher,
+    )).json<{ result: { isError?: boolean; structuredContent: T } }>();
+    expect(res.result.isError).toBeFalsy();
+    return res.result.structuredContent;
+  }
+  // The host interprets "Hemköp 89,50" in a bookkeeping conversation.
+  const item = { merchant: "Hemköp", amount: "-89.5" };
+  const request = { items: [item], timeZone: "Europe/Stockholm" };
+  const result = await call<ReturnType<typeof getEntryContext>>(
+    "get_entry_context",
+    request,
+  );
+  expect(result.suggestions[0]).toMatchObject({
+    projectId: "home",
+    categoryId: "cat-groceries",
+    currency: "SEK",
+    possibleDuplicates: [],
+  });
+  expect(result.defaultDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(await mcpStore.listInbox("alice@example.test", 100)).toHaveLength(0);
+  const { projectId, categoryId, currency } = result.suggestions[0];
+  const args = {
+    ...item,
+    projectId,
+    categoryId,
+    currency,
+    date: result.defaultDate,
+    idempotencyKey: "request-47",
+  };
+  const queued = await call<{ opId: string; entry: unknown }>(
+    "add_expense",
+    args,
+  );
+  expect(queued.entry).toMatchObject({
+    ...item,
+    description: "",
+    categoryId: "cat-groceries",
+    projectId: "home",
+    currency: "SEK",
+    date: result.defaultDate,
+  });
+  // Each tool request reads the Drive projection once.
+  expect(
+    fetcher.mock.calls.filter(([url]) => String(url).includes("/files/snap-")),
+  ).toHaveLength(2);
+  const check = await call<ReturnType<typeof getEntryContext>>(
+    "get_entry_context",
+    { ...request, date: result.defaultDate },
+  );
+  expect(check.suggestions[0].possibleDuplicates).toMatchObject([{
+    pending: true,
+  }]);
+  expect(await call("add_expense", args)).toMatchObject({
+    opId: queued.opId,
+    status: "already_queued",
+  });
+  expect(await mcpStore.listInbox("alice@example.test", 100)).toHaveLength(1);
+});
+
 test("multi-user isolation, read-after-write overlay, receipt normalization, idempotency, and PWA inbox ack", async () => {
   const aliceCookie = await seedSession("alice@example.test", "rt-alice");
   const bobCookie = await seedSession("bob@example.test", "rt-bob");
@@ -612,7 +851,8 @@ test("multi-user isolation, read-after-write overlay, receipt normalization, ide
       clientInfo: { name: "test", version: "1" },
     },
     fetcher,
-  )).json<{ result: { protocolVersion: string } }>();
+  )).json<{ result: { protocolVersion: string; instructions: string } }>();
+  expect(initRes.result.instructions).toContain("get_entry_context");
   expect(initRes.result.protocolVersion).toBe("2025-11-25");
 
   const listTools = await (await rpcCall(aliceKey, "tools/list", {}, fetcher))
@@ -620,6 +860,7 @@ test("multi-user isolation, read-after-write overlay, receipt normalization, ide
   expect(listTools.result.tools.map((t) => t.name)).toEqual([
     "list_projects",
     "list_categories",
+    "get_entry_context",
     "query_expenses",
     "spending_summary",
     "list_pending_entries",
@@ -763,6 +1004,61 @@ test("multi-user isolation, read-after-write overlay, receipt normalization, ide
       net: "-197.25",
     },
   ]);
+
+  // One read supplies the two IDs and evidence for a short request. Pending
+  // entries already count, but a basket of receipt lines gets just one vote.
+  const context = await (await rpcCall(aliceKey, "tools/call", {
+    name: "get_entry_context",
+    arguments: {
+      date: "2026-12-10",
+      items: [
+        { merchant: "hemkop", amount: "-50.25" },
+        { merchant: "ica" },
+        { description: "milk" },
+      ],
+    },
+  }, fetcher)).json<{ result: { structuredContent: unknown } }>();
+  expect(context.result.structuredContent).toMatchObject({
+    defaultDate: "2026-12-10",
+    projects: [{ id: "proj-alice", defaultCurrency: "SEK" }],
+    suggestions: [
+      {
+        projectId: "proj-alice",
+        currency: "SEK",
+        evidence: [{
+          categoryId: "cat-groceries",
+          purchases: 1,
+          merchant: "Hemköp",
+        }],
+        possibleDuplicates: [{ pending: true }],
+      },
+      {
+        evidence: [{
+          categoryId: "cat-groceries",
+          purchases: 1,
+          merchant: "ICA Maxi",
+        }],
+        matchedPurchases: 1,
+      },
+      { evidence: [{ categoryId: "cat-groceries", purchases: 1 }] },
+    ],
+  });
+  const unrelated = await (await rpcCall(bobKey, "tools/call", {
+    name: "get_entry_context",
+    arguments: { items: [{ merchant: "Hemköp" }] },
+  }, fetcher)).json<{ result: { structuredContent: unknown } }>();
+  expect(unrelated.result.structuredContent).toMatchObject({
+    projects: [{ id: "proj-bob" }],
+    suggestions: [{
+      projectId: "proj-bob",
+      currency: "USD",
+      matchedPurchases: 0,
+      evidence: [],
+    }],
+  });
+  expect(JSON.stringify(unrelated.result.structuredContent)).not.toContain(
+    "Alice Market",
+  );
 
   // Bob is completely isolated from Alice's Drive and inbox
   const bobProjects = await (await rpcCall(

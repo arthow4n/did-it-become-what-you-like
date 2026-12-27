@@ -52,6 +52,11 @@ import {
   resolveIdentifierFromInput,
   resolveObservationInput,
 } from "./mcp-barcode-tools.ts";
+import {
+  ENTRY_CONTEXT_TOOL,
+  EntryContextInput,
+  getEntryContext,
+} from "./mcp-entry-context.ts";
 import type { McpDriveState } from "./mcp-drive.ts";
 import type { McpInboxRow, McpStore } from "./mcp-store.ts";
 
@@ -96,7 +101,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "list_projects",
     description:
-      "List bookkeeping projects (life/travel contexts) and their default currencies. Always call this or list_categories before adding records so you use real stable IDs.",
+      "List bookkeeping projects (life/travel contexts) and their default currencies. For new entries prefer get_entry_context, which includes active IDs and personal patterns in one read.",
     inputSchema: {
       type: "object",
       properties: {
@@ -117,7 +122,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "list_categories",
     description:
-      "List the owner's global expense categories (including descriptions that help classify items). Use only these category IDs when adding entries.",
+      "List the owner's global expense categories (including descriptions that help classify items). For new entries get_entry_context already includes the active categories.",
     inputSchema: {
       type: "object",
       properties: {
@@ -135,6 +140,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
       openWorldHint: false,
     },
   },
+  ENTRY_CONTEXT_TOOL,
   {
     name: "query_expenses",
     description:
@@ -279,7 +285,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "add_expense",
     description:
-      "Queue a standalone expense into the inbox (synced automatically when the owner opens the app). Use negative decimal strings for purchases/outflows (e.g. '-45.5') and positive decimal strings for refunds/inflows (e.g. '25'). Optionally attach barcode observations preserving leading zeros.",
+      "Use get_entry_context for IDs and missing details. Queue a standalone expense into the inbox (synced automatically when the owner opens the app). Use negative decimal strings for purchases/outflows (e.g. '-45.5') and positive decimal strings for refunds/inflows (e.g. '25'). Optionally attach barcode observations preserving leading zeros.",
     inputSchema: {
       type: "object",
       properties: {
@@ -347,7 +353,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "add_receipt",
     description:
-      "Queue a multi-line receipt atomically into the inbox (parent + purchase lines + optional discounts/deposits/adjustments + optional receipt-level barcode/URL/article observations and line associations). Purchase lines are normalized to negative outflows. Adjustment amounts keep their sign: positive for discounts/refunds/returns, negative for bottle-deposit charges or fees.",
+      "Use get_entry_context for IDs and line categories. Queue a multi-line receipt atomically into the inbox (parent + purchase lines + optional discounts/deposits/adjustments + optional receipt-level barcode/URL/article observations and line associations). Purchase lines are normalized to negative outflows. Adjustment amounts keep their sign: positive for discounts/refunds/returns, negative for bottle-deposit charges or fees.",
     inputSchema: {
       type: "object",
       properties: {
@@ -958,6 +964,10 @@ export async function executeMcpTool(
       generation: snapshot.generation,
       snapshotExportedAt: snapshot.exportedAt,
       projects,
+      expenseDayBoundary: snapshot.settings.expenseDayBoundary,
+      // Older clients may have cached the previous tool catalog.
+      entryGuidance:
+        "For short requests, use get_entry_context if available, or query_expenses for a similar merchant or item. Use consistent categories, the sole active project and its default currency unless the user or matching purchases indicate otherwise. Never guess a price or copy old notes.",
     });
   }
 
@@ -982,6 +992,25 @@ export async function executeMcpTool(
     return toolText({
       generation: snapshot.generation,
       categories,
+    });
+  }
+
+  if (name === ENTRY_CONTEXT_TOOL.name) {
+    const parsed = EntryContextInput.safeParse(args);
+    if (!parsed.success) {
+      return toolError(
+        `Invalid entry context: ${formatZodError(parsed.error)}`,
+      );
+    }
+    const rows = await ctx.mcpStore.listInbox(ctx.userEmail, 1000);
+    const overlay = overlayInboxOnSnapshot(
+      snapshot,
+      parseStoredInboxOperations(rows),
+    );
+    return toolText({
+      snapshotExportedAt: snapshot.exportedAt,
+      generation: snapshot.generation,
+      ...getEntryContext(parsed.data, overlay, ctx.now()),
     });
   }
 

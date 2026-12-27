@@ -823,6 +823,13 @@ and multi-device synchronization according to the agreed sync design.
   immediately invalidates all associated OAuth codes and tokens. Each user is
   isolated to their own Google Drive `appDataFolder` and `user_email`-scoped
   inbox rows in D1.
+- For a short spoken or typed request, an assistant can call
+  `get_entry_context` once for active IDs and suggestions for multiple items.
+  This read includes queued purchases. It counts separate visits, so multiple
+  lines on one receipt cannot establish a recurring pattern. Explicit details
+  take precedence. Amounts, old notes and exact branches are never defaults.
+  A known IANA time zone enables the local expense-day boundary. An explicit
+  date wins. Only the existing write tools can queue an entry.
 - **Add-only temporary inbox (`mcp_inbox`):** MCP tools expose read queries
   (`list_projects`, `list_categories`, `query_expenses`, `spending_summary`,
   `list_pending_entries`) plus add-only writes (`add_expense`, `add_receipt`)

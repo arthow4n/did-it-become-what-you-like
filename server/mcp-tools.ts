@@ -55,6 +55,7 @@ import {
 import {
   ENTRY_CONTEXT_TOOL,
   EntryContextInput,
+  expenseDateHints,
   getEntryContext,
 } from "./mcp-entry-context.ts";
 import type { McpDriveState } from "./mcp-drive.ts";
@@ -499,6 +500,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
 ];
 
 export type McpToolContext = {
+  readonly clientTimeZone?: string;
   readonly userEmail: string;
   readonly getDriveState: () => Promise<McpDriveState>;
   readonly mcpStore: McpStore;
@@ -964,10 +966,15 @@ export async function executeMcpTool(
       generation: snapshot.generation,
       snapshotExportedAt: snapshot.exportedAt,
       projects,
+      ...expenseDateHints(
+        ctx.now(),
+        snapshot.settings.expenseDayBoundary,
+        ctx.clientTimeZone,
+      ),
       expenseDayBoundary: snapshot.settings.expenseDayBoundary,
       // Older clients may have cached the previous tool catalog.
       entryGuidance:
-        "For short requests, use get_entry_context if available, or query_expenses for a similar merchant or item. Use consistent categories, the sole active project and its default currency unless the user or matching purchases indicate otherwise. Never guess a price or copy old notes.",
+        "For short requests, use get_entry_context if available, or query_expenses for a similar merchant or item. Use defaultDate for an undated purchase, localDate for calendar references, the sole active project, its currency and consistent categories unless context overrides. An amount alone is OK for an explicit purchase. Leave unknown shop and description empty, use Uncategorized if needed. Never copy a price or old notes.",
     });
   }
 
@@ -1010,7 +1017,7 @@ export async function executeMcpTool(
     return toolText({
       snapshotExportedAt: snapshot.exportedAt,
       generation: snapshot.generation,
-      ...getEntryContext(parsed.data, overlay, ctx.now()),
+      ...getEntryContext(parsed.data, overlay, ctx.now(), ctx.clientTimeZone),
     });
   }
 

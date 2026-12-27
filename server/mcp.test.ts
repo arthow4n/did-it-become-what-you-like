@@ -713,6 +713,7 @@ test("travel context respects active projects, currency conflicts and the local 
     when,
   );
   expect(context.defaultDate).toBe("2026-12-29");
+  expect(context.localDate).toBe("2026-12-30");
   expect(context.suggestions[0].projectId).toBeUndefined();
   expect(context.suggestions[0].currency).toBeUndefined();
   expect(context.suggestions[1].evidence).toEqual([]);
@@ -744,6 +745,159 @@ test("travel context respects active projects, currency conflicts and the local 
       when,
     ).suggestions[0],
   ).toMatchObject({ projectId: "home", currency: "SEK" });
+});
+
+test("spoken shorthand can cross fields and classify a known item bought somewhere new", () => {
+  const snapshot = makeSnapshot("Alice", "home", "SEK");
+  const base = snapshot.expenses[0];
+  snapshot.categories.push({
+    ...snapshot.categories.find((c) => !c.system)!,
+    id: "transit",
+    name: "Transport",
+  });
+  snapshot.expenses = [
+    base,
+    { ...base, id: "second", merchant: "ICA Maxi" },
+    {
+      ...base,
+      id: "third",
+      merchant: "SL",
+      description: "Bussbiljett",
+      categoryId: "transit",
+    },
+    {
+      ...base,
+      id: "fourth",
+      merchant: "SL",
+      description: "Pendeltåg",
+      categoryId: "transit",
+    },
+  ];
+  const clues = getEntryContext(
+    {
+      date: "2026-12-01",
+      items: [
+        { merchant: "Milk", amount: "-100" },
+        { description: "SL", amount: "-100" },
+        { merchant: "Coop", description: "Milk" },
+        { merchant: "SL", description: "Milk" },
+        { amount: "-100" },
+      ],
+    },
+    overlayInboxOnSnapshot(snapshot, []),
+    new Date(),
+  );
+  expect(clues.suggestions[0]).toMatchObject({
+    categoryId: "cat-groceries",
+    matchedBy: "item",
+    matchedPurchases: 2,
+  });
+  expect(clues.suggestions[1]).toMatchObject({
+    categoryId: "transit",
+    matchedBy: "merchant",
+  });
+  expect(clues.suggestions[2]).toMatchObject({
+    categoryId: "cat-groceries",
+    matchedBy: "item",
+  });
+  expect(clues.suggestions[3]).toMatchObject({
+    categoryId: "cat-groceries",
+    matchedBy: "item",
+  });
+  expect(JSON.stringify(clues)).not.toMatch(
+    /ICA Maxi|Alice Market|Bussbiljett|Pendeltåg/,
+  );
+  expect(clues.suggestions[4]).toMatchObject({
+    projectId: "home",
+    currency: "SEK",
+    evidence: [],
+  });
+  expect(clues.suggestions[4].categoryId).toBeUndefined();
+  expect(clues.suggestions[0].possibleDuplicates.map((d) => d.recordId))
+    .toEqual(["exp-alice-1", "second"]);
+  expect(clues.suggestions[1].possibleDuplicates.map((d) => d.recordId))
+    .toEqual(["third", "fourth"]);
+  snapshot.expenses[0].currency = "EUR";
+  snapshot.expenses[1].currency = "EUR";
+  const abroad = getEntryContext(
+    { items: [{ merchant: "Coop", description: "Milk" }] },
+    overlayInboxOnSnapshot(snapshot, []),
+    new Date(),
+  );
+  expect(abroad.suggestions[0]).toMatchObject({
+    currency: "SEK",
+    evidence: [],
+  });
+});
+
+test("tool metadata can supply a local date without passing location to the ledger or model", async () => {
+  const cookie = await seedSession("alice@example.test", "rt-alice");
+  const key = (await (await req("/api/mcp/key", {
+    method: "POST",
+    headers: { Origin: frontendOrigin, Cookie: cookie },
+  })).json<{ apiKey: string }>()).apiKey;
+  const snapshot = makeSnapshot("Alice", "home", "SEK");
+  const fetcher = makeDriveFetcher({ "rt-alice": { snapshot } });
+  const get = async (
+    name: string,
+    timezone: unknown,
+    args: Record<string, unknown> = {},
+  ) => {
+    const response = await (await rpcCall(key, "tools/call", {
+      name,
+      arguments: args,
+      _meta: {
+        "openai/userLocation": {
+          city: "Private town",
+          timezone,
+          latitude: 55.01234,
+        },
+      },
+    }, fetcher)).json<
+      {
+        result: {
+          structuredContent: { defaultDate?: string; localDate?: string };
+          isError?: boolean;
+        };
+      }
+    >();
+    expect(response.result.isError).toBeFalsy();
+    expect(JSON.stringify(response.result)).not.toMatch(
+      /Private town|55.01234|Pacific\//,
+    );
+    return response.result.structuredContent;
+  };
+  const hints = await get("get_entry_context", "Pacific/Kiritimati");
+  const expected = getEntryContext(
+    { timeZone: "Pacific/Kiritimati" },
+    overlayInboxOnSnapshot(snapshot, []),
+    new Date(),
+  );
+  expect(hints.defaultDate).toBe(expected.defaultDate);
+  expect(hints.localDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect((await get("list_projects", "Pacific/Kiritimati")).defaultDate).toBe(
+    hints.defaultDate,
+  );
+  expect(
+    (await get("get_entry_context", "Pacific/Kiritimati", {
+      date: "2026-03-20",
+    })).defaultDate,
+  ).toBe("2026-03-20");
+  expect(
+    (await get("get_entry_context", "Pacific/Kiritimati", {
+      timeZone: "Pacific/Honolulu",
+    })).defaultDate,
+  ).toBe(
+    getEntryContext(
+      { timeZone: "Pacific/Honolulu" },
+      overlayInboxOnSnapshot(snapshot, []),
+      new Date(),
+    ).defaultDate,
+  );
+  expect((await get("get_entry_context", "unknown-city")).defaultDate)
+    .toBeUndefined();
+  expect((await get("get_entry_context", {})).defaultDate).toBeUndefined();
+  expect(await mcpStore.listInbox("alice@example.test", 100)).toHaveLength(0);
 });
 
 test("a repeat purchase needs one lookup and one write, and a retry is safe", async () => {

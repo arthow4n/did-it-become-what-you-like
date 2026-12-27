@@ -20,24 +20,40 @@ const EntryHint = z.object({
   currency: CurrencyCodeSchema.optional(),
 }).strict();
 
+const TimeZone = z.string().max(80).refine((value) => {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: value });
+    return value.trim().length > 0;
+  } catch {
+    return false;
+  }
+}, "Provide a known IANA time zone or omit timeZone.");
+
+// Apps SDK sends this optional hint on tools/call. Pick only the timezone,
+// never echo coordinates, use it for authorization, or persist the hint.
+export function clientTimeZone(meta: unknown): string | undefined {
+  if (!meta || typeof meta !== "object" || !("openai/userLocation" in meta)) {
+    return;
+  }
+  const location = meta["openai/userLocation"];
+  if (!location || typeof location !== "object" || !("timezone" in location)) {
+    return;
+  }
+  const parsed = TimeZone.safeParse(location.timezone);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export const EntryContextInput = z.object({
   items: z.array(EntryHint).min(1).max(30).optional(),
   projectId: StableIdSchema.optional(),
   date: CalendarDateSchema.optional(),
-  timeZone: z.string().max(80).refine((value) => {
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: value });
-      return value.trim().length > 0;
-    } catch {
-      return false;
-    }
-  }, "Provide a known IANA time zone or omit timeZone.").optional(),
+  timeZone: TimeZone.optional(),
 }).strict();
 
 export const ENTRY_CONTEXT_TOOL = {
   name: "get_entry_context",
   description:
-    "Start here for a new expense or receipt. One read returns active project/category IDs, local bookkeeping date if zone is known, and compact matching patterns from the owner's history including queued entries. Send the clues already supplied, in any language. No writes. No need to list projects/categories separately.",
+    "Start here for a new expense or receipt. One read returns active project/category IDs, defaultDate (bookkeeping day) and localDate (calendar day) when the client or you supply a zone, and compact matching patterns from the owner's history including queued entries. Send the clues already supplied, in any language. No writes. No need to list projects/categories separately.",
   inputSchema: {
     type: "object",
     properties: {
@@ -46,7 +62,7 @@ export const ENTRY_CONTEXT_TOOL = {
         minItems: 1,
         maxItems: 30,
         description:
-          "One hint per purchase or receipt line, in order. Separate merchant from item words when possible. Omit unknowns. Do not send the whole chat.",
+          "One hint per purchase or receipt line, in order. Separate merchant from item words when possible. A single clue can match either field. Omit unknowns. Do not send the whole chat.",
         items: {
           type: "object",
           properties: {
@@ -85,7 +101,7 @@ export const ENTRY_CONTEXT_TOOL = {
       timeZone: {
         type: "string",
         description:
-          "Known current IANA zone, e.g. Europe/Stockholm. Used for the app's local day boundary. Omit if unknown.",
+          "Known current IANA zone, e.g. Europe/Stockholm. Omit if unknown. Overrides the optional client hint.",
       },
     },
     additionalProperties: false,
@@ -100,7 +116,12 @@ export const ENTRY_CONTEXT_TOOL = {
 
 // Reconstruct the local wall clock before applying the same boundary as the
 // phone. The Worker clock and the snapshot's timestamp are both UTC.
-function localExpenseDate(now: Date, timeZone: string, boundary: string) {
+export function expenseDateHints(
+  now: Date,
+  boundary: string,
+  timeZone?: string,
+) {
+  if (!timeZone) return {};
   const values = new Intl.DateTimeFormat("en-GB", {
     timeZone,
     year: "numeric",
@@ -112,16 +133,17 @@ function localExpenseDate(now: Date, timeZone: string, boundary: string) {
   }).formatToParts(now);
   const component = (name: string) =>
     Number(values.find((part) => part.type === name)?.value);
-  return expenseDateForLocalNow(
-    new Date(
-      component("year"),
-      component("month") - 1,
-      component("day"),
-      component("hour"),
-      component("minute"),
-    ),
-    boundary,
+  const local = new Date(
+    component("year"),
+    component("month") - 1,
+    component("day"),
+    component("hour"),
+    component("minute"),
   );
+  return {
+    defaultDate: expenseDateForLocalNow(local, boundary),
+    localDate: expenseDateForLocalNow(local, "00:00"),
+  };
 }
 
 function normalize(text?: string) {
@@ -144,18 +166,60 @@ function purchaseKey(item: ExpenseListItem) {
   return item.receiptId ? "receipt:" + item.receiptId : "expense:" + item.id;
 }
 
-function evidenceFor(hint: z.infer<typeof EntryHint>, history: Match[]) {
+function matchingHistory(
+  hint: z.infer<typeof EntryHint>,
+  history: Match[],
+  projectCurrency: string | undefined,
+) {
   const merchant = normalize(hint.merchant);
   const description = normalize(hint.description);
   const byShop = merchant
     ? history.filter((row) => matches(row.merchant, merchant))
     : [];
-  const byItem = description
-    ? (merchant ? byShop : history).filter((row) =>
-      matches(row.description, description)
-    )
-    : [];
-  const rows = byItem.length ? byItem : byShop;
+  if (description && merchant) {
+    const exact = byShop.filter((row) => matches(row.description, description));
+    if (exact.length) return { rows: exact, matchedBy: "merchant and item" };
+    // A specific item can be more informative than a supermarket name.
+    // Don't transfer a different shop's project or currency across a trip.
+    if (projectCurrency) {
+      const byItem = history.filter((row) =>
+        matches(row.description, description) &&
+        row.item.currency === (hint.currency ?? projectCurrency)
+      );
+      if (
+        new Set(byItem.map((row) => purchaseKey(row.item))).size >= 2 &&
+        byItem.every((row) =>
+          row.item.categoryId === byItem[0].item.categoryId
+        ) &&
+        byShop.every((row) => row.item.currency === byItem[0].item.currency)
+      ) {
+        return { rows: byItem, matchedBy: "item" };
+      }
+    }
+  }
+  if (byShop.length) return { rows: byShop, matchedBy: "merchant" };
+  // A spoken name doesn't tell us which field held it on previous visits.
+  // Search the other field only if the expected one produced no match.
+  if (Boolean(merchant) !== Boolean(description)) {
+    const clue = merchant || description;
+    const items = history.filter((row) => matches(row.description, clue));
+    if (items.length) return { rows: items, matchedBy: "item" };
+    if (!merchant) {
+      const shops = history.filter((row) => matches(row.merchant, clue));
+      if (shops.length) return { rows: shops, matchedBy: "merchant" };
+    }
+  }
+  return { rows: [], matchedBy: undefined };
+}
+
+function evidenceFor(
+  hint: z.infer<typeof EntryHint>,
+  history: Match[],
+  projectCurrency: string | undefined,
+) {
+  const { rows, matchedBy } = matchingHistory(hint, history, projectCurrency);
+  const merchant = matchedBy === "merchant" ||
+    matchedBy === "merchant and item";
   const purchases = new Set<string>();
   const patterns = new Map<string, {
     projectId: string;
@@ -199,11 +263,7 @@ function evidenceFor(hint: z.infer<typeof EntryHint>, history: Match[]) {
   return {
     evidence,
     matchedPurchases: purchases.size,
-    matchedBy: byItem.length
-      ? (merchant ? "merchant and item" : "item")
-      : byShop.length
-      ? "merchant"
-      : undefined,
+    matchedBy,
   };
 }
 
@@ -211,6 +271,7 @@ export function getEntryContext(
   input: z.infer<typeof EntryContextInput>,
   overlay: McpOverlayResult,
   now: Date,
+  timeZoneHint?: string,
 ) {
   const { source } = overlay;
   const projects = overlay.projects.filter((p) =>
@@ -226,15 +287,17 @@ export function getEntryContext(
       description: description?.slice(0, 200),
     }));
   const expenseDayBoundary = source.settings.expenseDayBoundary;
-  const defaultDate = input.date ??
-    (input.timeZone
-      ? localExpenseDate(now, input.timeZone, expenseDayBoundary)
-      : undefined);
+  const dates = expenseDateHints(
+    now,
+    expenseDayBoundary,
+    input.timeZone ?? timeZoneHint,
+  );
+  const defaultDate = input.date ?? dates.defaultDate;
   const projectIds = new Set(projects.map((p) => p.id));
   const categoryIds = new Set(
     source.categories.filter((c) => !c.archived && !c.system).map((c) => c.id),
   );
-  const history = input.items
+  const history = input.items?.some((item) => item.description || item.merchant)
     ? expandExpenseRecords(source)
       .filter((item) =>
         projectIds.has(item.projectId) && categoryIds.has(item.categoryId) &&
@@ -251,6 +314,7 @@ export function getEntryContext(
     const { evidence, matchedBy, matchedPurchases } = evidenceFor(
       hint,
       history,
+      projects.length === 1 ? projects[0].defaultCurrency : undefined,
     );
     const consistent = (field: "projectId" | "categoryId" | "currency") =>
       matchedPurchases >= 2 &&
@@ -276,10 +340,14 @@ export function getEntryContext(
           !projectIds.has(row.projectId) || row.date !== defaultDate ||
           (projectId && row.projectId !== projectId) ||
           (currency && row.currency !== currency) ||
-          (receipt ? row.printedTotal : row.amount) !== hint.amount ||
-          (shop && !matches(normalize(row.merchant), shop)) ||
-          (!shop && item &&
-            (receipt || !matches(normalize(row.description), item)))
+          (receipt ? row.printedTotal : row.amount) !== hint.amount
+        ) continue;
+        // A single word can have been saved as either the item or the shop.
+        const clue = shop || item;
+        if (
+          clue && !matches(normalize(row.merchant), clue) &&
+          (receipt || (shop && item) ||
+            !matches(normalize(row.description), clue))
         ) continue;
         possibleDuplicates.push({
           recordId: row.id,
@@ -302,5 +370,12 @@ export function getEntryContext(
       possibleDuplicates,
     };
   });
-  return { defaultDate, expenseDayBoundary, projects, categories, suggestions };
+  return {
+    defaultDate,
+    localDate: dates.localDate,
+    expenseDayBoundary,
+    projects,
+    categories,
+    suggestions,
+  };
 }

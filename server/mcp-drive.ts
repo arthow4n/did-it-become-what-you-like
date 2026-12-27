@@ -80,6 +80,8 @@ export type McpDriveState =
   | { readonly status: "error"; readonly message: string };
 
 type DriveListResponse = {
+  readonly nextPageToken?: string;
+  readonly incompleteSearch?: boolean;
   readonly files?: readonly {
     readonly id?: unknown;
     readonly name?: unknown;
@@ -98,6 +100,7 @@ function escapeDriveQueryLiteral(value: string): string {
 export async function readMcpDriveState(
   accessToken: string,
   fetcher: typeof fetch = fetch,
+  retirementOnly = false,
 ): Promise<McpDriveState> {
   const query = `(name = '${
     escapeDriveQueryLiteral(MCP_SNAPSHOT_FILE_NAME)
@@ -108,7 +111,10 @@ export async function readMcpDriveState(
   listUrl.searchParams.set("spaces", "appDataFolder");
   listUrl.searchParams.set("q", query);
   listUrl.searchParams.set("pageSize", "10");
-  listUrl.searchParams.set("fields", "files(id,name,modifiedTime)");
+  listUrl.searchParams.set(
+    "fields",
+    "nextPageToken,incompleteSearch,files(id,name,modifiedTime)",
+  );
 
   const listResponse = await fetcher(listUrl.toString(), {
     method: "GET",
@@ -139,7 +145,10 @@ export async function readMcpDriveState(
   const listData = await listResponse.json<DriveListResponse>().catch(() =>
     null
   );
-  if (!listData || !Array.isArray(listData.files)) {
+  if (
+    !listData || !Array.isArray(listData.files) || listData.nextPageToken ||
+    listData.incompleteSearch
+  ) {
     return {
       status: "error",
       message: "Google Drive returned an unexpected file list response.",
@@ -152,6 +161,9 @@ export async function readMcpDriveState(
   if (hasRetirement) {
     return { status: "retired" };
   }
+
+  // Inbox operations need live authorization but no snapshot download.
+  if (retirementOnly) return { status: "missing" };
 
   const snapshotFiles = listData.files.filter((file) =>
     file.name === MCP_SNAPSHOT_FILE_NAME && typeof file.id === "string"

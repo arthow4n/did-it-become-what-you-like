@@ -1,3 +1,4 @@
+import { DEFAULT_SCOPE, parseScope, SUPPORTED_SCOPES } from "./mcp-scopes.ts";
 import {
   type EncryptedData,
   hashSessionToken,
@@ -29,14 +30,20 @@ export type AuthenticatedMcpPrincipal = {
 
 const CSRF_COOKIE = "__Host-mcp_oauth_csrf";
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
-const PKCE_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43,128}$/;
+const PKCE_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_CIMD_BYTES = 16 * 1024;
-const SUPPORTED_SCOPES = ["bookkeeping:read", "bookkeeping:write"] as const;
-const DEFAULT_SCOPE = SUPPORTED_SCOPES.join(" ");
+
+function invalidScope(headers: Headers) {
+  return jsonError(400, "invalid_scope", "Invalid bookkeeping scope", headers);
+}
+
+function repeated(params: URLSearchParams) {
+  return new Set(params.keys()).size !== params.size;
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -103,7 +110,7 @@ export function unauthorizedMcpResponse(
 function isValidRedirectUri(value: string): boolean {
   try {
     const url = new URL(value);
-    if (url.username || url.password || url.hash) return false;
+    if (url.username || url.password || value.includes("#")) return false;
     if (url.protocol === "https:") return true;
     if (
       url.protocol === "http:" &&
@@ -125,7 +132,7 @@ function isSafeCimdUrl(value: string): URL | undefined {
     return undefined;
   }
   if (url.protocol !== "https:") return undefined;
-  if (url.username || url.password || url.hash) return undefined;
+  if (url.username || url.password || value.includes("#")) return undefined;
   if (url.port && url.port !== "443") return undefined;
   const host = url.hostname.toLowerCase();
   if (
@@ -187,12 +194,17 @@ async function resolveOAuthClient(
   ) {
     return null;
   }
+  const scope = parseScope(
+    record.scope === undefined ? DEFAULT_SCOPE : record.scope,
+  );
+  if (!scope) return null;
   const clientName = typeof record.client_name === "string" &&
       record.client_name.trim()
     ? record.client_name.trim().slice(0, 120)
     : cimdUrl.hostname;
   return {
     clientId,
+    scope,
     clientName,
     redirectUris: record.redirect_uris as string[],
     tokenEndpointAuthMethod:
@@ -214,7 +226,9 @@ function normalizeResource(
     const origin = new URL(serverOrigin).origin;
     const candidate = new URL(resource);
     if (
-      candidate.origin === origin &&
+      candidate.origin === origin && !candidate.username &&
+      !candidate.password &&
+      !resource.includes("#") && !resource.includes("?") &&
       (candidate.pathname === "/mcp" ||
         candidate.pathname === "/mcp/" ||
         candidate.pathname === "/" ||
@@ -228,11 +242,8 @@ function normalizeResource(
   }
 }
 
-function sanitizeScope(raw: string | null | undefined): string {
-  if (!raw || !raw.trim()) return DEFAULT_SCOPE;
-  const allowed = new Set<string>(SUPPORTED_SCOPES);
-  const picked = raw.trim().split(/\s+/).filter((s) => allowed.has(s));
-  return picked.length > 0 ? [...new Set(picked)].join(" ") : DEFAULT_SCOPE;
+function validTarget(resource: string | null, origin: string) {
+  return resource === null || resource === new URL(origin).origin + "/mcp";
 }
 
 async function readBoundedText(
@@ -268,13 +279,15 @@ async function parseTokenParams(
         return null;
       }
       for (const [key, value] of Object.entries(parsed)) {
-        if (typeof value === "string") params[key] = value;
+        if (typeof value !== "string") return null;
+        params[key] = value;
       }
     } catch {
       return null;
     }
   } else {
     const form = new URLSearchParams(body);
+    if (repeated(form)) return null;
     for (const [key, value] of form.entries()) {
       params[key] = value;
     }
@@ -295,7 +308,7 @@ async function parseTokenParams(
   return params;
 }
 
-function renderAuthorizePage(input: {
+type Consent = {
   readonly clientName: string;
   readonly redirectUri: string;
   readonly clientId: string;
@@ -306,7 +319,29 @@ function renderAuthorizePage(input: {
   readonly resource: string;
   readonly csrf: string;
   readonly error?: string;
-}): Response {
+};
+
+function consentCookie(input: Consent) {
+  return oauthChallenge(JSON.stringify([
+    input.csrf,
+    input.clientId,
+    input.redirectUri,
+    input.state,
+    input.codeChallenge,
+    input.codeChallengeMethod,
+    input.scope,
+    input.resource,
+  ]));
+}
+
+async function renderAuthorizePage(input: Consent): Promise<Response> {
+  const permissions = [
+    input.scope.includes("bookkeeping:read") &&
+    "Read all synced and pending bookkeeping data, including receipts, barcodes and products.",
+    input.scope.includes("bookkeeping:write") &&
+    "Queue expenses, receipts, barcode and product changes (including deletions), and cancel pending entries from any connected assistant.",
+  ].filter(Boolean).join(" ");
+  const destination = escapeHtml(new URL(input.redirectUri).origin);
   const hidden = (name: string, value: string) =>
     `<input type="hidden" name="${escapeHtml(name)}" value="${
       escapeHtml(value)
@@ -431,7 +466,8 @@ function renderAuthorizePage(input: {
     <p>Paste your personal MCP API key from the app under <strong>Settings &rarr; AI assistant (MCP)</strong>.</p>
     <div class="meta">
       <div><strong>Client:</strong> ${escapeHtml(input.clientName)}</div>
-      <div><strong>Permissions:</strong> Read spending and queue new expenses or receipts</div>
+      <div><strong>Redirect:</strong> ${destination}</div>
+      <div><strong>Permissions:</strong> ${permissions}</div>
     </div>
     ${errorHtml}
     <form method="POST" action="/oauth/authorize">
@@ -470,7 +506,8 @@ function renderAuthorizePage(input: {
     "Content-Security-Policy":
       "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
   });
-  headers.append("Set-Cookie", setCsrfCookie(input.csrf, 600));
+  const cookie = await consentCookie(input);
+  headers.append("Set-Cookie", setCsrfCookie(cookie, 600));
   return new Response(html, {
     status: input.error ? 400 : 200,
     headers,
@@ -593,6 +630,17 @@ export async function handleMcpOAuthRequest(
         return jsonError(400, "invalid_request", "Invalid JSON body", headers);
       }
 
+      const scope = parseScope(
+        payload.scope === undefined ? DEFAULT_SCOPE : payload.scope,
+      );
+      if (!scope) {
+        return jsonError(
+          400,
+          "invalid_client_metadata",
+          "Unsupported registration scope",
+          headers,
+        );
+      }
       const redirectUris = payload.redirect_uris;
       if (
         !Array.isArray(redirectUris) ||
@@ -619,6 +667,7 @@ export async function handleMcpOAuthRequest(
       const clientId = `mcp_client_${randomToken()}`;
       const createdAt = Date.now();
       await mcpStore.saveClient({
+        scope,
         clientId,
         clientName,
         redirectUris: redirectUris as string[],
@@ -628,6 +677,7 @@ export async function handleMcpOAuthRequest(
 
       return Response.json(
         {
+          scope,
           client_id: clientId,
           client_name: clientName,
           redirect_uris: redirectUris,
@@ -649,7 +699,9 @@ export async function handleMcpOAuthRequest(
         const codeChallenge = url.searchParams.get("code_challenge") ?? "";
         const codeChallengeMethod =
           url.searchParams.get("code_challenge_method") ?? "";
-        const scope = sanitizeScope(url.searchParams.get("scope"));
+        if (repeated(url.searchParams)) {
+          return jsonError(400, "invalid_request", "Repeated field", headers);
+        }
         const normalizedResource = normalizeResource(
           url.searchParams.get("resource"),
           origin,
@@ -687,6 +739,11 @@ export async function handleMcpOAuthRequest(
           );
         }
 
+        const scope = parseScope(
+          url.searchParams.get("scope") ?? client.scope,
+          client.scope,
+        );
+        if (!scope) return invalidScope(headers);
         const csrf = randomToken();
         return renderAuthorizePage({
           clientName: client.clientName,
@@ -714,7 +771,9 @@ export async function handleMcpOAuthRequest(
         const form = new URLSearchParams(rawBody);
         const csrfCookie = parseCookie(req, CSRF_COOKIE);
         const csrfField = form.get("csrf") ?? "";
-        if (!csrfCookie || !csrfField || csrfCookie !== csrfField) {
+        if (
+          !csrfCookie || !TOKEN_PATTERN.test(csrfField) || repeated(form)
+        ) {
           return jsonError(
             400,
             "invalid_request",
@@ -728,7 +787,8 @@ export async function handleMcpOAuthRequest(
         const state = form.get("state") ?? "";
         const codeChallenge = form.get("code_challenge") ?? "";
         const codeChallengeMethod = form.get("code_challenge_method") ?? "";
-        const scope = sanitizeScope(form.get("scope"));
+        const scope = parseScope(form.get("scope"));
+        if (!scope) return invalidScope(headers);
         const normalizedResource = normalizeResource(
           form.get("resource"),
           origin,
@@ -759,6 +819,30 @@ export async function handleMcpOAuthRequest(
           );
         }
 
+        const consent = {
+          clientName: client.clientName,
+          redirectUri,
+          clientId,
+          state,
+          codeChallenge,
+          codeChallengeMethod,
+          scope,
+          resource: normalizedResource.value ?? "",
+          csrf: csrfField,
+        };
+        if (
+          !parseScope(scope, client.scope) ||
+          csrfCookie !== await consentCookie(consent) ||
+          (decision !== "approve" && decision !== "deny")
+        ) {
+          return jsonError(
+            400,
+            "invalid_request",
+            "Restart authorization from your AI app.",
+            headers,
+          );
+        }
+
         if (decision === "deny") {
           return redirectWithParams(
             redirectUri,
@@ -778,15 +862,7 @@ export async function handleMcpOAuthRequest(
           : null;
         if (!keyRecord || !allowEmail(keyRecord.userEmail, allowlist)) {
           return renderAuthorizePage({
-            clientName: client.clientName,
-            redirectUri,
-            clientId,
-            state,
-            codeChallenge,
-            codeChallengeMethod,
-            scope,
-            resource: normalizedResource.value ?? "",
-            csrf: csrfCookie,
+            ...consent,
             error:
               "Invalid or revoked MCP API key. Generate a fresh key in the app and try again.",
           });
@@ -840,11 +916,11 @@ export async function handleMcpOAuthRequest(
         const redirectUri = params.redirect_uri ?? "";
         const verifier = params.code_verifier ?? "";
         const clientId = params.client_id ?? "";
-        if (!code || !redirectUri || !verifier) {
+        if (!code || !redirectUri || !verifier || !clientId) {
           return jsonError(
             400,
             "invalid_request",
-            "code, redirect_uri, and code_verifier are required",
+            "client_id, code, redirect_uri, and code_verifier are required",
             headers,
           );
         }
@@ -861,7 +937,9 @@ export async function handleMcpOAuthRequest(
           );
         }
         if (
-          (clientId && stored.clientId !== clientId) ||
+          stored.clientId !== clientId ||
+          !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) ||
+          !validTarget(stored.resource, origin) ||
           stored.redirectUri !== redirectUri ||
           await oauthChallenge(verifier) !== stored.codeChallenge
         ) {
@@ -872,10 +950,13 @@ export async function handleMcpOAuthRequest(
             headers,
           );
         }
-        if (params.resource) {
+        const grant = parseScope(stored.scope);
+        const scope = grant && parseScope(params.scope ?? grant, grant);
+        if (!scope) return invalidScope(headers);
+        if (params.resource !== undefined) {
           const normalized = normalizeResource(params.resource, origin);
           if (
-            !normalized.ok ||
+            !params.resource || !normalized.ok ||
             (stored.resource !== null && stored.resource !== normalized.value)
           ) {
             return jsonError(
@@ -907,7 +988,7 @@ export async function handleMcpOAuthRequest(
             familyId,
             clientId: stored.clientId,
             keyId: stored.keyId,
-            scope: stored.scope,
+            scope,
             resource: stored.resource,
             expiresAt: now + ACCESS_TOKEN_TTL_MS,
           },
@@ -917,7 +998,7 @@ export async function handleMcpOAuthRequest(
             familyId,
             clientId: stored.clientId,
             keyId: stored.keyId,
-            scope: stored.scope,
+            scope,
             resource: stored.resource,
             expiresAt: now + REFRESH_TOKEN_TTL_MS,
           },
@@ -928,7 +1009,7 @@ export async function handleMcpOAuthRequest(
             token_type: "Bearer",
             expires_in: Math.floor(ACCESS_TOKEN_TTL_MS / 1000),
             refresh_token: refreshToken,
-            scope: stored.scope,
+            scope,
           },
           { headers },
         );
@@ -950,8 +1031,11 @@ export async function handleMcpOAuthRequest(
           refreshHash,
           now,
         );
+        if (!existing) {
+          await mcpStore.revokeReplayedRefresh(refreshHash, clientId, now);
+        }
         if (
-          !existing ||
+          !existing || !validTarget(existing.resource, origin) ||
           (clientId && existing.clientId !== clientId) ||
           !allowEmail(existing.userEmail, allowlist)
         ) {
@@ -963,6 +1047,15 @@ export async function handleMcpOAuthRequest(
           );
         }
 
+        if (
+          params.resource !== undefined &&
+          (!params.resource || !normalizeResource(params.resource, origin).ok)
+        ) {
+          return jsonError(400, "invalid_target", "Invalid resource", headers);
+        }
+        const grant = parseScope(existing.scope);
+        const scope = grant && parseScope(params.scope ?? grant, grant);
+        if (!scope) return invalidScope(headers);
         const nextAccessToken = randomToken();
         const nextRefreshToken = randomToken();
         const rotated = await mcpStore.rotateRefreshToken(
@@ -973,7 +1066,7 @@ export async function handleMcpOAuthRequest(
             familyId: existing.familyId,
             clientId: existing.clientId,
             keyId: existing.keyId,
-            scope: existing.scope,
+            scope,
             resource: existing.resource,
             expiresAt: now + ACCESS_TOKEN_TTL_MS,
           },
@@ -990,6 +1083,7 @@ export async function handleMcpOAuthRequest(
           now,
         );
         if (!rotated) {
+          await mcpStore.revokeReplayedRefresh(refreshHash, clientId, now);
           return jsonError(
             400,
             "invalid_grant",
@@ -1003,7 +1097,7 @@ export async function handleMcpOAuthRequest(
             token_type: "Bearer",
             expires_in: Math.floor(ACCESS_TOKEN_TTL_MS / 1000),
             refresh_token: nextRefreshToken,
-            scope: existing.scope,
+            scope,
           },
           { headers },
         );
@@ -1023,7 +1117,10 @@ export async function handleMcpOAuthRequest(
       }
       const params = await parseTokenParams(req);
       if (params?.token) {
-        await mcpStore.revokeTokenByHash(await hashSessionToken(params.token));
+        await mcpStore.revokeTokenByHash(
+          await hashSessionToken(params.token),
+          params.client_id,
+        );
       }
       return new Response(null, { status: 200, headers });
     }
@@ -1065,7 +1162,11 @@ export async function authenticateMcpBearer(
     Date.now(),
   );
   if (oauthToken) {
-    if (!allowEmail(oauthToken.userEmail, allowlist)) return null;
+    const scope = parseScope(oauthToken.scope);
+    if (
+      !scope || !validTarget(oauthToken.resource, env.SERVER_ORIGIN) ||
+      !allowEmail(oauthToken.userEmail, allowlist)
+    ) return null;
     return {
       userEmail: oauthToken.userEmail,
       keyId: oauthToken.keyId,
@@ -1073,7 +1174,7 @@ export async function authenticateMcpBearer(
         ciphertext: oauthToken.ciphertext,
         iv: oauthToken.iv,
       },
-      scope: oauthToken.scope,
+      scope,
       lastUsedAt: oauthToken.lastUsedAt,
     };
   }

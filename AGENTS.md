@@ -21,6 +21,21 @@ materially affects the outcome. Keep questions short and prioritize them.
   and `npm run test:e2e -- ai-inbox`. Use isolated synthetic data. Never test
   writes against the owner's ledger, Drive or connected MCP account.
 
+### MCP authorization
+
+- Preserve shared history and the shared pending inbox across assistants of
+  one owner. Different verified accounts must stay isolated. A direct key
+  and an unrestricted OAuth request keep full access.
+- Keep literal tool names in the registry. Declare every tool in
+  `server/mcp-permissions.ts`, check its discovery hints and add a successful
+  workflow fixture. Never infer authorization from a hint. Check direct calls
+  with both restricted grants and ensure denial happens before data access.
+  Keep write-only acknowledgements free of prior records and detailed errors.
+- Use `server/mcp-scopes.ts` for strict validation. Never apply the default
+  to malformed input or persisted grants. Keep the matrix in `SPEC.md` and
+  lifecycle notes in `DEPLOYMENT.md` current. Run `npm test -- server` using
+  synthetic Miniflare data and mocked Drive.
+
 ## Git Workflow
 
 - Automatically commit and push completed repository changes unless the repo

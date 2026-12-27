@@ -15,6 +15,7 @@ export type McpApiKeyRow = McpApiKeyMetadata & EncryptedData & {
 export type McpOAuthClientRow = {
   readonly clientId: string;
   readonly clientName: string;
+  readonly scope: string;
   readonly redirectUris: readonly string[];
   readonly tokenEndpointAuthMethod: string;
   readonly createdAt: number;
@@ -90,6 +91,7 @@ type RawKeyRow = {
 type RawClientRow = {
   client_id: string;
   client_name: string;
+  scope: string;
   redirect_uris: string;
   token_endpoint_auth_method: string;
   created_at: number;
@@ -280,11 +282,12 @@ export class McpStore {
   async saveClient(client: McpOAuthClientRow): Promise<void> {
     await this.db.prepare(
       `INSERT INTO mcp_oauth_clients
-       (client_id, client_name, redirect_uris, token_endpoint_auth_method, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
+       (client_id, client_name, scope, redirect_uris, token_endpoint_auth_method, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     ).bind(
       client.clientId,
       client.clientName,
+      client.scope,
       JSON.stringify(client.redirectUris),
       client.tokenEndpointAuthMethod,
       client.createdAt,
@@ -293,7 +296,7 @@ export class McpStore {
 
   async getClient(clientId: string): Promise<McpOAuthClientRow | null> {
     const row = await this.db.prepare(
-      `SELECT client_id, client_name, redirect_uris, token_endpoint_auth_method, created_at
+      `SELECT client_id, client_name, scope, redirect_uris, token_endpoint_auth_method, created_at
        FROM mcp_oauth_clients
        WHERE client_id = ?`,
     ).bind(clientId).first<RawClientRow>();
@@ -309,6 +312,7 @@ export class McpStore {
       return {
         clientId: row.client_id,
         clientName: row.client_name,
+        scope: row.scope,
         redirectUris: parsed,
         tokenEndpointAuthMethod: row.token_endpoint_auth_method,
         createdAt: row.created_at,
@@ -455,9 +459,9 @@ export class McpStore {
   ): Promise<boolean> {
     // D1 batch is transactional: only one concurrent refresh can consume refreshHash
     // and only if the parent key still exists.
-    const [deleted] = await this.db.batch([
+    const [consumed] = await this.db.batch([
       this.db.prepare(
-        `DELETE FROM mcp_oauth_tokens
+        `UPDATE mcp_oauth_tokens SET token_type = 'used'
          WHERE token_hash = ? AND token_type = 'refresh' AND expires_at > ?
            AND EXISTS (SELECT 1 FROM mcp_api_keys WHERE key_id = ?)`,
       ).bind(refreshHash, now, nextAccess.keyId),
@@ -493,16 +497,31 @@ export class McpStore {
         nextAccess.tokenHash,
       ),
     ]);
-    return deleted.meta.changes === 1;
+    return consumed.meta.changes === 1;
   }
 
-  async revokeTokenByHash(tokenHash: string): Promise<void> {
+  // Retain spent refresh hashes until expiry so a replay (including a
+  // concurrent rotation loser) can invalidate its own family only.
+  async revokeReplayedRefresh(
+    hash: string,
+    clientId: string,
+    now: number,
+  ): Promise<void> {
+    await this.db.prepare(
+      `DELETE FROM mcp_oauth_tokens WHERE family_id IN (
+         SELECT family_id FROM mcp_oauth_tokens WHERE token_hash = ?
+         AND token_type = 'used' AND expires_at > ? AND (? = '' OR client_id = ?)
+       )`,
+    ).bind(hash, now, clientId, clientId).run();
+  }
+
+  async revokeTokenByHash(tokenHash: string, clientId = ""): Promise<void> {
     await this.db.prepare(
       `DELETE FROM mcp_oauth_tokens
        WHERE family_id IN (
-         SELECT family_id FROM mcp_oauth_tokens WHERE token_hash = ?
+         SELECT family_id FROM mcp_oauth_tokens WHERE token_hash = ? AND (? = '' OR client_id = ?)
        )`,
-    ).bind(tokenHash).run();
+    ).bind(tokenHash, clientId, clientId).run();
   }
 
   async removeExpired(now: number): Promise<void> {

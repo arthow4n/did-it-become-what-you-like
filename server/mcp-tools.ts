@@ -100,7 +100,7 @@ function barcodesInputDescription(description: string) {
   };
 }
 
-export const MCP_TOOLS: readonly McpToolDefinition[] = [
+export const MCP_TOOLS = [
   {
     name: "list_projects",
     description:
@@ -506,7 +506,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
     },
   },
   ...MCP_BARCODE_TOOLS,
-];
+] as const satisfies readonly McpToolDefinition[];
 
 export type McpToolContext = {
   readonly clientTimeZone?: string;
@@ -904,6 +904,14 @@ export async function executeMcpTool(
   ctx: McpToolContext,
 ): Promise<McpToolCallResult> {
   const args = rawArgs === undefined ? {} : rawArgs;
+
+  if (name === "list_pending_entries" || name === "cancel_pending_entry") {
+    const drive = await ctx.getDriveState();
+    if (drive.status === "error") return toolError(drive.message);
+    if (drive.status === "retired") {
+      return toolError("This dataset has been retired by Delete Everywhere.");
+    }
+  }
 
   if (name === "list_pending_entries") {
     const parsed = ListPendingInputSchema.safeParse(args);

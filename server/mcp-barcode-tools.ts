@@ -257,7 +257,7 @@ export const OBSERVATION_JSON_PROPERTIES = {
   capturedAt: { type: "string" },
 };
 
-export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
+export const MCP_BARCODE_TOOLS = [
   {
     name: "add_barcode_observations",
     description:
@@ -1100,9 +1100,11 @@ export const MCP_BARCODE_TOOLS: readonly BarcodeToolDefinition[] = [
       openWorldHint: false,
     },
   },
-];
+] as const satisfies readonly BarcodeToolDefinition[];
 
-const BARCODE_TOOL_NAMES = new Set(MCP_BARCODE_TOOLS.map((tool) => tool.name));
+const BARCODE_TOOL_NAMES = new Set<string>(
+  MCP_BARCODE_TOOLS.map((tool) => tool.name),
+);
 
 export function isBarcodeMcpTool(name: string): boolean {
   return BARCODE_TOOL_NAMES.has(name);

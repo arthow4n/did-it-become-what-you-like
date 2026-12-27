@@ -224,7 +224,9 @@ export function QuickCategoryDialog({
           variant="quiet"
           isDisabled={isDisabled}
           className="ds-receipt-line-category-trigger"
-          aria-label={`Category: ${currentCategory}. Tap to change category.`}
+          aria-label={`Category: ${currentCategory}. Change category${
+            line.description ? ` for ${line.description}` : ""
+          }`}
         >
           <Inline gap={1}>
             <span>{currentCategory}</span>

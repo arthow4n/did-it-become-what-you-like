@@ -30,7 +30,7 @@ export async function queueChatReceipt(page: Page) {
       merchant: "ICA Nära",
       time: "09:48",
       printedTotal: "192,00",
-      labels: ["Bröd", "蛋糕", "Kaffe", "Te", "Mjölk", "Ägg"],
+      labels: ["Bröd", "蛋糕", "Kaffe", "Latte", "Mjölk", "Ägg"],
     };
     const context = await executeMcpTool(
       "get_entry_context",

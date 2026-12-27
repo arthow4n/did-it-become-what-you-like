@@ -49,6 +49,7 @@ export {
   type ReceiptSourcePickerProps,
 } from "./receipt-source-picker.tsx";
 export {
+  ReceiptBarcodeSummary,
   ReceiptMetadata,
   type ReceiptMetadataProps,
   type ReceiptMetadataViewModel,

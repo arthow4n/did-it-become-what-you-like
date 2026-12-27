@@ -115,11 +115,14 @@ test("receipt rows ignore sibling quantity and persistence updates but observe c
       }
       actor.send({ type: "receipt.review.submit", confirmMismatch: true });
       await waitForActorState(actor, "saving");
-      if (
-        !(mounted.getAllByRole("button", {
-          name: /Category:.*Tap to change/,
-        }) as HTMLButtonElement[]).every((button) => button.disabled)
-      ) throw new Error("Saving did not disable category controls");
+      for (const product of ["Milk", "Bread"]) {
+        const category = mounted.getByRole("button", {
+          name: new RegExp(`Category:.*${product}`),
+        }) as HTMLButtonElement;
+        if (!category.disabled) {
+          throw new Error(`Saving did not disable the category for ${product}`);
+        }
+      }
       mounted.unmount();
     } finally {
       actor.stop();

@@ -168,13 +168,33 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
     "Bröd",
     "蛋糕",
     "Kaffe",
-    "Te",
+    "Latte",
     "Mjölk",
     "Ägg",
   ]);
   const firstItem = lines.first();
   const dialog = page.getByRole("dialog");
-  await expect(page.getByText("Te", { exact: true })).toBeInViewport();
+  await expect(page.getByText("Latte", { exact: true })).toBeInViewport();
+  await expect(page.getByText("Totals match", { exact: true })).toBeVisible();
+  await button("5 uncategorized").tap();
+  await expect(lines).toHaveCount(5);
+  await expect(page.getByText("Kaffe", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("SEK -192", { exact: true })).toBeVisible();
+  const latte = lines.filter({ hasText: "Latte" });
+  await latte.getByRole("button", { name: /Category/ }).tap();
+  await dialog.getByRole("button", { name: "Coffee 咖啡" }).tap();
+  await expect(lines).toHaveCount(4);
+  await expect(
+    lines.filter({ hasText: "Mjölk" }).getByRole("button", {
+      name: /Category/,
+    }),
+  ).toBeFocused();
+  await expect(button("4 uncategorized")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button("All lines").tap();
+  await expect(latte).toContainText("Coffee 咖啡");
   const category = firstItem.getByRole("button", { name: /Category/ });
   expect((await category.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await firstItem.getByRole("button", { name: /Edit/ }).tap();
@@ -189,6 +209,8 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
   await expect(rows).toContainText("SEK -185.50");
   await expect(rows).toContainText("Printed SEK -192");
   await rows.getByText("ICA Nära", { exact: true }).tap();
+  await button("Adjustments").tap();
+  await expect(button("Add adjustment")).toBeInViewport({ ratio: 1 });
   await button("Add adjustment").tap();
   await dialog.getByRole("textbox", { name: /Description/ }).fill("Rabatt");
   await dialog.getByRole("textbox", { name: /Adjustment amount/ }).fill("4,50");
@@ -196,6 +218,8 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
     .toBeChecked();
   await button("Add line").tap();
   await expect(page.getByText("Rabatt", { exact: true })).toBeVisible();
+  await expect(lines).toHaveCount(1);
+  await expect(page.getByText("SEK -181", { exact: true })).toBeVisible();
   await button("Back to AI inbox").tap();
   await expect(rows).toContainText("SEK -181");
   await expect(rows).toContainText("6 items · 1 adjustment");
@@ -217,6 +241,13 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
   }]);
   expect(projection.receiptPurchaseLines).toHaveLength(6);
   expect(projection.receiptPurchaseLines).toContainEqual(
+    expect.objectContaining({
+      description: "Latte",
+      categoryId: "cat-coffee",
+      lineTotal: "-32",
+    }),
+  );
+  expect(projection.receiptPurchaseLines).toContainEqual(
     expect.objectContaining({ description: "Bröd", lineTotal: "-25.5" }),
   );
   expect(projection.receiptPurchaseLines).toContainEqual(
@@ -232,7 +263,7 @@ test("the chat receipt, inbox and ledger agree after changing an item and adding
     "Bröd",
     "蛋糕",
     "Kaffe",
-    "Te",
+    "Latte",
     "Mjölk",
     "Ägg",
     "Rabatt",

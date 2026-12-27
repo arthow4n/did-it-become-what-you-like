@@ -1,12 +1,20 @@
 import { shallowEqual, useActorRef, useSelector } from "@xstate/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Plus, RotateCcw, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  CircleCheck,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 import {
   type BarcodeObservation,
   type BarcodeObservationDraft,
   moneySubtract,
   moneySum,
   receiptLineAmount,
+  UNCATEGORIZED_CATEGORY_ID,
 } from "../../domain/index.ts";
 import { createSavedReceiptMachine } from "../../actors/saved-receipt.ts";
 import { BarcodeField } from "../barcode/barcode-field.tsx";
@@ -23,9 +31,10 @@ import {
   IconButton,
   Inline,
   InlineNotice,
+  MoneyText,
   PageHeader,
+  ReceiptBarcodeSummary,
   ReceiptLineCard,
-  ReceiptMetadata,
   ReceiptReconciliation,
   Stack,
   StatusPanel,
@@ -59,6 +68,8 @@ function toObservationDrafts(
   }));
 }
 
+type LineFilter = "all" | "uncategorized" | "adjustments";
+
 export function ReceiptDetailScreen({
   service,
   receiptId,
@@ -80,9 +91,13 @@ export function ReceiptDetailScreen({
   const send = actor.send;
   const handledDiscardRequest = useRef(discardRequest ?? 0);
   const completedOutput = useRef<SavedReceiptActorOutput | null>(null);
+  const [filter, setFilter] = useState<LineFilter>("all");
   const focusedLineRef = useRef<string | undefined>(undefined);
   const pendingAddedLineIds = useRef<Set<string> | null>(null);
-  const quickCategoryIdRef = useRef<string | null>(null);
+  const pendingQuickCategory = useRef<{ resumeIndex: number | null } | null>(
+    null,
+  );
+  const showAllRef = useRef<HTMLButtonElement>(null);
   const quickMetadataUpdatingRef = useRef(false);
   const [quickBarcodesDraft, setQuickBarcodesDraft] = useState<
     BarcodeObservationDraft[] | null
@@ -98,15 +113,31 @@ export function ReceiptDetailScreen({
 
   useEffect(() => {
     if (view.ready) {
-      quickCategoryIdRef.current = null;
+      const resumeIndex = pendingQuickCategory.current?.resumeIndex;
+      pendingQuickCategory.current = null;
       quickMetadataUpdatingRef.current = false;
+      // In the uncategorized list a successful choice removes its own trigger.
+      // Continue down the list, or return to all lines when the work is done.
+      if (resumeIndex != null) {
+        const remaining = document.querySelectorAll<HTMLButtonElement>(
+          "[data-receipt-line-id] .ds-receipt-line-category-trigger",
+        );
+        const next = remaining[Math.min(resumeIndex, remaining.length - 1)] ??
+          showAllRef.current;
+        next?.focus({ preventScroll: true });
+        next?.scrollIntoView?.({ block: "nearest" });
+      }
     }
   }, [view.ready]);
 
   const handleQuickCategorySelect = useCallback(
-    (line: ReceiptPurchaseLine | ReceiptAdjustment, categoryId: string) => {
+    (
+      line: ReceiptPurchaseLine | ReceiptAdjustment,
+      categoryId: string,
+      resumeIndex: number | null,
+    ) => {
       if (categoryId === line.categoryId) return;
-      quickCategoryIdRef.current = line.id;
+      pendingQuickCategory.current = { resumeIndex };
       send({ type: "receipt.detail.edit-line", lineId: line.id });
       send({
         type: "receipt.detail.change-line",
@@ -349,6 +380,18 @@ export function ReceiptDetailScreen({
   }
 
   const { receipt, purchaseLines, adjustments } = aggregate;
+  // Filtering helps review the receipt. The ledger, links, validation and
+  // deletion confirmations always refer to the full aggregate.
+  const unassigned = (line: ReceiptPurchaseLine | ReceiptAdjustment) =>
+    line.categoryId === UNCATEGORIZED_CATEGORY_ID;
+  const missing = [...purchaseLines, ...adjustments].filter(unassigned).length;
+  const showFilters = purchaseLines.length + adjustments.length > 5 ||
+    filter !== "all";
+  const missingOnly = filter === "uncategorized";
+  const items = missingOnly ? purchaseLines.filter(unassigned) : purchaseLines;
+  const visibleAdjustments = missingOnly
+    ? adjustments.filter(unassigned)
+    : adjustments;
   const selectedTotal = moneySum([
     ...purchaseLines.map(receiptLineAmount),
     ...adjustments.map(receiptLineAmount),
@@ -380,13 +423,90 @@ export function ReceiptDetailScreen({
     }),
   );
 
+  const renderLine = (line: ReceiptPurchaseLine | ReceiptAdjustment) => (
+    <div
+      key={line.id}
+      tabIndex={-1}
+      data-receipt-line-id={line.id}
+      className="local-ui-receipt-detail__line"
+    >
+      <ReceiptLineCard
+        mode="management"
+        isDisabled={isMutating}
+        line={{
+          id: line.id,
+          type: "lineTotal" in line ? "purchase" : "adjustment",
+          description: line.description,
+          category:
+            categories.find((category) => category.id === line.categoryId)
+              ?.name ?? line.categoryId,
+          amount: receiptLineAmount(line),
+          selected: true,
+          uncertain: false,
+          ...("lineTotal" in line
+            ? {
+              quantity: line.quantity,
+              unitPrice: line.unitPrice,
+            }
+            : {
+              linkedLineDescription: line.lineId
+                ? lineDescription(aggregate, line.lineId)
+                : undefined,
+            }),
+        }}
+        currency={receipt.currency}
+        categoryControl={
+          <QuickCategoryDialog
+            line={line}
+            categories={categories}
+            isDisabled={isMutating}
+            onSelect={(categoryId) =>
+              handleQuickCategorySelect(
+                line,
+                categoryId,
+                missingOnly
+                  ? [...items, ...visibleAdjustments].indexOf(line)
+                  : null,
+              )}
+          />
+        }
+        onEdit={() =>
+          send({
+            type: "receipt.detail.edit-line",
+            lineId: line.id,
+          })}
+        onRemove={() =>
+          send({
+            type: "receipt.detail.request-line-delete",
+            lineId: line.id,
+          })}
+      />
+    </div>
+  );
+  const showLines = (value: LineFilter) => {
+    setFilter(value);
+    document.scrollingElement?.scrollTo?.({ top: 0, behavior: "instant" });
+  };
+  const filterChoice = (value: LineFilter, label: string) => (
+    <Button
+      variant="quiet"
+      aria-pressed={filter === value}
+      isDisabled={isMutating}
+      onPress={() => showLines(value)}
+    >
+      {label}
+    </Button>
+  );
+
   return (
     <ContentContainer size="review" className="local-ui-receipt-detail">
       <Stack gap={3}>
         <div className="local-ui-compact-header">
           <PageHeader
             title={receipt.merchant || "Receipt"}
-            eyebrow="Saved receipt"
+            eyebrow={receipt.time
+              ? `${receipt.date} · ${receipt.time}`
+              : receipt.date}
             headingLevel={1}
             leading={
               <IconButton
@@ -397,269 +517,233 @@ export function ReceiptDetailScreen({
               />
             }
             actions={
-              <BarcodeField
-                observations={quickBarcodesDraft ?? savedBarcodeDrafts}
-                productLabels={productLabels}
-                disabled={isMutating}
-                onOpenChange={(open) => {
-                  if (open) {
-                    quickBarcodesDraftRef.current = savedBarcodeDrafts;
-                    setQuickBarcodesDraft(savedBarcodeDrafts);
+              <>
+                <BarcodeField
+                  iconOnly
+                  observations={quickBarcodesDraft ?? savedBarcodeDrafts}
+                  productLabels={productLabels}
+                  disabled={isMutating}
+                  onOpenChange={(open) => {
+                    if (open) {
+                      quickBarcodesDraftRef.current = savedBarcodeDrafts;
+                      setQuickBarcodesDraft(savedBarcodeDrafts);
+                      quickBarcodesDirtyRef.current = false;
+                      return;
+                    }
+                    const draftToSave = quickBarcodesDraftRef.current;
+                    if (quickBarcodesDirtyRef.current && draftToSave !== null) {
+                      quickMetadataUpdatingRef.current = true;
+                      send({ type: "receipt.detail.edit-metadata" });
+                      send({
+                        type: "receipt.detail.change-metadata",
+                        changes: {
+                          merchant: receipt.merchant ?? null,
+                          date: receipt.date,
+                          time: receipt.time ?? null,
+                          printedTotal: receipt.printedTotal,
+                          barcodeObservations: draftToSave,
+                        },
+                      });
+                      send({ type: "receipt.detail.save-metadata" });
+                    }
+                    quickBarcodesDraftRef.current = null;
+                    setQuickBarcodesDraft(null);
                     quickBarcodesDirtyRef.current = false;
-                    return;
-                  }
-                  const draftToSave = quickBarcodesDraftRef.current;
-                  if (quickBarcodesDirtyRef.current && draftToSave !== null) {
-                    quickMetadataUpdatingRef.current = true;
-                    send({ type: "receipt.detail.edit-metadata" });
-                    send({
-                      type: "receipt.detail.change-metadata",
-                      changes: {
-                        merchant: receipt.merchant ?? null,
-                        date: receipt.date,
-                        time: receipt.time ?? null,
-                        printedTotal: receipt.printedTotal,
-                        barcodeObservations: draftToSave,
-                      },
-                    });
-                    send({ type: "receipt.detail.save-metadata" });
-                  }
-                  quickBarcodesDraftRef.current = null;
-                  setQuickBarcodesDraft(null);
-                  quickBarcodesDirtyRef.current = false;
-                }}
-                onChange={(next) => {
-                  quickBarcodesDirtyRef.current = true;
-                  quickBarcodesDraftRef.current = next;
-                  setQuickBarcodesDraft(next);
-                }}
-              />
+                  }}
+                  onChange={(next) => {
+                    quickBarcodesDirtyRef.current = true;
+                    quickBarcodesDraftRef.current = next;
+                    setQuickBarcodesDraft(next);
+                  }}
+                />
+                <IconButton
+                  aria-label="Edit details"
+                  title="Edit details"
+                  isDisabled={isMutating}
+                  icon={<Pencil size={19} />}
+                  onPress={() => send({ type: "receipt.detail.edit-metadata" })}
+                />
+              </>
             }
           />
         </div>
 
-        <ReceiptMetadata
-          merchantInHeading
-          hideTotal
-          isDisabled={isMutating}
-          metadata={{
-            merchant: receipt.merchant,
-            date: receipt.date,
-            time: receipt.time,
-            currency: receipt.currency,
-            printedTotal: receipt.printedTotal,
-            barcodeCount: aggregate.barcodeObservations.length,
-            barcodeLabels: Object.values(aggregate.productSummaries)
-              .map((summary) =>
-                [summary.brand, summary.name].filter(Boolean).join(" · ")
+        <ReceiptBarcodeSummary
+          count={aggregate.barcodeObservations.length}
+          labels={Object.values(productLabels)}
+        />
+        {difference === "0"
+          ? (
+            <div
+              className="local-ui-receipt-detail__balance"
+              role="group"
+              aria-label="Receipt total"
+            >
+              <MoneyText
+                amount={receipt.printedTotal}
+                currency={receipt.currency}
+              />
+              <span>
+                <CircleCheck size={17} aria-hidden="true" />Totals match
+              </span>
+            </div>
+          )
+          : (
+            <ReceiptReconciliation
+              printed={receipt.printedTotal}
+              selected={selectedTotal}
+              selectedLabel="Ledger total"
+              difference={difference}
+              currency={receipt.currency}
+              mismatchMessage="Spending includes all items and adjustments. Check the lines or edit the receipt total."
+            />
+          )}
+
+        {showFilters && (
+          <div
+            className="local-ui-receipt-detail__filters"
+            role="group"
+            aria-label="Show receipt lines"
+          >
+            {filterChoice("all", "All lines")}
+            {(missing > 0 || missingOnly) &&
+              filterChoice("uncategorized", `${missing} uncategorized`)}
+            {filterChoice(
+              "adjustments",
+              adjustments.length
+                ? `Adjustments (${adjustments.length})`
+                : "Adjustments",
+            )}
+          </div>
+        )}
+        {missingOnly && !missing && (
+          <div role="status">
+            <Text>All lines have a category.</Text>
+            <Button
+              ref={showAllRef}
+              variant="quiet"
+              onPress={() => showLines("all")}
+            >
+              Show all lines
+            </Button>
+          </div>
+        )}
+        {filter !== "adjustments" && (!missingOnly || items.length > 0) && (
+          <Stack gap={1} as="section" aria-label="Purchase lines">
+            <Inline justify="space-between">
+              <Heading level={2} size="md">
+                Items ({items.length})
+              </Heading>
+              {!missingOnly && (
+                <Button
+                  variant="secondary"
+                  isDisabled={isMutating}
+                  onPress={() => {
+                    pendingAddedLineIds.current = new Set([
+                      ...purchaseLines.map((line) => line.id),
+                      ...adjustments.map((line) =>
+                        line.id
+                      ),
+                    ]);
+                    send({
+                      type: "receipt.detail.start-add-line",
+                      changes: {
+                        type: "purchase",
+                        description: "",
+                        categoryId: defaultCategoryId,
+                        lineTotal: "",
+                      },
+                    });
+                  }}
+                >
+                  <Icon>
+                    <Plus />
+                  </Icon>{" "}
+                  Add item
+                </Button>
+              )}
+            </Inline>
+            {purchaseLines.length === 0
+              ? <Text tone="secondary">No purchase lines remain.</Text>
+              : items.map(renderLine)}
+          </Stack>
+        )}
+
+        {(!missingOnly || visibleAdjustments.length > 0) && (
+          <Stack gap={1} as="section" aria-label="Adjustments">
+            <Inline justify="space-between">
+              <Heading level={2} size="md">Adjustments</Heading>
+              {!missingOnly && (
+                <Button
+                  variant="secondary"
+                  isDisabled={isMutating}
+                  onPress={() => {
+                    pendingAddedLineIds.current = new Set([
+                      ...purchaseLines.map((line) => line.id),
+                      ...adjustments.map((line) =>
+                        line.id
+                      ),
+                    ]);
+                    send({
+                      type: "receipt.detail.start-add-line",
+                      changes: {
+                        type: "adjustment",
+                        description: "",
+                        categoryId: defaultCategoryId,
+                        amount: "",
+                        lineId: null,
+                      },
+                    });
+                  }}
+                >
+                  <Icon>
+                    <Plus />
+                  </Icon>{" "}
+                  Add adjustment
+                </Button>
+              )}
+            </Inline>
+            {adjustments.length === 0
+              ? (
+                <Text size="label" tone="muted">
+                  Discounts, returns and extra charges
+                </Text>
               )
-              .filter(Boolean),
-          }}
-          onEdit={() => send({ type: "receipt.detail.edit-metadata" })}
-        />
-        <ReceiptReconciliation
-          printed={receipt.printedTotal}
-          selected={selectedTotal}
-          selectedLabel="Items total"
-          difference={difference}
-          currency={receipt.currency}
-        />
+              : visibleAdjustments.map(renderLine)}
+          </Stack>
+        )}
 
-        <Stack gap={1} as="section" aria-label="Purchase lines">
-          <Inline justify="space-between">
-            <Heading level={2} size="md">
-              Items ({purchaseLines.length})
-            </Heading>
-            <Button
-              variant="secondary"
-              isDisabled={isMutating}
-              onPress={() => {
-                pendingAddedLineIds.current = new Set([
-                  ...purchaseLines.map((line) => line.id),
-                  ...adjustments.map((line) => line.id),
-                ]);
-                send({
-                  type: "receipt.detail.start-add-line",
-                  changes: {
-                    type: "purchase",
-                    description: "",
-                    categoryId: defaultCategoryId,
-                    lineTotal: "",
-                  },
-                });
-              }}
-            >
-              <Icon>
-                <Plus />
-              </Icon>{" "}
-              Add item
-            </Button>
-          </Inline>
-          {purchaseLines.length === 0
-            ? <Text tone="secondary">No purchase lines remain.</Text>
-            : purchaseLines.map((line) => (
-              <div
-                key={line.id}
-                tabIndex={-1}
-                data-receipt-line-id={line.id}
-                className="local-ui-receipt-detail__line"
-              >
-                <ReceiptLineCard
-                  mode="management"
+        {filter === "all" && (
+          <FormActions className="local-ui-receipt-detail__danger-actions">
+            <DangerDialog
+              trigger={
+                <Button
+                  variant="quiet"
                   isDisabled={isMutating}
-                  line={{
-                    id: line.id,
-                    type: "purchase",
-                    description: line.description,
-                    category:
-                      categories.find((category) =>
-                        category.id === line.categoryId
-                      )?.name ?? line.categoryId,
-                    amount: line.lineTotal,
-                    selected: true,
-                    uncertain: false,
-                    quantity: line.quantity,
-                    unitPrice: line.unitPrice,
-                  }}
-                  currency={receipt.currency}
-                  categoryControl={
-                    <QuickCategoryDialog
-                      line={line}
-                      categories={categories}
-                      isDisabled={isMutating}
-                      onSelect={(categoryId) =>
-                        handleQuickCategorySelect(line, categoryId)}
-                    />
-                  }
-                  onEdit={() =>
-                    send({
-                      type: "receipt.detail.edit-line",
-                      lineId: line.id,
-                    })}
-                  onRemove={() =>
-                    send({
-                      type: "receipt.detail.request-line-delete",
-                      lineId: line.id,
-                    })}
-                />
-              </div>
-            ))}
-        </Stack>
-
-        <Stack gap={1} as="section" aria-label="Adjustments">
-          <Inline justify="space-between">
-            <Heading level={2} size="md">Adjustments</Heading>
-            <Button
-              variant="secondary"
-              isDisabled={isMutating}
-              onPress={() => {
-                pendingAddedLineIds.current = new Set([
-                  ...purchaseLines.map((line) => line.id),
-                  ...adjustments.map((line) => line.id),
-                ]);
-                send({
-                  type: "receipt.detail.start-add-line",
-                  changes: {
-                    type: "adjustment",
-                    description: "",
-                    categoryId: defaultCategoryId,
-                    amount: "",
-                    lineId: null,
-                  },
-                });
-              }}
-            >
-              <Icon>
-                <Plus />
-              </Icon>{" "}
-              Add adjustment
-            </Button>
-          </Inline>
-          {adjustments.length === 0
-            ? (
-              <Text size="label" tone="muted">
-                Discounts, returns and extra charges
-              </Text>
-            )
-            : adjustments.map((line) => (
-              <div
-                key={line.id}
-                tabIndex={-1}
-                data-receipt-line-id={line.id}
-                className="local-ui-receipt-detail__line"
-              >
-                <ReceiptLineCard
-                  mode="management"
-                  isDisabled={isMutating}
-                  line={{
-                    id: line.id,
-                    type: "adjustment",
-                    description: line.description,
-                    category:
-                      categories.find((category) =>
-                        category.id === line.categoryId
-                      )?.name ?? line.categoryId,
-                    amount: line.amount,
-                    selected: true,
-                    uncertain: false,
-                    linkedLineDescription: line.lineId
-                      ? lineDescription(aggregate, line.lineId)
-                      : undefined,
-                  }}
-                  currency={receipt.currency}
-                  categoryControl={
-                    <QuickCategoryDialog
-                      line={line}
-                      categories={categories}
-                      isDisabled={isMutating}
-                      onSelect={(categoryId) =>
-                        handleQuickCategorySelect(line, categoryId)}
-                    />
-                  }
-                  onEdit={() =>
-                    send({
-                      type: "receipt.detail.edit-line",
-                      lineId: line.id,
-                    })}
-                  onRemove={() =>
-                    send({
-                      type: "receipt.detail.request-line-delete",
-                      lineId: line.id,
-                    })}
-                />
-              </div>
-            ))}
-        </Stack>
-
-        <FormActions className="local-ui-receipt-detail__danger-actions">
-          <DangerDialog
-            trigger={
-              <Button
-                variant="quiet"
-                isDisabled={isMutating}
-                onPress={() =>
-                  send({ type: "receipt.detail.request-receipt-delete" })}
-              >
-                <Icon>
-                  <Trash2 />
-                </Icon>{" "}
-                Delete receipt
-              </Button>
-            }
-            title="Delete this receipt?"
-            description="This permanently deletes all items on the receipt."
-            confirmLabel="Delete receipt"
-            isOpen={view.confirmingReceiptDelete}
-            onOpenChange={(open) => {
-              if (!open && view.confirmingReceiptDelete) {
-                send({ type: "receipt.detail.cancel-delete" });
+                  onPress={() =>
+                    send({ type: "receipt.detail.request-receipt-delete" })}
+                >
+                  <Icon>
+                    <Trash2 />
+                  </Icon>{" "}
+                  Delete receipt
+                </Button>
               }
-            }}
-            onConfirm={() =>
-              send({ type: "receipt.detail.confirm-receipt-delete" })}
-            onCancel={closeDeleteDialog}
-          />
-        </FormActions>
+              title="Delete this receipt?"
+              description="This permanently deletes all items on the receipt."
+              confirmLabel="Delete receipt"
+              isOpen={view.confirmingReceiptDelete}
+              onOpenChange={(open) => {
+                if (!open && view.confirmingReceiptDelete) {
+                  send({ type: "receipt.detail.cancel-delete" });
+                }
+              }}
+              onConfirm={() =>
+                send({ type: "receipt.detail.confirm-receipt-delete" })}
+              onCancel={closeDeleteDialog}
+            />
+          </FormActions>
+        )}
       </Stack>
 
       <ReceiptDetailEditors
@@ -667,7 +751,7 @@ export function ReceiptDetailScreen({
         categories={categories}
         linkOptions={links}
         currency={receipt.currency}
-        quickUpdating={quickCategoryIdRef.current !== null}
+        quickUpdating={pendingQuickCategory.current !== null}
         quickMetadataUpdating={quickMetadataUpdatingRef.current}
       />
 

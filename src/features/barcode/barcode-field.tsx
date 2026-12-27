@@ -31,6 +31,7 @@ type BarcodeFieldProps = {
   productLabels?: Readonly<Record<string, string>>;
   disabled?: boolean;
   triggerLabel?: string;
+  iconOnly?: boolean;
 };
 
 const emptyObservations: readonly BarcodeObservationDraft[] = [];
@@ -58,6 +59,7 @@ export function BarcodeField({
   productLabels,
   disabled = false,
   triggerLabel = "Barcodes",
+  iconOnly = false,
 }: BarcodeFieldProps) {
   const [open, setOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(true);
@@ -171,25 +173,38 @@ export function BarcodeField({
         title="Barcodes"
         closeLabel="Close barcode scanner"
         className="barcode-field__dialog"
-        trigger={
-          <Button
-            type="button"
-            variant="secondary"
-            className="barcode-field__trigger"
-            title="Scan or add barcodes"
-            aria-haspopup="dialog"
-            aria-expanded={open && !disabled}
-            isDisabled={disabled}
-          >
-            <span className="barcode-field__button-content">
-              <ScanBarcode size={17} aria-hidden="true" />
-              <span>
-                {triggerLabel}
-                {observations.length ? ` (${observations.length})` : ""}
+        trigger={iconOnly
+          ? (
+            <IconButton
+              aria-label={observations.length
+                ? `${triggerLabel} (${observations.length})`
+                : triggerLabel}
+              icon={<ScanBarcode size={21} />}
+              title="Scan or add barcodes"
+              aria-haspopup="dialog"
+              aria-expanded={open && !disabled}
+              isDisabled={disabled}
+            />
+          )
+          : (
+            <Button
+              type="button"
+              variant="secondary"
+              className="barcode-field__trigger"
+              title="Scan or add barcodes"
+              aria-haspopup="dialog"
+              aria-expanded={open && !disabled}
+              isDisabled={disabled}
+            >
+              <span className="barcode-field__button-content">
+                <ScanBarcode size={17} aria-hidden="true" />
+                <span>
+                  {triggerLabel}
+                  {observations.length ? ` (${observations.length})` : ""}
+                </span>
               </span>
-            </span>
-          </Button>
-        }
+            </Button>
+          )}
       >
         {open && !disabled
           ? (

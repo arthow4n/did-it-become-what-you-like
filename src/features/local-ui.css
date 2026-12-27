@@ -647,9 +647,66 @@
     background: var(--color-surface-2);
   }
 
+  .local-ui-receipt-detail__balance {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    padding-block: var(--space-1);
+  }
+
+  .local-ui-receipt-detail__balance .ds-money {
+    min-width: 0;
+    font-size: 1.375rem;
+    font-weight: 650;
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .local-ui-receipt-detail__balance > span:last-child {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--color-positive);
+    font-size: var(--font-size-label);
+  }
+
+  .local-ui-receipt-detail__filters {
+    display: flex;
+    align-items: stretch;
+    position: sticky;
+    top: calc(env(safe-area-inset-top, 0px) + var(--space-2));
+    z-index: var(--layer-sticky);
+    gap: var(--space-1);
+    background: var(--color-surface-1);
+    border-radius: var(--radius-control);
+    box-shadow: 0 0 0 var(--space-2) var(--color-canvas);
+  }
+
+  .local-ui-receipt-detail__filters .ds-button {
+    flex: 1 1 auto;
+    min-width: var(--target-min);
+    min-height: var(--target-min);
+    padding-inline: var(--space-1);
+    font-size: var(--font-size-label);
+    color: var(--color-text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  .local-ui-receipt-detail__filters .ds-button[aria-pressed="true"] {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+
   .local-ui-receipt-detail__line {
     min-width: 0;
-    scroll-margin-block: var(--space-5);
+    scroll-margin-block: 5rem;
+  }
+
+  .local-ui-receipt-detail button {
+    scroll-margin-block: 5rem;
   }
 
   .local-ui-receipt-detail__line:focus {

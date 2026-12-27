@@ -57,25 +57,10 @@ export function ReceiptMetadata(
           </Button>
         )}
       </div>
-      {barcodeCount > 0
-        ? (
-          <Stack gap={1}>
-            <Text tone="secondary">
-              {barcodeCount} {barcodeCount === 1 ? "barcode" : "barcodes"}
-            </Text>
-            {metadata.barcodeLabels?.length
-              ? (
-                <Text tone="secondary">
-                  {metadata.barcodeLabels.slice(0, 3).join(" · ")}
-                  {metadata.barcodeLabels.length > 3
-                    ? ` · +${metadata.barcodeLabels.length - 3} more`
-                    : ""}
-                </Text>
-              )
-              : null}
-          </Stack>
-        )
-        : null}
+      <ReceiptBarcodeSummary
+        count={barcodeCount}
+        labels={metadata.barcodeLabels}
+      />
       {!hideTotal
         ? (
           <Inline justify="space-between">
@@ -88,5 +73,27 @@ export function ReceiptMetadata(
         )
         : null}
     </section>
+  );
+}
+
+export function ReceiptBarcodeSummary({ count: barcodeCount, labels }: {
+  count: number;
+  labels?: readonly string[];
+}) {
+  if (!barcodeCount) return null;
+  return (
+    <Stack gap={1}>
+      <Text tone="secondary">
+        {barcodeCount} {barcodeCount === 1 ? "barcode" : "barcodes"}
+      </Text>
+      {labels?.length
+        ? (
+          <Text tone="secondary">
+            {labels.slice(0, 3).join(" · ")}
+            {labels.length > 3 ? ` · +${labels.length - 3} more` : ""}
+          </Text>
+        )
+        : null}
+    </Stack>
   );
 }

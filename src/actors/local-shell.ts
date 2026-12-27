@@ -281,6 +281,7 @@ export function createLocalShellMachine(
     actors: {
       restoreShell: fromPromise(async () => {
         const state = await dependencies.organization.getState({
+          batchRecords: true,
           reuseView: true,
         });
         const route: RestoreShellOutput["route"] = state.projects.length === 0

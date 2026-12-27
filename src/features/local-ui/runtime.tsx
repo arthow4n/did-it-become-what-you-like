@@ -33,7 +33,11 @@ import {
   readDeviceLocalSettings,
   writeDeviceLocalSettings,
 } from "../../adapters/local/index.ts";
-import { probeIsOnline } from "../../adapters/ports/index.ts";
+import {
+  type AdapterErrorCode,
+  mapAdapterError,
+  probeIsOnline,
+} from "../../adapters/ports/index.ts";
 import type {} from "../../adapters/ports/local.ts";
 import { hashForRoute } from "../../app/routing.ts";
 import { isSupportedBrowser } from "../../app/pwa.ts";
@@ -43,7 +47,6 @@ import {
   DefaultNavigation,
   EmptyState,
   Heading,
-  InlineNotice,
   Stack,
   Toast,
 } from "../../design-system/index.ts";
@@ -86,11 +89,8 @@ import {
   selectedNavigationForPath,
   shellRouteForPath,
 } from "./types.ts";
-import {
-  DirtyExitGuard,
-  FirstUseScreen,
-  LoadingScreen,
-} from "./navigation.tsx";
+import { DirtyExitGuard, FirstUseScreen } from "./navigation.tsx";
+import { Startup } from "./startup.tsx";
 import { ExpensesScreen } from "./expenses-screen.tsx";
 import { OrganizeScreen } from "./organize-screen.tsx";
 import { SettingsScreen } from "./settings-screen.tsx";
@@ -625,17 +625,15 @@ export function LocalUiRuntime(
     () => new Set(state?.receipts.map((receipt) => receipt.id) ?? []),
     [state?.receipts],
   );
-  if (shellView.booting || state === null) {
-    return <LoadingScreen />;
-  }
-  if (shellView.failed) {
+  // Initial restore can fail before the first project state exists.
+  if (shellView.failed || shellView.booting || state === null) {
     return (
-      <ContentContainer size="readable">
-        <InlineNotice tone="danger" title="Local data could not be opened">
-          {shellView.error?.message ??
-            "Try again to reopen local data."}
-        </InlineNotice>
-      </ContentContainer>
+      <Startup
+        key={shellView.failed ? "failed" : "loading"}
+        stage="records"
+        failure={shellView.failed ? shellView.error : null}
+        onRetry={() => sendShell({ type: "shell.retry" })}
+      />
     );
   }
   const receiptDetail = receiptDetailForPath(activePath);
@@ -1047,31 +1045,43 @@ export function LocalUiRuntime(
 }
 export function LocalApp() {
   const [repository, setRepository] = useState<LocalRepository | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ code: AdapterErrorCode } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const supported = isSupportedBrowser();
   useEffect(() => {
     if (!supported) return;
     let active = true;
+    let connection: LocalRepository | undefined;
     void openLocalRepository().then((opened) => {
-      if (active) setRepository(opened);
-      else opened.close();
-    }).catch(() => {
-      if (active) setError("Local storage is unavailable in this browser.");
+      if (active) {
+        connection = opened;
+        setRepository(opened);
+      } else opened.close();
+    }).catch((failure: unknown) => {
+      if (active) {
+        setError({
+          code: mapAdapterError(failure, "local.database.open").code,
+        });
+      }
     });
     return () => {
       active = false;
+      connection?.close();
     };
-  }, [supported]);
+  }, [supported, attempt]);
   if (!supported) return <UnsupportedBrowserScreen />;
-  if (error) {
+  if (!repository) {
     return (
-      <ContentContainer size="readable">
-        <InlineNotice tone="danger" title="Unable to start locally">
-          {error}
-        </InlineNotice>
-      </ContentContainer>
+      <Startup
+        key={attempt}
+        stage="storage"
+        failure={error}
+        onRetry={() => {
+          setError(null);
+          setAttempt((current) => current + 1);
+        }}
+      />
     );
   }
-  if (!repository) return <LoadingScreen />;
   return <LocalUiRuntime repository={repository} />;
 }

@@ -198,11 +198,15 @@ export class IndexedDbLocalRepository implements LocalRepository {
         "local.document.get",
         this.options.beforeRequest,
       ) as StoredDocument | undefined;
-      records = await readAllEntries(
-        transaction.objectStore(RECORD_STORE),
-        "local.records.hydrate",
-        this.options.beforeRequest,
-      );
+      // Only a database without a document needs reconstruction. Reading and
+      // cloning all records here doubles peak memory during an ordinary launch.
+      if (!documentEntry) {
+        records = await readAllEntries(
+          transaction.objectStore(RECORD_STORE),
+          "local.records.hydrate",
+          this.options.beforeRequest,
+        );
+      }
       if (documentEntry) {
         try {
           const loaded = loadAutomergeDocument(

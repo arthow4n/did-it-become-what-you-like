@@ -6,6 +6,7 @@ import {
   compactCausalSnapshot,
   createDatasetChange,
   expandCausalSnapshot,
+  initialCausalSnapshot,
   mergeCausalSnapshots,
   readDriveRecoveryDataset,
 } from "./causal.ts";
@@ -174,6 +175,88 @@ test("independent changes and multiple disputed fields keep the same candidates 
     expect(snapshot.heads).toEqual(["a", "b"]);
     expect(mergeCausalSnapshots(snapshot, incoming).appliedChangeIds).toEqual(
       [],
+    );
+  }
+});
+
+function newPhone(id = "device-phone") {
+  const snapshot = initialCausalSnapshot();
+  const stamp = "2026-12-01T10:00:00Z";
+  snapshot.dataset.devices.push({
+    type: "device",
+    schemaVersion: 1,
+    id,
+    label: "Phone",
+    createdAt: stamp,
+    lastSeenAt: stamp,
+  });
+  const change = createDatasetChange({
+    id: "phone-change",
+    actorId: id,
+    sequence: 1,
+    parents: [],
+    dataset: snapshot.dataset,
+  });
+  return { ...snapshot, heads: [change.id], changes: [change] };
+}
+
+test("initial pull of a validated chain agrees with full replay, including deletions, settings and a new phone", () => {
+  const { snapshot } = fixture();
+  snapshot.changes.reverse();
+  const tip =
+    (snapshot.changes[0].payload as unknown as CausalDatasetPayload).dataset;
+  tip.settings.expenseDayBoundary = "05:00";
+  tip.expenses = tip.expenses.filter((e) => e.id !== "expense-1");
+  // The untrusted envelope may disagree with the actual change history.
+  const incoming = expandCausalSnapshot(compactCausalSnapshot(snapshot));
+  for (const phone of [initialCausalSnapshot(), newPhone()]) {
+    const replay = mergeCausalSnapshots(phone, structuredClone(incoming));
+    const result = mergeCausalSnapshots(phone, incoming);
+    expect(result).toEqual(replay);
+    expect(result.snapshot.dataset.settings.expenseDayBoundary).toBe("05:00");
+    expect(result.snapshot.dataset.devices).toEqual(phone.dataset.devices);
+    expect(result.snapshot.dataset.expenses.some((e) => e.id === "expense-1"))
+      .toBe(false);
+    expect(result.appliedChangeIds).toHaveLength(3);
+    expect(result.conflicts).toEqual([]);
+  }
+});
+
+test("initial pull replays a shared device row deleted before the tip", () => {
+  const phone = newPhone();
+  const { snapshot } = fixture();
+  const first =
+    (snapshot.changes[0].payload as unknown as CausalDatasetPayload).dataset;
+  first.devices.push({ ...phone.dataset.devices[0] });
+  const incoming = expandCausalSnapshot(compactCausalSnapshot(snapshot));
+  const result = mergeCausalSnapshots(phone, incoming);
+  expect(result).toEqual(
+    mergeCausalSnapshots(phone, structuredClone(incoming)),
+  );
+  expect(result.snapshot.dataset.devices).toEqual([]);
+});
+
+test("an early global ID collision cannot be concealed by a later deletion", () => {
+  const phone = newPhone("expense-1");
+  const { snapshot } = fixture();
+  for (const change of snapshot.changes.slice(1)) {
+    const { dataset } = change.payload as unknown as CausalDatasetPayload;
+    dataset.expenses = dataset.expenses.filter((e) => e.id !== "expense-1");
+  }
+  const incoming = expandCausalSnapshot(compactCausalSnapshot(snapshot));
+  expect(() => mergeCausalSnapshots(phone, incoming)).toThrow(
+    expect.objectContaining({ code: "corrupt-data" }),
+  );
+});
+
+test("independent roots, forks and unresolved parents take normal merge paths at first load", () => {
+  for (const parents of [[], ["change-seed-000001"], ["not-in-this-packet"]]) {
+    const { packed } = fixture();
+    Object.assign(packed.changes[2], { parents });
+    const incoming = expandCausalSnapshot(packed);
+    const phone = newPhone();
+    expect(mergeCausalSnapshots(phone, incoming)).toEqual(
+      mergeCausalSnapshots(phone, structuredClone(incoming)),
     );
   }
 });

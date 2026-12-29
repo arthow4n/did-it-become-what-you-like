@@ -671,6 +671,47 @@ function headsFor(changes: readonly CausalChange[]): readonly StableId[] {
     .sort(compareCodeUnits);
 }
 
+/**
+ * A fresh phone can already have its own device row. With no other edits,
+ * replaying a single root-to-tip chain leaves exactly the tip plus that row.
+ * Only use this for individually validated revisions and disjoint IDs.
+ * In particular, never infer a merged value from the envelope's current data.
+ */
+function canAdoptInitialChain(
+  current: CausalSnapshot,
+  ordered: readonly CausalChange[],
+): boolean {
+  if (
+    ordered.length < 2 || current.changes.length > 1 ||
+    current.dataset.expenses.length > 0 ||
+    !equalJson({ ...current.dataset, devices: [] }, EMPTY_DATASET)
+  ) return false;
+  const localIds = new Set(current.dataset.devices.map((device) => device.id));
+  const seen = new Set<StableId>();
+  let parent: StableId | undefined;
+  for (const change of ordered) {
+    if (
+      seen.has(change.id) ||
+      change.parents.length !== (parent === undefined ? 0 : 1) ||
+      change.parents[0] !== parent
+    ) return false;
+    const payload = asJsonRecord(change.payload);
+    if (!isValidatedHistoryDataset(payload?.dataset)) return false;
+    const { dataset } = datasetPayload(change, "sync.change-payload");
+    if (localIds.size) {
+      // An intermediate collision can change the merge result even if the
+      // incoming record has subsequently been deleted.
+      for (const record of datasetValues(dataset)) {
+        const id = asJsonRecord(record)?.id;
+        if (typeof id !== "string" || localIds.has(id)) return false;
+      }
+    }
+    parent = change.id;
+    seen.add(change.id);
+  }
+  return true;
+}
+
 export function mergeCausalSnapshots(
   current: CausalSnapshot,
   incoming: CausalSnapshot,
@@ -710,11 +751,15 @@ export function mergeCausalSnapshots(
     });
   let dataset = current.dataset;
   const conflicts: CausalConflict["conflict"][] = [];
-  const appliedChangeIds: StableId[] = [];
   const related = [...current.heads];
-  for (const change of orderedIncoming) {
+  const initialChain = canAdoptInitialChain(current, orderedIncoming);
+  for (
+    const change of initialChain ? orderedIncoming.slice(-1) : orderedIncoming
+  ) {
     const payload = datasetPayload(change, "sync.change-payload");
-    const base = parentDataset(change, allChanges);
+    const base = initialChain
+      ? emptyPortableDataset()
+      : parentDataset(change, allChanges);
     const merged = mergeDatasets(
       dataset,
       payload.dataset,
@@ -724,7 +769,6 @@ export function mergeCausalSnapshots(
     );
     dataset = merged.dataset;
     conflicts.push(...merged.conflicts);
-    appliedChangeIds.push(change.id);
     related.push(change.id);
   }
   const changes = [...allChanges.values()].sort((left, right) =>
@@ -737,7 +781,7 @@ export function mergeCausalSnapshots(
       changes,
       dataset,
     },
-    appliedChangeIds,
+    appliedChangeIds: orderedIncoming.map((change) => change.id),
     conflicts: mergeConflictList(conflicts),
   };
 }

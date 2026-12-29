@@ -5,7 +5,11 @@ import { expect, test } from "../playwright.ts";
 import { ledgerFixture } from "../../src/test-support/sync-ledger.ts";
 import { installServices } from "./services.ts";
 
-for (const [expenses, history] of [[100, 8], [500, 24], [2000, 50]]) {
+// Hold the final ledger size fixed while increasing the history from
+// roughly ten new purchases per sync to one per sync.
+for (
+  const [expenses, history] of [[100, 8], [500, 24], [500, 250], [2000, 50]]
+) {
   test(`sync ${expenses} purchases over ${history} changes`, async ({ isolatedContext }) => {
     const { body, records } = ledgerFixture(expenses, history);
     const page = await isolatedContext.newPage();

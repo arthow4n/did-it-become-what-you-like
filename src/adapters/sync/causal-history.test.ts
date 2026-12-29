@@ -45,7 +45,14 @@ test("sharing is confined to immutable records in one decoded history", () => {
   expect(Object.isFrozen(first.products)).toBe(true);
   expect(Object.isFrozen(first.products[0].attributes)).toBe(true);
   expect(Object.isFrozen(packed.records[0])).toBe(false);
-  expect(read()[0].expenses[0]).not.toBe(first.expenses[0]);
+  // Another file can use the same record slots and change IDs for
+  // different values. No validated value may cross that decode boundary.
+  const row = packed.records.find((record) => record.id === "expense-1")!;
+  Object.assign(row, { amount: "-800" });
+  const other = read()[0];
+  expect(other.expenses[0]).not.toBe(first.expenses[0]);
+  expect(other.expenses[1].amount).toBe("-800");
+  expect(first.expenses[1].amount).toBe("-11.25");
   const copy = structuredClone(first);
   copy.products[0].attributes!.size = 400;
   expect(next.products[0].attributes!.size).toBe(100);

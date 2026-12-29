@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "@playwright/test";
 import {
   encryptToken,
@@ -25,6 +26,12 @@ type Transfer = { path: string; up: number; down: number };
 /** No pass-through. The app and server talk to the same in-memory Drive. */
 export async function installServices(page: Page, initial: string) {
   const transfers: Transfer[] = [];
+  // Optional reproducible latency and body transfer time on the phone link.
+  // Requests from the Worker to Google stay local in both profiles.
+  const link = process.env.SYNC_BENCH_MOBILE === "1" ? "5Mbps-80ms" : "local";
+  const phoneTransfer = async (up: number, down: number) => {
+    if (link !== "local") await delay(80 + (up + down) * 8 / 5000);
+  };
   const files = [
     { id: "history", name: CAUSAL_SYNC_FILE_NAME, version: 1, body: initial },
     { id: "projection", name: MCP_SNAPSHOT_FILE_NAME, version: 0, body: "" },
@@ -147,6 +154,10 @@ export async function installServices(page: Page, initial: string) {
         up: Buffer.byteLength(request.postData() ?? ""),
         down: Buffer.byteLength(body),
       });
+      await phoneTransfer(
+        Buffer.byteLength(request.postData() ?? ""),
+        Buffer.byteLength(body),
+      );
       await route.fulfill({
         status: response.status,
         contentType: "application/json",
@@ -159,14 +170,20 @@ export async function installServices(page: Page, initial: string) {
         method: request.method(),
         body: request.postData(),
       });
+      const body = await response.text();
+      await phoneTransfer(
+        Buffer.byteLength(request.postData() ?? ""),
+        Buffer.byteLength(body),
+      );
       await route.fulfill({
         contentType: "application/json",
         headers: { "access-control-allow-origin": origin },
-        body: await response.text(),
+        body,
       });
     });
     return {
       dispose,
+      link,
       files,
       transfers,
       pending: () => mcpStore.countInbox(email),

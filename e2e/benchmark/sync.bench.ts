@@ -35,11 +35,13 @@ for (const [expenses, history] of [[100, 8], [500, 24], [2000, 50]]) {
         history,
         records,
         stage,
+        link: services.link,
         elapsedMs: Math.round(performance.now() - started),
         workers,
         up: transfers.reduce((sum, t) => sum + t.up, 0),
         down: transfers.reduce((sum, t) => sum + t.down, 0),
         requests: transfers.map((t) => t.path),
+        media: transfers.filter((t) => t.up + t.down > 5000),
         ...extra,
       }));
     };
@@ -54,15 +56,28 @@ for (const [expenses, history] of [[100, 8], [500, 24], [2000, 50]]) {
       );
     try {
       const synced = page.getByText("Synced", { exact: true });
+      const finishSync = async (label: string) => {
+        await expect(synced).toBeVisible();
+        const elapsedMs = Math.round(performance.now() - started);
+        // Wait for all inbox work to finish before starting a new sample. A
+        // second launch check used to leak into the manual sync measurement.
+        // Screen navigation is outside the elapsed time reported for sync.
+        await button("AI inbox").tap();
+        await expect(button("Check inbox")).toBeEnabled();
+        report(label, { elapsedMs });
+        expect(workers).toHaveLength(1);
+        if (label !== "last-seen") {
+          await button("Settings").tap();
+          await button("Open Google Drive and sync").tap();
+        }
+      };
       start();
       await Promise.all([
         published(),
         page.goto("./?sync_connected=persisted#/settings/sync"),
       ]);
-      await expect(synced).toBeVisible();
-      report("first-pull");
+      await finishSync("first-pull");
       expect(parseMcpSnapshot(files[1].body).expenses).toHaveLength(expenses);
-      expect(workers).toHaveLength(1);
       const sync = async (label: string) => {
         await expect(button("Sync now")).toBeEnabled();
         start();
@@ -70,18 +85,13 @@ for (const [expenses, history] of [[100, 8], [500, 24], [2000, 50]]) {
           page.waitForResponse("**/api/mcp/inbox", { timeout: 180_000 }),
           button("Sync now").tap(),
         ]);
-        await expect(synced).toBeVisible();
-        report(label);
-        expect(workers).toHaveLength(1);
+        await finishSync(label);
       };
       await sync("unchanged");
       expect(transfers.some((t) => t.up > 0)).toBe(false);
       await page.clock.setFixedTime(new Date(date.valueOf() + 61_000));
       await sync("last-seen");
       expect(transfers.some((t) => t.path === "patch-history")).toBe(true);
-      await button("AI inbox").tap();
-      await expect(button("Check inbox")).toBeEnabled();
-
       start();
       const entry = await services.queue();
       report("mcp-add");

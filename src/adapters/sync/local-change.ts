@@ -3,8 +3,29 @@ import {
   type PortableDataset,
   type StableId,
 } from "../../domain/index.ts";
-import type { CausalSnapshot, IdPort } from "../ports/index.ts";
-import { createDatasetChange, datasetFingerprint } from "./causal.ts";
+import type {
+  CausalSnapshot,
+  IdPort,
+  LocalTransaction,
+  OperationOptions,
+} from "../ports/index.ts";
+import {
+  CAUSAL_STATE_KEY,
+  createDatasetChange,
+  datasetFingerprint,
+} from "./causal.ts";
+
+/** Records and ancestry must describe the same committed version. */
+export async function readLedgerWithHistory(
+  transaction: LocalTransaction,
+  options?: OperationOptions,
+) {
+  const [entries, stored] = await Promise.all([
+    transaction.query("records", {}, options),
+    transaction.get("sync-metadata", CAUSAL_STATE_KEY, options),
+  ]);
+  return { entries, stored };
+}
 
 /** Backup and exchange must agree on when an offline edit needs a new revision. */
 export function appendLocalChange(

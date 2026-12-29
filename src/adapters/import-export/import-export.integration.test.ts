@@ -204,8 +204,14 @@ test("full backup retains every validated history row, including barcode links a
         snapshot: compactCausalSnapshot(snapshot),
       }),
   );
+  const start = source.local.operations.length;
   const { json, bytes, document } = await createImportExportAdapter(source)
     .exportDocument();
+  expect(source.local.operations.slice(start)).toEqual([
+    "transaction:readonly",
+    "query:records",
+    `get:sync-metadata:${CAUSAL_STATE_KEY}`,
+  ]);
   expect(document.changes).toHaveLength(snapshot.changes.length);
   expect(new TextDecoder().decode(bytes)).toBe(json);
   expect(serializeCanonicalExport(structuredClone(document))).toBe(json);

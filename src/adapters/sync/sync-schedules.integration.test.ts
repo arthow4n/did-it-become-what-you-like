@@ -731,6 +731,56 @@ test("sync-schedules: compact history retains ancestry and shares unchanged reco
   );
 });
 
+test("sync-schedules: local v1 ancestry survives an offline first attempt and restart", async () => {
+  const dataset = datasetWithProject("legacy");
+  const change = createDatasetChange({
+    id: "original-change",
+    actorId: "previous-phone",
+    sequence: 1,
+    parents: [],
+    dataset,
+  });
+  const snapshot = {
+    generation: 1,
+    heads: [change.id],
+    changes: [change],
+    dataset,
+  };
+  const current = await client("phone", dataset);
+  await current.local.transaction("readwrite", (tx) =>
+    tx.put(
+      "sync-metadata",
+      CAUSAL_STATE_KEY,
+      JSON.parse(JSON.stringify({
+        type: "s402-causal-state",
+        version: 1,
+        snapshot,
+      })),
+    ));
+  const offline = createInMemoryCausalSyncPort({
+    beforeOperation: async () => {
+      throw adapterError("offline", "sync.offline");
+    },
+  });
+  await assertRejects(() => exchange(current, offline), "offline");
+  const state = await current.local.transaction(
+    "readonly",
+    (tx) => tx.get<{ version: number }>("sync-metadata", CAUSAL_STATE_KEY),
+  );
+  assertEquals(state?.version, 2);
+  const remote = createInMemoryCausalSyncPort({ initialSnapshot: snapshot });
+  const restarted = await exchange({
+    ...current,
+    ids: createFakeIdPort("restart"),
+  }, remote);
+  assertEquals(restarted.pushedChangeIds, []);
+  assertEquals(restarted.snapshot.heads, [change.id]);
+  assertEquals(restarted.snapshot.changes.map((entry) => entry.id), [
+    change.id,
+  ]);
+  assertEquals(restarted.snapshot.dataset.projects, dataset.projects);
+});
+
 test("sync-schedules: legacy Drive state migrates on edit and survives a new client", async () => {
   const fakeDrive = createFakeDrivePorts();
   await fakeDrive.authorize();

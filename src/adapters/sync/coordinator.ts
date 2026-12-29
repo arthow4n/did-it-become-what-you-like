@@ -25,7 +25,7 @@ import {
   type PersistedCausalState,
   readLocalDataset,
 } from "./causal.ts";
-import { appendLocalChange } from "./local-change.ts";
+import { appendLocalChange, readLedgerWithHistory } from "./local-change.ts";
 
 export type SyncProgress =
   | {
@@ -187,9 +187,8 @@ function prepareExchange(
   // Read records and their causal base atomically. Persist dirty edits before
   // touching the network so a failed exchange retries the very same IDs.
   return options.local.transaction("readwrite", async (tx) => {
-    const [entries, stored, recordsVersion] = await Promise.all([
-      tx.query("records", {}, operationOptions),
-      tx.get("sync-metadata", CAUSAL_STATE_KEY, operationOptions),
+    const [{ entries, stored }, recordsVersion] = await Promise.all([
+      readLedgerWithHistory(tx, operationOptions),
       tx.recordsVersion?.(),
     ]);
     const previous = stored === undefined
@@ -224,17 +223,27 @@ function reconcileLocalTransaction(
     const version = await transaction.recordsVersion?.();
     const unchanged = version !== undefined &&
       version === previous.recordsVersion;
-    const entries = unchanged ? previous.entries : await transaction.query(
-      "records",
-      {},
-      operationOptions,
-    );
+    // A peer may already have published this edit. Reusing the stale
+    // ancestry would mint a second change ID for the same purchase.
+    const { entries, stored } = unchanged
+      ? { entries: previous.entries, stored: undefined }
+      : await readLedgerWithHistory(transaction, operationOptions);
+    const base = stored === undefined
+      ? previous.snapshot
+      : parsePersistedState(stored);
+    if (
+      (!unchanged && stored === undefined) ||
+      base.generation !== previous.snapshot.generation
+    ) {
+      // A replacement or local reset invalidates this exchange. A retry
+      // starts from the replacement instead of uploading the previous data.
+      throw adapterError("unavailable", "sync.local-history-replaced");
+    }
     const records = unchanged ? previous.records : datasetFromEntries(entries);
     const currentDataset = withDeviceRecords(
       records,
       options.deviceRecords?.(),
     );
-    const base = previous.snapshot;
     const currentSnapshot = unchanged &&
         JSON.stringify(currentDataset.devices) ===
           JSON.stringify(base.dataset.devices)

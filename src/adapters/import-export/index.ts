@@ -42,9 +42,11 @@ import {
   expandCausalSnapshot,
   initialCausalSnapshot,
   parseCausalSnapshot,
-  readLocalDataset,
 } from "../sync/causal.ts";
-import { appendLocalChange } from "../sync/local-change.ts";
+import {
+  appendLocalChange,
+  readLedgerWithHistory,
+} from "../sync/local-change.ts";
 import { parseCurrentDataset } from "../../domain/schema/dataset.ts";
 
 export const IMPORT_EXPORT_RECOVERY_KEY = "s404:replace-recovery";
@@ -182,32 +184,21 @@ function pendingSnapshotValue(snapshot: CausalSnapshot): JsonValue {
   return asJsonValue(value);
 }
 
-async function readPersistedSnapshot(
-  local: LocalPort,
-  fallback: CausalSnapshot,
-  options?: OperationOptions,
-): Promise<CausalSnapshot> {
-  const value = await local.transaction(
-    "readonly",
-    (transaction) =>
-      transaction.get<JsonValue>("sync-metadata", CAUSAL_STATE_KEY, options),
-    options,
-  );
-  return value === undefined ? fallback : causalState(value) ?? (() => {
-    throw adapterError("corrupt-data", "import-export.causal-state");
-  })();
-}
-
 async function currentSnapshot(
   dependencies: ImportExportAdapterDependencies,
   options?: OperationOptions,
 ): Promise<CausalSnapshot> {
-  const dataset = await readLocalDataset(dependencies.local, options);
-  const persisted = await readPersistedSnapshot(
-    dependencies.local,
-    initialCausalSnapshot(dataset),
+  const { entries, stored } = await dependencies.local.transaction(
+    "readonly",
+    (tx) => readLedgerWithHistory(tx, options),
     options,
   );
+  const dataset = datasetFromEntries(entries);
+  if (stored === undefined) return initialCausalSnapshot(dataset);
+  const persisted = causalState(stored);
+  if (!persisted) {
+    throw adapterError("corrupt-data", "import-export.causal-state");
+  }
   return appendLocalChange(persisted, dataset, dependencies);
 }
 

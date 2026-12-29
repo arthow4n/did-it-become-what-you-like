@@ -8,6 +8,7 @@ import { createFakeIdPort } from "../../test-support/fakes/ports.ts";
 import { runCausalExchange } from "../sync/coordinator.ts";
 import {
   CAUSAL_STATE_KEY,
+  compactCausalSnapshot,
   createDatasetChange,
   createInMemoryCausalSyncPort,
   initialCausalSnapshot,
@@ -1048,6 +1049,107 @@ test("sync scans records once unless a peer commits during download or upload", 
       writer.close();
     }
   }, (op) => calls.push(op));
+});
+
+test("a second tab that already synced the edit during download owns its sole change ID", async () => {
+  await withRepository(async (repository, name) => {
+    await writeLocalDataset(repository, datasetFixture());
+    const writer = await openLocalRepository({
+      databaseName: name,
+      indexedDB,
+      keyRange: IDBKeyRange,
+    });
+    try {
+      const remote = createInMemoryCausalSyncPort();
+      const request = {
+        local: repository,
+        remote,
+        deviceId: repository.deviceId,
+        ids: createFakeIdPort("first"),
+        now: () => "2026-08-24T02:40:00.000Z",
+      };
+      await runCausalExchange(request);
+      const result = await runCausalExchange({
+        ...request,
+        remote: {
+          ...remote,
+          read: async (options) => {
+            const item = { ...expense("expense-1"), amount: "-16" };
+            await writer.transaction(
+              "readwrite",
+              (tx) => tx.put("records", item.id, item),
+            );
+            await runCausalExchange({
+              ...request,
+              local: writer,
+              ids: createFakeIdPort("second"),
+            });
+            return remote.read(options);
+          },
+        },
+      });
+      assertEquals(result.pushedChangeIds, []);
+      assertEquals(result.snapshot.changes.map((change) => change.id), [
+        "first-change-0001",
+        "second-change-0001",
+      ]);
+      assertEquals(result.snapshot.heads, ["second-change-0001"]);
+      assertEquals(result.snapshot.dataset.expenses[0].amount, "-16");
+      assertEquals(result.pendingChangeCount, 0);
+    } finally {
+      writer.close();
+    }
+  });
+});
+
+test("a replacement committed during download invalidates the old exchange before upload", async () => {
+  await withRepository(async (repository) => {
+    await writeLocalDataset(repository, datasetFixture());
+    const replacement = datasetFixture();
+    replacement.expenses[0].amount = "-90";
+    const snapshot = { ...initialCausalSnapshot(replacement), generation: 2 };
+    let uploads = 0;
+    const remote = createInMemoryCausalSyncPort({
+      beforeOperation: async (operation) => {
+        if (operation === "apply") {
+          uploads++;
+          return;
+        }
+        await repository.transaction("readwrite", async (tx) => {
+          await tx.put(
+            "records",
+            replacement.expenses[0].id,
+            replacement.expenses[0],
+          );
+          await tx.put("sync-metadata", CAUSAL_STATE_KEY, {
+            type: "s402-causal-state",
+            version: 2,
+            snapshot: compactCausalSnapshot(snapshot),
+          });
+        });
+      },
+    });
+    const request = {
+      local: repository,
+      remote,
+      deviceId: repository.deviceId,
+      ids: createFakeIdPort("first"),
+      now: () => "2026-08-24T02:40:00.000Z",
+    };
+    await rejectsWithCode(runCausalExchange(request), "unavailable");
+    assertEquals(uploads, 0);
+    assertEquals(
+      (await readLocalDataset(repository)).expenses[0].amount,
+      "-90",
+    );
+    const retried = await runCausalExchange({
+      ...request,
+      remote: createInMemoryCausalSyncPort({ initialSnapshot: snapshot }),
+    });
+    assertEquals(retried.snapshot.generation, 2);
+    assertEquals(retried.pushedChangeIds, []);
+    assertEquals(retried.snapshot.dataset.expenses[0].amount, "-90");
+  });
 });
 
 test("records and metadata returned from IndexedDB stay isolated from callers", async () => {

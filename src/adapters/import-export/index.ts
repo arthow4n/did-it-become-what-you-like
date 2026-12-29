@@ -19,13 +19,12 @@ import {
   CANONICAL_EXPORT_FORMAT,
   type CanonicalExport,
   type CanonicalExportChange,
-  createCanonicalExport,
+  createSerializedCanonicalExport,
   deduplicateImportedHistory,
   parseCanonicalExport,
   portableProjection,
   previewCanonicalImport,
   replacementGeneration,
-  serializeCanonicalExport,
 } from "../../domain/import-export/index.ts";
 import {
   datasetRecordValues,
@@ -873,14 +872,13 @@ export function createImportExportAdapter(
     options?: OperationOptions,
   ): Promise<ExportResult> => {
     const snapshot = await currentSnapshot(dependencies, options);
-    const document = createCanonicalExport({
+    const { document, json } = createSerializedCanonicalExport({
       dataset: snapshot.dataset,
       generation: snapshot.generation,
       heads: snapshot.heads,
       changes: exportedChanges(snapshot),
       exportedAt: dependencies.clock.now(),
     });
-    const json = serializeCanonicalExport(document);
     return { document, json, bytes: new TextEncoder().encode(json) };
   };
 

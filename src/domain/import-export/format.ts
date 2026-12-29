@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   canonicalizeDataset,
   formatValidationError,
+  isValidatedHistoryDataset,
   type PortableDataset,
 } from "../schema/dataset.ts";
 import { migrateToCurrent } from "../migrations/index.ts";
@@ -211,14 +212,20 @@ function migrationDescriptions(sourceSchemaVersion: number): readonly string[] {
   return migrations;
 }
 
-function sortJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJson);
+// A v2 history reuses immutable rows across many revisions. Sort those
+// objects once per export. JSON still contains every row of every revision.
+function sortJson(value: unknown, sorted: WeakMap<object, unknown>): unknown {
   if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
+  if (Array.isArray(value)) return value.map((item) => sortJson(item, sorted));
+  const cached = sorted.get(value);
+  if (cached) return cached;
+  const result = Object.fromEntries(
     Object.entries(value)
       .sort(([left], [right]) => sortCodeUnits(left, right))
-      .map(([key, entry]) => [key, sortJson(entry)]),
+      .map(([key, entry]) => [key, sortJson(entry, sorted)]),
   );
+  if (Object.isFrozen(value)) sorted.set(value, result);
+  return result;
 }
 
 function canonicalChange(change: CanonicalExportChange): CanonicalExportChange {
@@ -238,7 +245,9 @@ function canonicalChange(change: CanonicalExportChange): CanonicalExportChange {
     ...change,
     payload: {
       ...payload,
-      dataset: canonicalizeDataset(parseDataset(payload.dataset)),
+      dataset: isValidatedHistoryDataset(payload.dataset)
+        ? canonicalizeDataset(payload.dataset)
+        : parseDataset(payload.dataset),
     },
   };
 }
@@ -292,9 +301,19 @@ export function createCanonicalExport(input: {
 }
 
 export function serializeCanonicalExport(document: CanonicalExport): string {
+  return createSerializedCanonicalExport(document).json;
+}
+
+/** Validate and encode together, without trusting a mutable caller document. */
+export function createSerializedCanonicalExport(
+  input: Parameters<typeof createCanonicalExport>[0],
+): { readonly document: CanonicalExport; readonly json: string } {
   try {
-    const canonical = canonicalDocument(createCanonicalExport(document));
-    return `${JSON.stringify(sortJson(canonical))}\n`;
+    const document = createCanonicalExport(input);
+    return {
+      document,
+      json: `${JSON.stringify(sortJson(document, new WeakMap()))}\n`,
+    };
   } catch (error) {
     if (error instanceof ImportExportDomainError) throw error;
     throw new ImportExportDomainError(

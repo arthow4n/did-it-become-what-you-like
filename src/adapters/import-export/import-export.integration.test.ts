@@ -1,4 +1,5 @@
-import { test } from "vitest";
+import { expect, test } from "vitest";
+import { ledgerFixture } from "../../test-support/sync-ledger.ts";
 import {
   createGenerationProtectedCausalSyncPort,
   createImportExportAdapter,
@@ -9,6 +10,8 @@ import {
   createFakeLocalPort,
 } from "../../test-support/fakes/ports.ts";
 import {
+  CAUSAL_STATE_KEY,
+  compactCausalSnapshot,
   createDatasetChange,
   createInMemoryCausalSyncPort,
   initialCausalSnapshot,
@@ -25,7 +28,11 @@ import {
   DATASET_FORMAT,
   UNCATEGORIZED_CATEGORY_ID,
 } from "../../domain/index.ts";
-import { createCanonicalExport } from "../../domain/import-export/index.ts";
+import {
+  createCanonicalExport,
+  parseCanonicalExport,
+  serializeCanonicalExport,
+} from "../../domain/import-export/index.ts";
 
 function assert(
   condition: unknown,
@@ -183,6 +190,48 @@ async function seed(
     }
   });
 }
+
+test("full backup retains every validated history row, including barcode links and deletions", async () => {
+  const { snapshot } = ledgerFixture(30, 5);
+  const source = dependencies();
+  await seed(source.local, snapshot.dataset);
+  await source.local.transaction(
+    "readwrite",
+    (tx) =>
+      tx.put("sync-metadata", CAUSAL_STATE_KEY, {
+        type: "s402-causal-state",
+        version: 2,
+        snapshot: compactCausalSnapshot(snapshot),
+      }),
+  );
+  const { json, bytes, document } = await createImportExportAdapter(source)
+    .exportDocument();
+  expect(document.changes).toHaveLength(snapshot.changes.length);
+  expect(new TextDecoder().decode(bytes)).toBe(json);
+  expect(serializeCanonicalExport(structuredClone(document))).toBe(json);
+  const restored = parseCanonicalExport(json).document;
+  expect(restored).toEqual(document);
+  expect(restored.dataset.barcodeAssociations).toHaveLength(3);
+  expect(restored.dataset.tombstones).toEqual(snapshot.dataset.tombstones);
+  const target = createImportExportAdapter(dependencies());
+  await target.commitImport({
+    mode: "merge",
+    driveConfigured: false,
+    online: false,
+    document: restored,
+  });
+  const again = await target.exportDocument();
+  expect(again.document.dataset).toEqual(restored.dataset);
+  expect(again.document.changes).toEqual(restored.changes);
+
+  // A mutable document must be checked again, even if it originated here.
+  const altered = structuredClone(document);
+  const first = altered.changes[0].payload.dataset as PortableDataset;
+  first.barcodeAssociations[0].observationId = "missing-observation";
+  expect(() => serializeCanonicalExport(altered)).toThrow();
+  expect(() => parseCanonicalExport(JSON.stringify(altered))).toThrow();
+  expect(serializeCanonicalExport(document)).toBe(json);
+});
 
 test("import-export adapter: merge is causal and duplicate import is idempotent", async () => {
   const first = dependencies();

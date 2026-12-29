@@ -111,14 +111,6 @@ export type InMemoryCausalSyncOptions = {
 
 type JsonRecord = { readonly [key: string]: JsonValue };
 
-type AutomergeDatasetDocument = {
-  readonly records: Record<string, JsonValue>;
-};
-
-type MutableAutomergeDatasetDocument = {
-  records: Record<string, JsonValue>;
-};
-
 function asJsonValue(value: unknown): JsonValue {
   return value as JsonValue;
 }
@@ -398,66 +390,40 @@ function automergeActorId(seed: string): string {
   return (encoded + "0".repeat(32)).slice(0, 32);
 }
 
-function applyAutomergeDataset(
-  base: Automerge.Doc<AutomergeDatasetDocument>,
-  dataset: PortableDataset,
-  actor: string,
-): Automerge.Doc<AutomergeDatasetDocument> {
-  const nextRecords = Object.fromEntries(
-    [...recordMap(dataset).entries()].map(([key, value]) => [
-      key,
-      cloneJson(value),
-    ]),
+/**
+ * Each record has its own independent map in the Automerge projection. Recreate
+ * only the one with competing fields. Both branches still fork the same base
+ * and use the original actors, including when a field is removed.
+ */
+function automergeRecordMerge(
+  current: JsonRecord,
+  incoming: JsonRecord,
+  base: JsonRecord | undefined,
+): JsonRecord {
+  const document = Automerge.from<{ record?: JsonRecord }>(
+    base === undefined ? {} : { record: cloneJson(base) },
+    { actor: automergeActorId("causal-base") },
   );
-  const document = Automerge.clone(base, { actor: automergeActorId(actor) });
-  return Automerge.change(document, {
-    message: "apply causal dataset projection",
-  }, (draft: unknown) => {
-    const mutable = draft as MutableAutomergeDatasetDocument;
-    for (const key of Object.keys(mutable.records)) {
-      if (!(key in nextRecords)) delete mutable.records[key];
-    }
-    for (const [key, value] of Object.entries(nextRecords)) {
-      const existing = asJsonRecord(mutable.records[key]);
-      if (existing === undefined) {
-        mutable.records[key] = value;
-        continue;
-      }
-      const mutableRecord = existing as Record<string, JsonValue>;
-      for (const field of Object.keys(mutableRecord)) {
-        delete mutableRecord[field];
-      }
-      for (const [field, fieldValue] of Object.entries(value as JsonRecord)) {
-        mutableRecord[field] = cloneJson(fieldValue);
-      }
-    }
-  });
-}
-
-function automergeDatasetMerge(
-  current: PortableDataset,
-  incoming: PortableDataset,
-  base: PortableDataset,
-): Automerge.Doc<AutomergeDatasetDocument> {
-  const baseDocument = Automerge.from<AutomergeDatasetDocument>({
-    records: Object.fromEntries(
-      [...recordMap(base).entries()].map(([key, value]) => [
-        key,
-        cloneJson(value),
-      ]),
-    ),
-  }, { actor: automergeActorId("causal-base") });
-  const currentDocument = applyAutomergeDataset(
-    baseDocument,
-    current,
-    "causal-current",
-  );
-  const incomingDocument = applyAutomergeDataset(
-    baseDocument,
-    incoming,
-    "causal-incoming",
-  );
-  return Automerge.merge(currentDocument, incomingDocument);
+  const branch = (value: JsonRecord, actor: string) =>
+    Automerge.change(
+      Automerge.clone(document, { actor: automergeActorId(actor) }),
+      (draft) => {
+        // Preserve map creation (vs. field updates) for concurrent additions.
+        if (draft.record === undefined) {
+          draft.record = cloneJson(value);
+          return;
+        }
+        const record = draft.record as Record<string, JsonValue>;
+        for (const key of Object.keys(record)) delete record[key];
+        for (const [key, field] of Object.entries(value)) {
+          record[key] = cloneJson(field);
+        }
+      },
+    );
+  return Automerge.merge(
+    branch(current, "causal-current"),
+    branch(incoming, "causal-incoming"),
+  ).record ?? {};
 }
 
 function hasAutomergeFieldConflict(
@@ -507,7 +473,6 @@ function mergeRecords(
   current: JsonRecord,
   incoming: JsonRecord,
   base: JsonRecord | undefined,
-  automerged: JsonRecord,
   change: CausalChange,
   relatedChangeIds: readonly StableId[],
 ): {
@@ -520,6 +485,7 @@ function mergeRecords(
     ...(base === undefined ? [] : Object.keys(base)),
   ]);
   const merged: Record<string, JsonValue> = {};
+  let automerged: JsonRecord | undefined;
   const conflicts: CausalConflict["conflict"][] = [];
   for (const key of [...keys].sort(compareCodeUnits)) {
     const currentValue = current[key];
@@ -537,6 +503,7 @@ function mergeRecords(
       if (currentValue !== undefined) merged[key] = currentValue;
       continue;
     }
+    automerged ??= automergeRecordMerge(current, incoming, base);
     if (hasAutomergeFieldConflict(automerged, key)) {
       if (currentValue !== undefined) merged[key] = currentValue;
       conflicts.push(
@@ -569,9 +536,6 @@ function mergeDatasets(
   readonly dataset: PortableDataset;
   readonly conflicts: readonly CausalConflict["conflict"][];
 } {
-  // Most syncs are sequential or touch disjoint records. Build the expensive
-  // Automerge document only when a record actually has concurrent edits.
-  let automerged: AutomergeDatasetDocument["records"] | undefined;
   const currentMap = recordMap(current);
   const incomingMap = recordMap(incoming);
   const baseMap = recordMap(base);
@@ -610,12 +574,10 @@ function mergeDatasets(
     const incomingObject = asJsonRecord(incomingValue);
     const baseObject = asJsonRecord(baseValue);
     if (currentObject && incomingObject) {
-      automerged ??= automergeDatasetMerge(current, incoming, base).records;
       const result = mergeRecords(
         currentObject,
         incomingObject,
         baseObject,
-        asJsonRecord(automerged[key]) ?? {},
         change,
         relatedChangeIds,
       );

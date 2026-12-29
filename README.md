@@ -53,7 +53,9 @@ Use the Node.js version in `.node-version`. Run `npm ci` and `npm run dev` for
 the frontend. Run `npm run verify` for the CI quality gate. The Worker and its
 local D1 database are described in [Deployment](DEPLOYMENT.md). Barcode
 metadata enrichment, scoped identifiers, and MCP workflows are documented in
-[Barcode Enrichment](docs/barcode-enrichment.md).
+[Barcode Enrichment](docs/barcode-enrichment.md). See
+[Synchronization performance](docs/sync-performance.md) for the synthetic
+phone benchmark, compatibility checks and remaining transfer costs.
 
 ## Release operations
 

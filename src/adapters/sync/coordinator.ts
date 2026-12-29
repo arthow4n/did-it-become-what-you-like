@@ -13,6 +13,7 @@ import type { Device, PortableDataset, StableId } from "../../domain/index.ts";
 import {
   CAUSAL_STATE_KEY,
   CAUSAL_STATE_VERSION,
+  cloneCausalChange,
   compactCausalSnapshot,
   createDatasetChange,
   datasetEntries,
@@ -333,7 +334,7 @@ export async function runCausalExchange(
     {
       generation: pulledLocal.generation,
       heads: pulledLocal.heads,
-      changes: pulledLocal.changes.map((change) => structuredClone(change)),
+      changes: pulledLocal.changes.map(cloneCausalChange),
     },
     operationOptions,
   );

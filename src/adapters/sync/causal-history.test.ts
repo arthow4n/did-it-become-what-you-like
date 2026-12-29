@@ -32,6 +32,40 @@ test("all historical datasets retain record identity, ancestry, and nested barco
   expect(packed).toEqual(fixture().packed);
 });
 
+test("sharing is confined to immutable records in one decoded history", () => {
+  const { packed } = fixture();
+  const read = () =>
+    expandCausalSnapshot(packed).changes.map((change) =>
+      (change.payload as unknown as CausalDatasetPayload).dataset
+    );
+  const [first, next] = read();
+  expect(first.expenses[0]).toBe(next.expenses[0]);
+  expect(Object.isFrozen(first)).toBe(true);
+  expect(Object.isFrozen(first.products)).toBe(true);
+  expect(Object.isFrozen(first.products[0].attributes)).toBe(true);
+  expect(Object.isFrozen(packed.records[0])).toBe(false);
+  expect(read()[0].expenses[0]).not.toBe(first.expenses[0]);
+  const copy = structuredClone(first);
+  copy.products[0].attributes!.size = 400;
+  expect(next.products[0].attributes!.size).toBe(100);
+});
+
+test("unknown record types, repeated settings, and malformed indexes cannot be hidden in history", () => {
+  const { packed } = fixture();
+  const refs = packed.changes[0].records;
+  const settings = refs.find((index) =>
+    packed.records[index].type === "portable-settings"
+  )!;
+  const invalid = packed.records.push({ type: "unknown", id: "unused" }) - 1;
+  for (const index of [settings, invalid, 0.1, -1, NaN, invalid + 1]) {
+    refs.push(index);
+    expect(() => expandCausalSnapshot(packed)).toThrow(
+      expect.objectContaining({ code: "corrupt-data" }),
+    );
+    refs.pop();
+  }
+});
+
 test.each([
   "project-market",
   "receipt-0",

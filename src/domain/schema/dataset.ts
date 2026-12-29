@@ -140,7 +140,7 @@ export function groupRecordValuesIntoDataset<T>(values: readonly T[]): {
 type DatasetLike = Omit<PortableDataset, "schemaVersion" | "format">;
 
 function addIssue(
-  ctx: z.RefinementCtx,
+  ctx: Pick<z.RefinementCtx, "addIssue">,
   path: PropertyKey[],
   message: string,
 ): void {
@@ -149,7 +149,7 @@ function addIssue(
 
 function validateDatasetInvariants(
   dataset: DatasetLike & { schemaVersion?: number; format?: string },
-  ctx: z.RefinementCtx,
+  ctx: Pick<z.RefinementCtx, "addIssue">,
 ): void {
   const observations = dataset.barcodeObservations ?? [];
   const associations = dataset.barcodeAssociations ?? [];
@@ -531,6 +531,87 @@ function validateDatasetInvariants(
       );
     }
   });
+}
+
+// A compact history can reference one purchase thousands of times. Parse
+// each table entry through the very same record schema as a full dataset.
+// The table is private to one decode, never keyed by a user or change ID.
+function parseTableRecord(value: unknown) {
+  const type = (value as { type?: unknown } | null)?.type;
+  if (type === "portable-settings") return PortableSettingsSchema.parse(value);
+  if (
+    typeof type !== "string" ||
+    !Object.hasOwn(DATASET_RECORD_TYPE_TO_GROUP, type)
+  ) {
+    throw new Error("Unknown historical record");
+  }
+  const group = DATASET_RECORD_TYPE_TO_GROUP[
+    type as keyof typeof DATASET_RECORD_TYPE_TO_GROUP
+  ];
+  const field = PortableDatasetSchema.shape[group];
+  const array = "element" in field ? field : field.unwrap();
+  return array.element.parse(value);
+}
+
+function freezeRecord(value: unknown): void {
+  if (value === null || typeof value !== "object") return;
+  for (const child of Object.values(value)) freezeRecord(child);
+  Object.freeze(value);
+}
+
+// A caller cannot opt out of validation by freezing its own input. Only
+// internally parsed, deeply immutable historical values carry this identity.
+// structuredClone, JSON, IndexedDB and worker messages drop the identity.
+const validatedHistory = new WeakSet<object>();
+
+export function isValidatedHistoryDataset(
+  value: unknown,
+): value is PortableDataset {
+  return typeof value === "object" && value !== null &&
+    validatedHistory.has(value);
+}
+
+export function createHistoryDatasetReader(records: readonly unknown[]) {
+  const cache = new Map<number, ReturnType<typeof parseTableRecord>>();
+  const invalid = (): never => {
+    throw new Error("Invalid historical dataset");
+  };
+  return (references: unknown): PortableDataset => {
+    if (!Array.isArray(references)) return invalid();
+    const values = [];
+    let settingsCount = 0;
+    for (const index of references) {
+      if (
+        !Number.isSafeInteger(index) || index < 0 || index >= records.length
+      ) {
+        return invalid();
+      }
+      let record = cache.get(index);
+      if (record === undefined) {
+        record = parseTableRecord(records[index]);
+        freezeRecord(record);
+        cache.set(index, record);
+      }
+      if (record.type === "portable-settings") settingsCount++;
+      values.push(record);
+    }
+    const { groups, settings } = groupRecordValuesIntoDataset(values);
+    // No implicit defaults or repairs when decoding a complete history.
+    if (settingsCount !== 1 || !settings) return invalid();
+    const dataset = {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      format: DATASET_FORMAT,
+      ...groups,
+      settings,
+    } as PortableDataset;
+    // Even when all the individual records are valid, each historical
+    // combination must satisfy uniqueness, category, receipt and barcode rules.
+    validateDatasetInvariants(dataset, { addIssue: invalid });
+    for (const group of Object.values(groups)) Object.freeze(group);
+    Object.freeze(dataset);
+    validatedHistory.add(dataset);
+    return dataset;
+  };
 }
 
 export function parseCurrentDataset(input: unknown): PortableDataset {

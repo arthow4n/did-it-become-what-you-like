@@ -15,11 +15,13 @@ import {
   type OperationOptions,
 } from "../ports/index.ts";
 import {
+  createHistoryDatasetReader,
   CURRENT_SCHEMA_VERSION,
   DATASET_FORMAT,
   datasetRecordValues,
   exportDataset,
   groupRecordValuesIntoDataset,
+  isValidatedHistoryDataset,
   parseCurrentDataset,
   type PortableDataset,
   type StableId,
@@ -123,7 +125,7 @@ function asJsonRecord(value: unknown): JsonRecord | undefined {
 }
 
 function equalJson(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  return left === right || JSON.stringify(left) === JSON.stringify(right);
 }
 
 function compareCodeUnits(left: string, right: string): number {
@@ -143,8 +145,26 @@ function safeId(value: unknown, operation: string): StableId {
   }
 }
 
+export function cloneCausalChange(change: CausalChange): CausalChange {
+  const payload = asJsonRecord(change.payload);
+  if (!payload || !isValidatedHistoryDataset(payload.dataset)) {
+    return structuredClone(change);
+  }
+  const { dataset, ...rest } = payload;
+  return {
+    ...change,
+    parents: [...change.parents],
+    payload: { ...structuredClone(rest), dataset },
+  };
+}
+
 function cloneSnapshot(snapshot: CausalSnapshot): CausalSnapshot {
-  return structuredClone(snapshot);
+  return {
+    generation: snapshot.generation,
+    heads: [...snapshot.heads],
+    changes: snapshot.changes.map(cloneCausalChange),
+    dataset: cloneJson(snapshot.dataset),
+  };
 }
 
 export function emptyPortableDataset(): PortableDataset {
@@ -292,7 +312,9 @@ function datasetPayload(
     return {
       type: "causal-dataset",
       schemaVersion: CAUSAL_SYNC_SCHEMA_VERSION,
-      dataset: parseCurrentDataset(object.dataset),
+      dataset: isValidatedHistoryDataset(object.dataset)
+        ? object.dataset
+        : parseCurrentDataset(object.dataset),
     };
   } catch {
     throw adapterError("corrupt-data", operation);
@@ -550,7 +572,7 @@ function mergeDatasets(
     const currentValue = currentMap.get(key);
     const incomingValue = incomingMap.get(key);
     const baseValue = baseMap.get(key);
-    if (equalJson(currentValue, incomingValue)) {
+    if (incomingValue === baseValue || equalJson(currentValue, incomingValue)) {
       if (currentValue !== undefined) merged.set(key, currentValue);
       continue;
     }
@@ -674,7 +696,7 @@ export function mergeCausalSnapshots(
   const allChanges = new Map<StableId, CausalChange>();
   for (const change of [...current.changes, ...incoming.changes]) {
     if (!allChanges.has(change.id)) {
-      allChanges.set(change.id, structuredClone(change));
+      allChanges.set(change.id, cloneCausalChange(change));
     }
   }
   const knownIds = new Set(current.changes.map((change) => change.id));
@@ -762,7 +784,9 @@ export function parseCausalSnapshot(value: unknown): CausalSnapshot {
       changes: object.changes.map((change) =>
         parseChange(change, "sync.snapshot")
       ),
-      dataset: parseCurrentDataset(object.dataset),
+      dataset: isValidatedHistoryDataset(object.dataset)
+        ? cloneJson(object.dataset)
+        : parseCurrentDataset(object.dataset),
     };
   } catch (error) {
     if (error instanceof Error && error.name === "AdapterError") throw error;
@@ -787,8 +811,14 @@ function initialSnapshot(
 export function compactCausalSnapshot(snapshot: CausalSnapshot): JsonValue {
   const records: JsonValue[] = [];
   const indexes = new Map<string, number>();
+  const shared = new WeakMap<object, number>();
   const pack = (dataset: PortableDataset): number[] =>
     datasetValues(dataset).map((record) => {
+      if (record === null || typeof record !== "object") {
+        throw adapterError("corrupt-data", "sync.pack");
+      }
+      const cached = shared.get(record);
+      if (cached !== undefined) return cached;
       const key = JSON.stringify(record);
       let index = indexes.get(key);
       if (index === undefined) {
@@ -796,6 +826,7 @@ export function compactCausalSnapshot(snapshot: CausalSnapshot): JsonValue {
         indexes.set(key, index);
         records.push(record);
       }
+      shared.set(record, index);
       return index;
     });
   const changes = snapshot.changes.map((change) => ({
@@ -822,36 +853,13 @@ export function expandCausalSnapshot(value: unknown): CausalSnapshot {
   ) {
     throw adapterError("corrupt-data", "sync.compact-snapshot");
   }
-  const records = object.records;
+  const readDataset = createHistoryDatasetReader(object.records);
   const unpack = (references: unknown): PortableDataset => {
-    if (!Array.isArray(references)) {
+    try {
+      return readDataset(references);
+    } catch {
       throw adapterError("corrupt-data", "sync.compact-snapshot");
     }
-    const entries = references.map((index: unknown) => {
-      if (
-        typeof index !== "number" || !Number.isSafeInteger(index) ||
-        index < 0 || index >= records.length
-      ) {
-        throw adapterError("corrupt-data", "sync.compact-snapshot");
-      }
-      const record = asJsonRecord(records[index]);
-      if (!record || typeof record.id !== "string") {
-        throw adapterError("corrupt-data", "sync.compact-snapshot");
-      }
-      return { key: record.id, value: record };
-    });
-    const dataset = datasetFromEntries(entries);
-    // Do not silently repair missing system records or ignore unknown records
-    // in a remote format that promises a complete, lossless dataset.
-    const decoded = datasetValues(dataset);
-    const keys = new Set(entries.map((entry) => recordKey(entry.value)));
-    if (
-      decoded.length !== entries.length || keys.size !== entries.length ||
-      decoded.some((record) => !keys.has(recordKey(record)))
-    ) {
-      throw adapterError("corrupt-data", "sync.compact-snapshot");
-    }
-    return dataset;
   };
   return parseCausalSnapshot({
     generation: object.generation,
@@ -941,7 +949,7 @@ export function createDriveCausalSyncPort(
       return {
         generation: snapshot.generation,
         heads: [...snapshot.heads],
-        changes: snapshot.changes.map((change) => structuredClone(change)),
+        changes: snapshot.changes.map(cloneCausalChange),
       };
     },
     applyPacket: async (
@@ -1048,7 +1056,7 @@ export function createInMemoryCausalSyncPort(
       return {
         generation: current.generation,
         heads: [...current.heads],
-        changes: current.changes.map((change) => structuredClone(change)),
+        changes: current.changes.map(cloneCausalChange),
       };
     },
     applyPacket: async (packet, operationOptions) => {

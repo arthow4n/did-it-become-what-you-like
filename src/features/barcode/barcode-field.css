@@ -55,6 +55,11 @@
   --frame-color: var(--color-info);
 }
 
+.barcode-field__feedback[data-wide="true"] {
+  border-inline-width: var(--space-8);
+  border-bottom-width: var(--space-7);
+}
+
 .barcode-field__starting {
   position: absolute;
   inset: 0;

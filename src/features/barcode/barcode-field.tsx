@@ -348,7 +348,13 @@ function BarcodeCameraPreview({
   onRetry: () => void;
 }) {
   const previous = useRef(new Set<string>());
-  const [feedback, setFeedback] = useState<{ added: boolean } | null>(null);
+  const [feedback, setFeedback] = useState<
+    {
+      added: boolean;
+      wide: boolean;
+      shownAt: number;
+    } | null
+  >(null);
   const { preview, state } = useBarcodeCamera(true, (codes) => {
     const result = onCodes(codes);
     // A held package is one detection. Re-arm when it leaves the frame,
@@ -359,9 +365,17 @@ function BarcodeCameraPreview({
     }
     const entered = [...result.keys].some((key) => !previous.current.has(key));
     previous.current = result.keys;
-    // Intermittent reads must not keep restarting an already visible repeat cue.
-    if (result.added || (entered && (!feedback || feedback.added))) {
-      setFeedback({ added: result.added });
+    // Coalesce noisy repeat reads within 450 ms, but always acknowledge
+    // new additions. Vary the frame width without blinking the preview off.
+    const shownAt = performance.now();
+    const rapidRepeat = feedback && !feedback.added &&
+      shownAt - feedback.shownAt < 450;
+    if (result.added || (entered && !rapidRepeat)) {
+      setFeedback({
+        added: result.added,
+        wide: feedback?.wide === false,
+        shownAt,
+      });
     }
   });
   useEffect(() => {
@@ -404,6 +418,7 @@ function BarcodeCameraPreview({
               <div
                 aria-live="polite"
                 className="barcode-field__feedback"
+                data-wide={feedback?.wide}
                 data-result={feedback
                   ? (feedback.added ? "added" : "known")
                   : undefined}

@@ -118,7 +118,9 @@ test("camera continuously adds new codes verbatim including QR, suppresses same-
         value: vi.fn().mockResolvedValue(undefined),
       });
       const onChange = vi.fn();
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "performance"],
+      });
       const view = render(<ControlledField onChange={onChange} />);
       fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
       const advance = async (ms: number) => {
@@ -127,14 +129,19 @@ test("camera continuously adds new codes verbatim including QR, suppresses same-
         });
       };
       await advance(0);
-      expect(view.getByText("Added")).toBeTruthy();
+      expect(view.getByText("Added").dataset.wide).toBe("false");
       await advance(180); // A different product arrives before the first cue expires.
+      expect(view.getByText("Added").dataset.wide).toBe("true");
       detect.mockResolvedValueOnce([]);
       await advance(360);
-      expect(view.getByText("Already scanned")).toBeTruthy();
-      await advance(300);
-      expect(view.getByText("Already scanned")).toBeTruthy();
-      await advance(600); // Held codes neither extend the cue nor turn it into a duplicate.
+      expect(view.getByText("Already scanned").dataset.wide).toBe("false");
+      detect.mockResolvedValueOnce([]);
+      await advance(360); // A brief dropout should not flicker.
+      expect(view.getByText("Already scanned").dataset.wide).toBe("false");
+      detect.mockResolvedValueOnce([]);
+      await advance(360); // Re-presented while the previous cue is still visible.
+      expect(view.getByText("Already scanned").dataset.wide).toBe("true");
+      await advance(900); // Held codes do not extend the cue.
       expect(view.queryByText("Added")).toBeNull();
       expect(view.queryByText("Already scanned")).toBeNull();
       detect.mockResolvedValueOnce([]);

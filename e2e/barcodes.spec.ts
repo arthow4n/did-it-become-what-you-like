@@ -18,7 +18,11 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
       }
 
       async detect() {
-        if (sessionStorage.getItem("scan-fixture") !== "active") return [];
+        const fixture = sessionStorage.getItem("scan-fixture");
+        if (fixture === "first") {
+          return [{ format: "upc_a", rawValue: "036000291452" }];
+        }
+        if (fixture !== "active") return [];
         return [
           { format: "upc_a", rawValue: "036000291452" },
           { format: "ean_13", rawValue: "0036000291452" },
@@ -69,19 +73,21 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
   });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
-  await page.evaluate(() => sessionStorage.setItem("scan-fixture", "active"));
+  await page.evaluate(() => sessionStorage.setItem("scan-fixture", "first"));
   await trigger.click();
   const scanner = page.getByRole("dialog", { name: "Barcodes" });
   await expect(scanner).toBeVisible();
   await expect(scanner.getByLabel("Live barcode camera preview")).toBeVisible();
   await expect(scanner.getByRole("textbox", { name: "Enter barcode" }))
     .toBeVisible();
-  await expect(scanner.getByRole("status")).toContainText(
-    "2 barcodes on this entry",
-  );
   const added = scanner.getByText("Added", { exact: true });
   await expect(added).toBeInViewport();
   await expect(added).toHaveCSS("border-inline-start-width", "20px");
+  await page.evaluate(() => sessionStorage.setItem("scan-fixture", "active"));
+  await expect(added).toHaveCSS("border-inline-start-width", "40px");
+  await expect(scanner.getByRole("status")).toContainText(
+    "2 barcodes on this entry",
+  );
   await expect(added).toHaveCount(0);
   await scanner.getByRole("button", { name: "Done", exact: true }).click();
   await expect(scanner).toHaveCount(0);

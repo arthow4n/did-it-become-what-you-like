@@ -378,30 +378,32 @@ export function useMcpRuntime({
     [awaitingFirstPull, driveAdapter, driveAuthorized, mcpClient, repository],
   );
 
-  // Reconcile after every completed Google Drive sync.
+  // The first pull can enable the inbox and complete a Drive sync in the
+  // same render. One full check covers both signals. Later syncs still queue
+  // behind an in-flight check, as do real returns from ChatGPT.
+  const launchCheckRef = useRef<typeof runInboxReconcile | null>(null);
   useEffect(() => {
-    if (
-      syncLastSyncedAt === null ||
-      syncLastSyncedAt === handledSyncRef.current ||
-      !driveAuthorized ||
-      !mcpClient ||
-      !driveAdapter
-    ) {
-      return;
-    }
-    handledSyncRef.current = syncLastSyncedAt;
-    void runInboxReconcile(true);
+    const ready = !awaitingFirstPull && driveAuthorized && mcpClient &&
+      driveAdapter;
+    const launch = ready && persistedDriveReady ? runInboxReconcile : null;
+    const newSession = launch !== null && launch !== launchCheckRef.current;
+    launchCheckRef.current = launch;
+    if (!ready) return;
+    const completed = syncLastSyncedAt !== null &&
+      syncLastSyncedAt !== handledSyncRef.current;
+    if (completed) handledSyncRef.current = syncLastSyncedAt;
+    if (newSession || completed) void runInboxReconcile(completed);
   }, [
+    awaitingFirstPull,
     driveAdapter,
     driveAuthorized,
     mcpClient,
+    persistedDriveReady,
     runInboxReconcile,
     syncLastSyncedAt,
   ]);
 
-  // Also check the lightweight Worker inbox on app launch / Drive authorization
-  // and whenever the user returns to the app tab (e.g. switching back from
-  // ChatGPT or Gemini), without waiting for the 1-hour Drive sync cooldown.
+  // Check on return without waiting for the one-hour Drive sync cooldown.
   useEffect(() => {
     if (
       !persistedDriveReady || !driveAuthorized || !mcpClient || !driveAdapter
@@ -409,7 +411,6 @@ export function useMcpRuntime({
       return;
     }
     lastForegroundCheckAtRef.current = Date.now();
-    void runInboxReconcile(false);
 
     const handleForegroundReturn = (event: Event) => {
       if (

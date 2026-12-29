@@ -23,9 +23,12 @@ test("returning from chat, correcting AI entries and reviewing them on the phone
   await expect(heading("Google Drive sync")).toBeVisible();
   await button("Connect Google Drive").tap();
   await expect(page.getByText("Synced", { exact: true })).toBeVisible();
+  await button("AI inbox").tap();
+  await expect(button("Check inbox")).toBeEnabled();
+  await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "inboxReads"))).toBe(1);
   await button("Expenses").tap();
   await expect(heading("Expenses")).toBeVisible();
-  await page.waitForFunction(() => Reflect.get(window, "inboxReads") > 0);
   await returnFromChat(page);
   const summary = button(/6 entries added by AI/);
   await expect(summary).toBeVisible({ timeout: 8000 });

@@ -260,3 +260,46 @@ test("independent roots, forks and unresolved parents take normal merge paths at
     );
   }
 });
+
+test.each(
+  [
+    [false, "b"],
+    [true, "a"],
+  ] as const,
+)(
+  "concurrent additions retain the original Automerge map winner with an earlier edit = %s",
+  (earlierEdit, expected) => {
+    const { snapshot } = ledgerFixture(3, 2);
+    const add = (actor: string) => {
+      const dataset = structuredClone(snapshot.dataset);
+      if (actor === "a" && earlierEdit) {
+        dataset.categories[1].description =
+          "a much longer description in another row";
+      }
+      dataset.expenses.push({
+        ...dataset.expenses[1],
+        id: "same-id",
+        description: actor,
+      });
+      const change = createDatasetChange({
+        id: actor,
+        actorId: actor,
+        sequence: 1,
+        parents: snapshot.heads,
+        dataset,
+      });
+      return {
+        ...snapshot,
+        heads: [actor],
+        changes: [...snapshot.changes, change],
+        dataset,
+      };
+    };
+    const result = mergeCausalSnapshots(add("a"), add("b"));
+    const value = result.snapshot.dataset.expenses.find((e) =>
+      e.id === "same-id"
+    );
+    expect(value?.description).toBe(expected);
+    expect(result.conflicts).toEqual([]);
+  },
+);

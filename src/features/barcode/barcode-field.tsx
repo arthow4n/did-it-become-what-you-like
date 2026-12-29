@@ -1,4 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ScanBarcode, X } from "lucide-react";
 import {
   AdaptiveDialog,
@@ -105,11 +111,11 @@ export function BarcodeField({
 
       for (const item of valid) {
         const key = identityKey(item.rawValue, item.symbology);
-        if (seenBatch.has(key)) continue;
-        seenBatch.add(key);
-        if (!manual && (currentKeys.has(key) || suppressed.current.has(key))) {
+        if (seenBatch.has(key) || (!manual && suppressed.current.has(key))) {
           continue;
         }
+        seenBatch.add(key);
+        if (!manual && currentKeys.has(key)) continue;
         if (
           latest.current.length + additions.length >= MAX_BARCODES_PER_RECORD
         ) {
@@ -130,7 +136,7 @@ export function BarcodeField({
 
       if (!additions.length) {
         if (manual) setMessage("That barcode is already added.");
-        return;
+        return { keys: seenBatch, added: false };
       }
       const next = BarcodeObservationDraftsSchema.safeParse([
         ...latest.current,
@@ -148,6 +154,7 @@ export function BarcodeField({
           : `Added ${additions.length} barcodes.`,
       );
       if (manual) setEntry("");
+      return { keys: seenBatch, added: true };
     },
     [onChange],
   );
@@ -335,10 +342,33 @@ function BarcodeCameraPreview({
   onCodes,
   onRetry,
 }: {
-  onCodes: (codes: readonly CapturedBarcode[]) => void;
+  onCodes: (
+    codes: readonly CapturedBarcode[],
+  ) => { keys: Set<string>; added: boolean } | undefined;
   onRetry: () => void;
 }) {
-  const { preview, state } = useBarcodeCamera(true, onCodes);
+  const previous = useRef(new Set<string>());
+  const [feedback, setFeedback] = useState<{ added: boolean } | null>(null);
+  const { preview, state } = useBarcodeCamera(true, (codes) => {
+    const result = onCodes(codes);
+    // A held package is one detection. Re-arm when it leaves the frame,
+    // even if its normalized identity is already on this record.
+    if (!result) {
+      previous.current.clear();
+      return;
+    }
+    const entered = [...result.keys].some((key) => !previous.current.has(key));
+    previous.current = result.keys;
+    // Intermittent reads must not keep restarting an already visible repeat cue.
+    if (result.added || (entered && (!feedback || feedback.added))) {
+      setFeedback({ added: result.added });
+    }
+  });
+  useEffect(() => {
+    if (!feedback) return;
+    const timeout = setTimeout(() => setFeedback(null), 800);
+    return () => clearTimeout(timeout);
+  }, [feedback]);
   return (
     <Stack gap={2}>
       {state.kind === "error"
@@ -371,9 +401,20 @@ function BarcodeCameraPreview({
                     Starting camera…
                   </div>
                 )}
+              <div
+                aria-live="polite"
+                className="barcode-field__feedback"
+                data-result={feedback
+                  ? (feedback.added ? "added" : "known")
+                  : undefined}
+              >
+                {feedback
+                  ? (feedback.added ? "Added" : "Already scanned")
+                  : null}
+              </div>
             </div>
             <Text tone="secondary">
-              Show one product barcode at a time. When it’s added, move to the
+              Show one barcode at a time. When the frame lights up, move to the
               next.
             </Text>
           </>

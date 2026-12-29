@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { act, useState } from "react";
 import { expect, test, vi } from "vitest";
 import type { BarcodeObservationDraft } from "../../domain/index.ts";
 import { withComponentHarness } from "../../test-support/component-harness.tsx";
@@ -80,7 +80,7 @@ test("manual entry preserves leading zeroes, allows repeated observations, never
 });
 
 test("camera continuously adds new codes verbatim including QR, suppresses same-frame duplicates, and closes its stream", async () => {
-  await withComponentHarness(async ({ window, render, fireEvent, waitFor }) => {
+  await withComponentHarness(async ({ window, render, fireEvent }) => {
     const stop = vi.fn();
     const stream = new window.MediaStream();
     Object.defineProperty(stream, "getTracks", { value: () => [{ stop }] });
@@ -118,11 +118,28 @@ test("camera continuously adds new codes verbatim including QR, suppresses same-
         value: vi.fn().mockResolvedValue(undefined),
       });
       const onChange = vi.fn();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const view = render(<ControlledField onChange={onChange} />);
       fireEvent.click(view.getByRole("button", { name: "Barcodes" }));
-      await waitFor(() =>
-        expect(detect.mock.calls.length).toBeGreaterThanOrEqual(3)
-      );
+      const advance = async (ms: number) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      await advance(0);
+      expect(view.getByText("Added")).toBeTruthy();
+      await advance(180); // A different product arrives before the first cue expires.
+      detect.mockResolvedValueOnce([]);
+      await advance(360);
+      expect(view.getByText("Already scanned")).toBeTruthy();
+      await advance(300);
+      expect(view.getByText("Already scanned")).toBeTruthy();
+      await advance(600); // Held codes neither extend the cue nor turn it into a duplicate.
+      expect(view.queryByText("Added")).toBeNull();
+      expect(view.queryByText("Already scanned")).toBeNull();
+      detect.mockResolvedValueOnce([]);
+      await advance(360);
+      expect(view.getByText("Already scanned")).toBeTruthy();
       expect(getUserMedia).toHaveBeenCalledWith({
         audio: false,
         video: { facingMode: { ideal: "environment" } },
@@ -168,9 +185,11 @@ test("camera continuously adds new codes verbatim including QR, suppresses same-
       ]);
       fireEvent.click(view.getByRole("button", { name: "Done" }));
       expect(stop).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
       expect(view.queryByLabelText("Live barcode camera preview")).toBeNull();
       view.unmount();
     } finally {
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });

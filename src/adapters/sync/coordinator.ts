@@ -4,6 +4,7 @@ import {
   type CausalSyncPort,
   type IdPort,
   type JsonValue,
+  type LocalEntry,
   type LocalPort,
   type LocalTransaction,
   type OperationOptions,
@@ -15,9 +16,7 @@ import {
   CAUSAL_STATE_VERSION,
   cloneCausalChange,
   compactCausalSnapshot,
-  createDatasetChange,
   datasetEntries,
-  datasetFingerprint,
   datasetFromEntries,
   expandCausalSnapshot,
   initialCausalSnapshot,
@@ -26,6 +25,7 @@ import {
   type PersistedCausalState,
   readLocalDataset,
 } from "./causal.ts";
+import { appendLocalChange } from "./local-change.ts";
 
 export type SyncProgress =
   | {
@@ -105,20 +105,6 @@ function parsePersistedState(value: unknown): CausalSnapshot {
     : parseCausalSnapshot(object.snapshot);
 }
 
-async function readPersistedSnapshot(
-  local: LocalPort,
-  fallback: CausalSnapshot,
-  options?: OperationOptions,
-): Promise<CausalSnapshot> {
-  const value = await local.transaction(
-    "readonly",
-    (transaction) =>
-      transaction.get<JsonValue>("sync-metadata", CAUSAL_STATE_KEY, options),
-    options,
-  );
-  return value === undefined ? fallback : parsePersistedState(value);
-}
-
 async function persistSnapshot(
   transaction: LocalTransaction,
   snapshot: CausalSnapshot,
@@ -129,12 +115,6 @@ async function persistSnapshot(
     version: CAUSAL_STATE_VERSION,
     snapshot: compactCausalSnapshot(snapshot),
   };
-  const existing = await transaction.get(
-    "sync-metadata",
-    CAUSAL_STATE_KEY,
-    options,
-  );
-  if (JSON.stringify(existing) === JSON.stringify(value)) return;
   await transaction.put(
     "sync-metadata",
     CAUSAL_STATE_KEY,
@@ -171,37 +151,6 @@ export async function rebuildPersistedCausalState(
   );
 }
 
-function appendLocalChange(
-  snapshot: CausalSnapshot,
-  dataset: PortableDataset,
-  deviceId: StableId,
-  ids: Pick<IdPort, "next">,
-): CausalSnapshot {
-  if (datasetFingerprint(snapshot.dataset) === datasetFingerprint(dataset)) {
-    return snapshot;
-  }
-  const sequence = snapshot.changes.reduce(
-    (maximum, change) =>
-      change.actorId === deviceId
-        ? Math.max(maximum, change.sequence)
-        : maximum,
-    0,
-  ) + 1;
-  const change = createDatasetChange({
-    id: ids.next("change"),
-    actorId: deviceId,
-    sequence,
-    parents: snapshot.heads,
-    dataset,
-  });
-  return {
-    generation: snapshot.generation,
-    heads: [change.id],
-    changes: [...snapshot.changes, change],
-    dataset: structuredClone(dataset),
-  };
-}
-
 function pendingCount(
   snapshot: CausalSnapshot,
   remote: CausalSnapshot,
@@ -223,31 +172,88 @@ function withDeviceRecords(
   return { ...dataset, devices: [...devices.values()] };
 }
 
-async function reconcileLocalTransaction(
+type LocalCheckpoint = {
+  readonly snapshot: CausalSnapshot;
+  readonly recordsVersion?: string;
+  readonly records: PortableDataset;
+  readonly entries: readonly LocalEntry[];
+  readonly reconciled: boolean;
+};
+
+function prepareExchange(
   options: CausalExchangeOptions,
-  baseSnapshot: CausalSnapshot,
+  operationOptions: OperationOptions,
+): Promise<LocalCheckpoint> {
+  // Read records and their causal base atomically. Persist dirty edits before
+  // touching the network so a failed exchange retries the very same IDs.
+  return options.local.transaction("readwrite", async (tx) => {
+    const [entries, stored, recordsVersion] = await Promise.all([
+      tx.query("records", {}, operationOptions),
+      tx.get("sync-metadata", CAUSAL_STATE_KEY, operationOptions),
+      tx.recordsVersion?.(),
+    ]);
+    const previous = stored === undefined
+      ? initialCausalSnapshot()
+      : parsePersistedState(stored);
+    const records = datasetFromEntries(entries);
+    const snapshot = appendLocalChange(
+      previous,
+      withDeviceRecords(records, options.deviceRecords?.()),
+      options,
+    );
+    if (
+      previous !== snapshot ||
+      asObject(stored)?.version !== CAUSAL_STATE_VERSION
+    ) {
+      await persistSnapshot(tx, snapshot, operationOptions);
+    }
+    return { snapshot, recordsVersion, records, entries, reconciled: false };
+  }, operationOptions);
+}
+
+function reconcileLocalTransaction(
+  options: CausalExchangeOptions,
+  previous: LocalCheckpoint,
   remoteSnapshot: CausalSnapshot,
-  operationOptions?: OperationOptions,
-): Promise<CausalSnapshot> {
-  let reconciled = baseSnapshot;
-  await options.local.transaction("readwrite", async (transaction) => {
-    const entries = await transaction.query<JsonValue>(
+  operationOptions: OperationOptions,
+): Promise<LocalCheckpoint> {
+  return options.local.transaction("readwrite", async (transaction) => {
+    // Recheck inside each committing transaction, including after upload.
+    // Other tabs can write during either network wait. Older stores and
+    // unversioned ports always take the full read path.
+    const version = await transaction.recordsVersion?.();
+    const unchanged = version !== undefined &&
+      version === previous.recordsVersion;
+    const entries = unchanged ? previous.entries : await transaction.query(
       "records",
       {},
       operationOptions,
     );
+    const records = unchanged ? previous.records : datasetFromEntries(entries);
     const currentDataset = withDeviceRecords(
-      datasetFromEntries(entries),
+      records,
       options.deviceRecords?.(),
     );
-    const currentSnapshot = appendLocalChange(
-      baseSnapshot,
-      currentDataset,
-      options.deviceId,
-      options.ids,
-    );
+    const base = previous.snapshot;
+    const currentSnapshot = unchanged &&
+        JSON.stringify(currentDataset.devices) ===
+          JSON.stringify(base.dataset.devices)
+      ? base
+      : appendLocalChange(base, currentDataset, options);
     const merged = mergeCausalSnapshots(currentSnapshot, remoteSnapshot);
-    reconciled = merged.snapshot;
+    const reconciled = merged.snapshot;
+    // Without a new local change, adoption or incoming change, merge keeps
+    // the current dataset and every payload. It can still normalize ordering.
+    const historyChanged = currentSnapshot !== base ||
+      reconciled.generation !== base.generation ||
+      merged.appliedChangeIds.length > 0 ||
+      reconciled.changes.length !== base.changes.length ||
+      reconciled.changes.some((change, i) =>
+        change.id !== base.changes[i].id
+      ) ||
+      JSON.stringify(reconciled.heads) !== JSON.stringify(base.heads);
+    if (unchanged && previous.reconciled && !historyChanged) return previous;
+
     const nextEntries = datasetEntries(reconciled.dataset);
     const nextKeys = new Set(nextEntries.map((entry) => entry.key));
     const existing = new Map(entries.map((entry) => [entry.key, entry.value]));
@@ -281,9 +287,17 @@ async function reconcileLocalTransaction(
       );
     }
     if (updates.length) options.onProgress?.({ step: "committing" });
-    await persistSnapshot(transaction, reconciled, operationOptions);
+    if (historyChanged) {
+      await persistSnapshot(transaction, reconciled, operationOptions);
+    }
+    return {
+      snapshot: reconciled,
+      recordsVersion: await transaction.recordsVersion?.(),
+      records: reconciled.dataset,
+      entries: nextEntries,
+      reconciled: true,
+    };
   }, operationOptions);
-  return reconciled;
 }
 
 export async function runCausalExchange(
@@ -292,54 +306,36 @@ export async function runCausalExchange(
 ): Promise<CausalExchangeResult> {
   operationOptions = { ...operationOptions, origin: "sync" };
   options.onProgress?.({ step: "preparing" });
-  const localDataset = withDeviceRecords(
-    await readLocalDataset(options.local, operationOptions),
-    options.deviceRecords?.(),
-  );
-  let localSnapshot = await readPersistedSnapshot(
-    options.local,
-    initialCausalSnapshot(),
-    operationOptions,
-  );
-  localSnapshot = appendLocalChange(
-    localSnapshot,
-    localDataset,
-    options.deviceId,
-    options.ids,
-  );
-  await options.local.transaction(
-    "readwrite",
-    (transaction) =>
-      persistSnapshot(transaction, localSnapshot, operationOptions),
-    operationOptions,
-  );
+  const prepared = await prepareExchange(options, operationOptions);
 
   // This is deliberately a separate read from the upload. The remote state
   // is always observed before a packet containing local changes is pushed.
   options.onProgress?.({ step: "downloading" });
   const remoteBefore = await options.remote.read(operationOptions);
   options.onProgress?.({ step: "merging" });
-  const knownIds = new Set(localSnapshot.changes.map((change) => change.id));
+  const knownIds = new Set(
+    prepared.snapshot.changes.map((change) => change.id),
+  );
   const pulled = remoteBefore.changes
     .filter((change) => !knownIds.has(change.id))
     .map((change) => change.id);
   const pulledLocal = await reconcileLocalTransaction(
     options,
-    localSnapshot,
+    prepared,
     remoteBefore,
     operationOptions,
   );
   options.onProgress?.({ step: "uploading" });
   const upload = await options.remote.applyPacket(
     {
-      generation: pulledLocal.generation,
-      heads: pulledLocal.heads,
-      changes: pulledLocal.changes.map(cloneCausalChange),
+      generation: pulledLocal.snapshot.generation,
+      heads: pulledLocal.snapshot.heads,
+      changes: pulledLocal.snapshot.changes.map(cloneCausalChange),
     },
     operationOptions,
   );
   options.onProgress?.({ step: "finishing" });
-  const finalSnapshot = await reconcileLocalTransaction(
+  const { snapshot: finalSnapshot } = await reconcileLocalTransaction(
     options,
     pulledLocal,
     upload.snapshot,

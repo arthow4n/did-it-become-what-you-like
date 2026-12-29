@@ -113,6 +113,31 @@ async function exchange(
   });
 }
 
+test("sync-schedules: a dirty edit persists its ID once, even when it sorts before the base", async () => {
+  const remote = createInMemoryCausalSyncPort({
+    initialSnapshot: initialCausalSnapshot(),
+  });
+  const first = await client("z-phone", datasetWithProject("p"));
+  await exchange(first, remote);
+  await writeLocalDataset(first.local, datasetWithProject("p", "Edited"));
+  const start = first.local.operations.length;
+  const result = await exchange(
+    { ...first, ids: createFakeIdPort("a") },
+    remote,
+  );
+  assertEquals(result.pushedChangeIds, ["a-change-0001"]);
+  assertEquals(result.snapshot.changes.map((change) => change.id), [
+    "a-change-0001",
+    "z-phone-change-0001",
+  ]);
+  assertEquals(
+    first.local.operations.slice(start).filter((entry) =>
+      entry === `put:sync-metadata:${CAUSAL_STATE_KEY}`
+    ).length,
+    1,
+  );
+});
+
 test("sync-schedules: two and three devices converge across local-first schedules", async () => {
   const remote = createInMemoryCausalSyncPort({
     initialSnapshot: initialCausalSnapshot(),

@@ -797,7 +797,8 @@ export class IndexedDbLocalRepository implements LocalRepository {
             "local.value.get",
             this.options.beforeRequest,
           ) as StoredEntry | undefined;
-          return entry === undefined ? undefined : cloneJson(entry.value) as T;
+          // Every IndexedDB get returns a detached structured clone.
+          return entry?.value as T | undefined;
         },
         put: async <T extends JsonValue>(
           collection: LocalCollection,
@@ -968,7 +969,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
       );
       for (const entry of matchingEntries) {
         if (entry) {
-          result.push({ key: entry.key, value: cloneJson(entry.value) as T });
+          result.push({ key: entry.key, value: entry.value as T });
         }
       }
       return query.limit === undefined ? result : result.slice(0, query.limit);
@@ -991,7 +992,7 @@ export class IndexedDbLocalRepository implements LocalRepository {
     }
     const result = entries.map((entry) => ({
       key: entry.key,
-      value: cloneJson(entry.value) as T,
+      value: entry.value as T,
     }));
     return query.limit === undefined ? result : result.slice(0, query.limit);
   }

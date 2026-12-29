@@ -984,6 +984,97 @@ test("local-repository: a committed expense advances only the matching snapshot"
   });
 });
 
+test("sync scans records once unless a peer commits during download or upload", async () => {
+  const calls: string[] = [];
+  await withRepository(async (repository, name) => {
+    await writeLocalDataset(repository, datasetFixture());
+    const writer = await openLocalRepository({
+      databaseName: name,
+      indexedDB,
+      keyRange: IDBKeyRange,
+    });
+    try {
+      let edit = false;
+      const remote = createInMemoryCausalSyncPort({
+        beforeOperation: async (operation) => {
+          if (!edit) return;
+          const item = {
+            ...expense("expense-1"),
+            description: operation === "read" ? "During pull" : "During upload",
+          };
+          await writer.transaction(
+            "readwrite",
+            (tx) => tx.put("records", item.id, item),
+          );
+        },
+      });
+      const exchange = {
+        local: repository,
+        remote,
+        deviceId: repository.deviceId,
+        ids: createFakeIdPort(repository.deviceId),
+        now: () => "2026-08-24T02:40:00.000Z",
+      };
+      await runCausalExchange(exchange);
+      calls.length = 0;
+      const clean = await runCausalExchange(exchange);
+      assertEquals(clean.pushedChangeIds, []);
+      assertEquals(calls.filter((op) => op === "local.value.query").length, 1);
+      assertEquals(calls.filter((op) => op === "local.value.get").length, 1);
+      assert(!calls.includes("local.value.put"));
+
+      edit = true;
+      calls.length = 0;
+      const changed = await runCausalExchange(exchange);
+      edit = false;
+      assertEquals(calls.filter((op) => op === "local.value.query").length, 3);
+      assertEquals(changed.pendingChangeCount, 1);
+      assertEquals(
+        changed.snapshot.dataset.expenses[0].description,
+        "During upload",
+      );
+      assertEquals(
+        (await remote.read()).dataset.expenses[0].description,
+        "During pull",
+      );
+      const next = await runCausalExchange(exchange);
+      assertEquals(next.pendingChangeCount, 0);
+      assertEquals(next.pushedChangeIds, changed.snapshot.heads);
+      assertEquals(
+        (await remote.read()).dataset.expenses[0].description,
+        "During upload",
+      );
+    } finally {
+      writer.close();
+    }
+  }, (op) => calls.push(op));
+});
+
+test("records and metadata returned from IndexedDB stay isolated from callers", async () => {
+  await withRepository(async (repository) => {
+    const item = expense("expense-1");
+    await repository.transaction("readwrite", async (tx) => {
+      await tx.put("records", item.id, item);
+      await tx.put("sync-metadata", "test-array", { refs: [1, 2, 3] });
+    });
+    await repository.transaction("readonly", async (tx) => {
+      const first = await tx.get<{ refs: number[] }>(
+        "sync-metadata",
+        "test-array",
+      );
+      first!.refs.pop();
+      assertEquals(await tx.get("sync-metadata", "test-array"), {
+        refs: [1, 2, 3],
+      });
+      for (const query of [{}, { index: "type", equals: "expense" }]) {
+        const [copy] = await tx.query<typeof item>("records", query);
+        copy.value.description = "edited by caller";
+        assertEquals(await tx.get("records", item.id), item);
+      }
+    });
+  });
+});
+
 test("sync reconciliation rolls back records and causal metadata together", async () => {
   let rejectCommit = false;
   await withRepository(async (repository) => {

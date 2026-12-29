@@ -472,10 +472,8 @@ export async function readAllEntries(
     operation,
     beforeRequest,
   ) as StoredEntry[];
-  return values.map((entry) => ({
-    key: entry.key,
-    value: cloneJson(entry.value),
-  }));
+  // getAll has already structured-cloned these entries for this request.
+  return values;
 }
 
 export function sortEntries(entries: StoredEntry[]): StoredEntry[] {

@@ -38,7 +38,6 @@ import {
   compactCausalSnapshot,
   createDatasetChange,
   datasetEntries,
-  datasetFingerprint,
   datasetFromEntries,
   emptyPortableDataset,
   expandCausalSnapshot,
@@ -46,6 +45,7 @@ import {
   parseCausalSnapshot,
   readLocalDataset,
 } from "../sync/causal.ts";
+import { appendLocalChange } from "../sync/local-change.ts";
 import { parseCurrentDataset } from "../../domain/schema/dataset.ts";
 
 export const IMPORT_EXPORT_RECOVERY_KEY = "s404:replace-recovery";
@@ -197,36 +197,6 @@ async function readPersistedSnapshot(
   return value === undefined ? fallback : causalState(value) ?? (() => {
     throw adapterError("corrupt-data", "import-export.causal-state");
   })();
-}
-
-function appendLocalChange(
-  snapshot: CausalSnapshot,
-  dataset: PortableDataset,
-  dependencies: Pick<ImportExportAdapterDependencies, "deviceId" | "ids">,
-): CausalSnapshot {
-  if (datasetFingerprint(snapshot.dataset) === datasetFingerprint(dataset)) {
-    return snapshot;
-  }
-  const sequence = snapshot.changes.reduce(
-    (maximum, change) =>
-      change.actorId === dependencies.deviceId
-        ? Math.max(maximum, change.sequence)
-        : maximum,
-    0,
-  ) + 1;
-  const change = changeForDataset({
-    id: dependencies.ids.next("change"),
-    actorId: dependencies.deviceId,
-    sequence,
-    parents: snapshot.heads,
-    dataset,
-  });
-  return {
-    generation: snapshot.generation,
-    heads: [change.id],
-    changes: [...snapshot.changes, change],
-    dataset: clone(dataset),
-  };
 }
 
 async function currentSnapshot(

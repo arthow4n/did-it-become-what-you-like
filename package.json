@@ -24,7 +24,9 @@
     "gallery:build": "vite build --config vite.gallery.config.ts",
     "gallery:verify": "node --use-env-proxy scripts/verify-gallery.ts",
     "release:verify": "node scripts/verify-release.ts",
-    "audit": "node --use-env-proxy scripts/audit-dependencies.ts"
+    "audit": "node --use-env-proxy scripts/audit-dependencies.ts",
+    "benchmark:sync": "playwright test --config=e2e/sync-benchmark.config.ts",
+    "profile:sync": "node --experimental-transform-types scripts/profile-sync.ts"
   },
   "dependencies": {
     "@automerge/automerge": "3.5.0",

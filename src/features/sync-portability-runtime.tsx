@@ -1,4 +1,8 @@
 import {
+  BackupFileError,
+  readBackupFile,
+} from "../adapters/import-export/gzip.ts";
+import {
   driveHandoffChallenge,
   redeemDriveHandoff,
 } from "../adapters/drive/session-handoff.ts";
@@ -70,6 +74,7 @@ import {
   writeDeleteEverywhereProgress,
 } from "../domain/destruction.ts";
 import {
+  type ExportDelivery,
   type ReplacementConfirmation,
   type SafetyExportStatus,
 } from "./conflict-import-ui/index.ts";
@@ -1267,10 +1272,11 @@ export function SyncPortabilityRuntime({
     syncServerUrl,
   ]);
 
-  const requestExport = (delivery: "download" | "share") => {
+  const requestExport = (delivery: ExportDelivery) => {
     const event: ExportEvent = {
       type: "export.request",
       share: delivery === "share",
+      gzip: delivery === "gzip",
     };
     if (
       exportSnapshot.matches("completed") ||
@@ -1287,14 +1293,16 @@ export function SyncPortabilityRuntime({
   const selectImportFile = (file: File) => {
     const request = ++fileRequest.current;
     setFileName(file.name);
-    void file.text().then((contents) => {
+    void readBackupFile(file).then((contents) => {
       if (request !== fileRequest.current) return;
       sendImportEvent({ type: "import.file-selected", contents });
-    }).catch(() => {
+    }).catch((error) => {
       if (request !== fileRequest.current) return;
       setFileName(undefined);
       onNotice(
-        "The selected backup could not be read. Choose another file.",
+        error instanceof BackupFileError
+          ? error.message
+          : "The selected backup could not be read. Choose another file.",
         "error",
       );
     });

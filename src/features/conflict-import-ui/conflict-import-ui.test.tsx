@@ -622,7 +622,7 @@ test("export panel exposes canonical download/share actions and retryable status
       );
       fireEvent.click(
         within(document.body).getByRole("button", {
-          name: "Export complete backup",
+          name: "Export plain JSON backup",
         }),
       );
       fireEvent.click(
@@ -642,7 +642,7 @@ test("export panel exposes canonical download/share actions and retryable status
       );
       assert(
         within(document.body).getByRole("button", {
-          name: "Export complete backup",
+          name: "Export plain JSON backup",
         }).hasAttribute("disabled"),
       );
       assert(

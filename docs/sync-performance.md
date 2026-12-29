@@ -317,3 +317,70 @@ carrier conditions, real authorization prompts or device memory limits.
   builds confirmed the signed amount `SEK -45.50` fit without horizontal
   scrolling. With the redundant launch check removed, the initial
   “ChatGPT updated” confirmation remains visible after publication.
+
+## Manual backup size
+
+In Settings → Import & export, **Export compressed backup** downloads
+`did-it-become-what-you-like.json.gz`. The app accepts this file directly,
+including on first use. **Export plain JSON backup** still produces the original
+document. For an older app, choose plain JSON or run
+`gzip -dk did-it-become-what-you-like.json.gz` locally and import the resulting
+`.json`. Keep the original file until the restore is verified. Neither file
+is encrypted. Sharing and automatic safety exports still use plain JSON.
+
+The gzip stream wraps the same canonical bytes. The browser checks the stream
+through its trailer and decodes strict UTF-8 before JSON validation. Damaged
+streams cannot reach preview. The app limits gzip input to 129 MiB and counts
+expanded bytes as it reads, stopping above 128 MiB. Larger ledgers can still
+use plain JSON. This is a download size improvement. Serialization and
+validation still need memory for the full history, and compression adds work.
+Merge and replace retain their existing semantics, including a new generation
+on replacement.
+
+### What takes space
+
+Run `node --experimental-transform-types scripts/profile-backup.ts` with the
+repository Node version. These are UTF-8 bytes **before** the phone benchmark
+adds device, inbox and edit history. Current and history count only dataset
+objects. The remaining plain bytes cover envelope and change metadata. Indexed
+columns measure the existing internal v2 sync envelope for comparison. Gzip
+columns here use Node zlib defaults.
+
+| Purchases / revisions | Current | Historical datasets | Plain | Plain gzip | Indexed | Indexed gzip |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 / 8 | 37,725 | 241,281 | 280,434 | 13,157 | 41,781 | 3,494 |
+| 500 / 24 | 184,419 | 3,379,722 | 3,568,192 | 209,578 | 238,826 | 14,027 |
+| 500 / 250 | 184,419 | 34,818,125 | 35,043,810 | 2,058,203 | 721,823 | 20,360 |
+| 2,000 / 50 | 737,474 | 27,816,045 | 28,561,834 | 1,525,052 | 1,230,484 | 54,597 |
+
+Indexing and gzip together produce the smallest files. However, the sync
+packer selects known change fields and reconstructs payloads on read. A
+portable indexed format would need its own compatibility contract, reference
+validation, expansion limits and recovery tooling. Standard gzip already
+saves over 94% on these fixtures while preserving every byte, including
+optional payload fields. It requires no new document schema or sync changes.
+
+### Production download and preview
+
+Run `npm run pages:build` then `npm run benchmark:sync`. One run per fixture
+in 390 × 844 touch Chromium on loopback, including the additional history from
+the phone journey above. Values are plain JSON → gzip. Download includes
+preparation through reading the saved file. Preview measures file selection
+to the validated heading. Neither operation made network requests.
+
+| Purchases / revisions | Download bytes | Download ms | Preview ms |
+| --- | ---: | ---: | ---: |
+| 100 / 8 | 396,895 → 21,519 | 98 → 133 | 61 → 74 |
+| 500 / 24 | 4,124,735 → 242,616 | 238 → 329 | 304 → 325 |
+| 500 / 250 | 35,600,353 → 2,091,332 | 2,531 → 1,165 | 1,948 → 1,692 |
+| 2,000 / 50 | 30,777,542 → 1,643,711 | 1,097 → 1,456 | 1,448 → 1,264 |
+
+Plain ran first with a fixed clock. Warm caches and shared-host scheduling
+can affect the second measurement. These samples establish size savings,
+not a consistent speed improvement. Each gzip download decompressed with
+Node zlib to exactly the corresponding plain download. Both passed browser
+preview. In a separate comparison with the parser and serializer at
+`323187b`, a timestamped 500 / 24 document matched byte for byte after
+reserialization and the old parser recovered the same document after gunzip.
+The 360 × 740 backup journey also covers truncated gzip, retry, safety export,
+replacement and reload. These checks use synthetic data and emulated phones.

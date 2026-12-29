@@ -452,6 +452,16 @@ and multi-device synchronization according to the agreed sync design.
 - A complete JSON export must contain every project and support restoring the
   application. Export must always support a normal file download and may also
   offer the native share sheet when the browser supports sharing files.
+- Where browser gzip compression and decompression are available, manual
+  download also offers a single gzip member (`.json.gz`) containing exactly the
+  complete UTF-8 JSON bytes. Plain JSON remains available for older clients,
+  sharing and safety copies. To recover without this feature, decompress
+  locally with a standard gzip tool and open the JSON. Compression does not
+  encrypt the data.
+- Accept either plain JSON or gzip by file signature. Finish decompression,
+  checksum and UTF-8 checks before the normal JSON validation and preview.
+  Cap gzip input at 129 MiB and expanded content at 128 MiB. Do not generate
+  compressed downloads above those limits. Preserve plain JSON compatibility.
 - JSON import must be validated and previewed before mutation, then offer both
   merge and replace modes. Either mode must be atomic and must never leave a
   partially imported dataset.

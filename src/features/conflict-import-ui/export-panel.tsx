@@ -27,7 +27,8 @@ export function ExportPanel({
         <Stack gap={2}>
           <Heading level={2}>Export</Heading>
           <Text tone="secondary">
-            JSON backup of all projects and records.
+            All projects and history. For older apps, use plain JSON or
+            decompress the .gz file first.
           </Text>
         </Stack>
         {viewModel.phase === "error"
@@ -66,13 +67,23 @@ export function ExportPanel({
           )
           : null}
         <Inline gap={3}>
+          {typeof CompressionStream === "function" &&
+            typeof DecompressionStream === "function" && (
+            <Button
+              variant="primary"
+              isDisabled={busy}
+              onPress={() => onExport("gzip")}
+            >
+              Export compressed backup
+            </Button>
+          )}
           <Button
-            variant="primary"
+            variant="secondary"
             pending={busy}
             isDisabled={busy}
             onPress={() => onExport("download")}
           >
-            Export complete backup
+            Export plain JSON backup
           </Button>
           {viewModel.shareAvailability === "available"
             ? (

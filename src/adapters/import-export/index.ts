@@ -1,3 +1,4 @@
+import { compressBackup } from "./gzip.ts";
 import {
   adapterError,
   type CausalApplyResult,
@@ -911,16 +912,21 @@ export function createImportExportAdapter(
 
   const saveExport = async (
     result: ExportResult,
-    options?: OperationOptions,
+    options?: OperationOptions & { readonly gzip?: boolean },
   ): Promise<void> => {
     if (dependencies.fileShare === undefined) {
       throw adapterError("unavailable", "import-export.file-share");
     }
     const payload: FilePayload = {
-      name: IMPORT_EXPORT_FILE_NAME,
-      mimeType: IMPORT_EXPORT_MIME_TYPE,
-      bytes: new Uint8Array(result.bytes),
+      name: options?.gzip
+        ? IMPORT_EXPORT_FILE_NAME + ".gz"
+        : IMPORT_EXPORT_FILE_NAME,
+      mimeType: options?.gzip ? "application/gzip" : IMPORT_EXPORT_MIME_TYPE,
+      bytes: options?.gzip
+        ? await compressBackup(result.bytes, options.signal)
+        : new Uint8Array(result.bytes),
     };
+    options?.signal?.throwIfAborted();
     await dependencies.fileShare.save(payload, options);
   };
 

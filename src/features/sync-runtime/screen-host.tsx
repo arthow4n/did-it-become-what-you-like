@@ -11,6 +11,7 @@ import type { LocalEraseEvent } from "../../actors/destruction.ts";
 import type { DeleteEverywhereEvent } from "../../actors/contracts/deletion.ts";
 import {
   ConflictReviewScreen,
+  type ExportDelivery,
   ImportExportScreen,
   type ImportMode,
   type ReplacementConfirmation,
@@ -76,7 +77,7 @@ export type SyncPortabilityScreenHostProps = {
   readonly onRetryConflict: () => void;
   readonly exportView: ComponentProps<typeof ImportExportScreen>["exportModel"];
   readonly importView: ComponentProps<typeof ImportExportScreen>["importModel"];
-  readonly onRequestExport: (delivery: "download" | "share") => void;
+  readonly onRequestExport: (delivery: ExportDelivery) => void;
   readonly onRetryExport: () => void;
   readonly onCancelExport: () => void;
   readonly selectImportFile: (file: File) => void;

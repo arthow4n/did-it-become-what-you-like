@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { parseCanonicalExport } from "../../src/domain/import-export/index.ts";
 import { parseMcpSnapshot } from "../../src/domain/mcp/index.ts";
@@ -141,7 +142,7 @@ for (
       start();
       const [download] = await Promise.all([
         page.waitForEvent("download", { timeout: 180_000 }),
-        button("Export complete backup").tap(),
+        button("Export plain JSON backup").tap(),
       ]);
       const file = await readFile(await download.path());
       report("backup", { bytes: file.length });
@@ -156,6 +157,31 @@ for (
       expect(document.changes).toHaveLength(
         JSON.parse(files[0].body).snapshot.changes.length,
       );
+      start();
+      const [archive] = await Promise.all([
+        page.waitForEvent("download", { timeout: 180_000 }),
+        button("Export compressed backup").tap(),
+      ]);
+      const compressed = await readFile(await archive.path());
+      report("backup-gzip", { bytes: compressed.length });
+      // Fixed browser clock and unchanged synced history allow byte comparison.
+      expect(gunzipSync(compressed).equals(file)).toBe(true);
+      for (
+        const [stage, copy] of [["preview-plain", download], [
+          "preview-gzip",
+          archive,
+        ]] as const
+      ) {
+        const path = test.info().outputPath(copy.suggestedFilename());
+        await copy.saveAs(path);
+        start();
+        await page.locator("input[type=\"file\"]").setInputFiles(path);
+        await expect(
+          page.getByRole("heading", { name: "Validated JSON backup" }),
+        ).toBeVisible();
+        report(stage);
+        await button("Choose another file").tap();
+      }
     } finally {
       await services.dispose();
     }

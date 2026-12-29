@@ -68,11 +68,11 @@ export function ImportPanel({
             <>
               {!restoreOnly && <Heading level={2}>Import</Heading>}
               <Text tone="secondary">
-                Review the contents before saving anything on this device.
+                Choose JSON or compressed JSON (.gz) to review before saving.
               </Text>
               <FileField
                 label="Choose JSON backup"
-                accept="application/json,.json"
+                accept="application/json,.json,application/gzip,application/x-gzip,.gz"
                 onChange={handleFileChange}
               />
             </>

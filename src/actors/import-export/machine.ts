@@ -1,3 +1,4 @@
+import { BackupFileError } from "../../adapters/import-export/gzip.ts";
 import { assign, createActor, fromPromise, setup, type Snapshot } from "xstate";
 import type {
   ContractFailure,
@@ -388,7 +389,11 @@ export function createImportActor(
 }
 
 export type ExportEvent =
-  | { readonly type: "export.request"; readonly share: boolean }
+  | {
+    readonly type: "export.request";
+    readonly share: boolean;
+    readonly gzip?: boolean;
+  }
   | { readonly type: "export.retry" }
   | { readonly type: "export.cancel" };
 
@@ -401,6 +406,7 @@ export type ExportOutput =
   | { readonly status: "cancelled" };
 
 export type ExportActorContext = {
+  readonly gzip: boolean;
   readonly share: boolean;
   readonly result: ExportResult | null;
   readonly delivery: ShareResult | null;
@@ -423,12 +429,19 @@ export function createExportMachine(
       ),
       deliverExport: fromPromise(
         async ({ input, signal }: {
-          input: { readonly result: ExportResult; readonly share: boolean };
+          input: {
+            readonly result: ExportResult;
+            readonly share: boolean;
+            readonly gzip: boolean;
+          };
           signal: AbortSignal;
         }): Promise<ShareResult> =>
           input.share
             ? await dependencies.adapter.shareExport(input.result, { signal })
-            : (await dependencies.adapter.saveExport(input.result, { signal }),
+            : (await dependencies.adapter.saveExport(input.result, {
+              signal,
+              gzip: input.gzip,
+            }),
               "saved"),
       ),
     },
@@ -436,7 +449,13 @@ export function createExportMachine(
   return machineSetup.createMachine({
     id: "s404-export",
     initial: "idle",
-    context: { share: false, result: null, delivery: null, error: null },
+    context: {
+      gzip: false,
+      share: false,
+      result: null,
+      delivery: null,
+      error: null,
+    },
     output: ({ context }) =>
       context.result === null || context.delivery === null
         ? { status: "cancelled" }
@@ -452,6 +471,7 @@ export function createExportMachine(
             target: "exporting",
             actions: assign({
               share: ({ event }) => event.share,
+              gzip: ({ event }) => event.gzip === true,
               result: () => null,
               delivery: () => null,
               error: () => null,
@@ -487,6 +507,7 @@ export function createExportMachine(
           input: ({ context }) => ({
             result: context.result!,
             share: context.share,
+            gzip: context.gzip,
           }),
           onDone: {
             target: "completed",
@@ -495,10 +516,14 @@ export function createExportMachine(
           onError: {
             target: "failed",
             actions: assign({
-              error: () => ({
+              error: ({ event, context }) => ({
                 code: "unavailable",
-                message: "Export could not be downloaded or shared.",
-                retryable: true,
+                message: event.error instanceof BackupFileError
+                  ? event.error.message
+                  : context.gzip
+                  ? "Compression failed. Try exporting plain JSON."
+                  : "Export could not be downloaded or shared.",
+                retryable: !(event.error instanceof BackupFileError),
               }),
             }),
           },

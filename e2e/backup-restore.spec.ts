@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { emptyPortableDataset } from "../src/adapters/sync/causal.ts";
@@ -84,9 +85,26 @@ test("a fresh phone can correct a bad file, restore, export twice and reopen imp
   );
   await button("Settings").tap();
   await button("Open Import and export").tap();
-  await checkDownload("Export complete backup");
-  await checkDownload("Export complete backup");
-  await choose(json);
+  await checkDownload("Export plain JSON backup");
+  await checkDownload("Export plain JSON backup");
+  const download = page.waitForEvent("download");
+  await button("Export compressed backup").tap();
+  const archive = await download;
+  expect(archive.suggestedFilename()).toMatch(/\.json\.gz$/);
+  const buffer = await readFile(await archive.path());
+  const plain = parseCanonicalExport(gunzipSync(buffer).toString()).document;
+  expect(plain.dataset.expenses).toEqual(original.dataset.expenses);
+  const chooseArchive = (data: Buffer) =>
+    page.locator("input[type=\"file\"]").setInputFiles({
+      name: "copy.json.gz",
+      mimeType: "application/gzip",
+      buffer: data,
+    });
+  await chooseArchive(buffer.subarray(0, -4));
+  await expect(page.getByText(/Could not read the compressed backup/))
+    .toBeVisible();
+  await expect(button("Merge into current data")).toHaveCount(0);
+  await chooseArchive(buffer);
   await page.getByRole("radio", { name: "Replace all current data" }).check();
   await checkDownload("Create safety export");
   await page.getByRole("checkbox", { name: /replace all current data/ })
@@ -103,7 +121,7 @@ test("a fresh phone can correct a bad file, restore, export twice and reopen imp
   await button("View expenses").tap();
   await button("Settings").tap();
   await button("Open Import and export").tap();
-  await choose(json);
+  await chooseArchive(buffer);
   await page.getByRole("radio", { name: "Replace all current data" }).check();
   await checkDownload("Create safety export");
   await page.getByRole("checkbox", { name: /replace all current data/ })

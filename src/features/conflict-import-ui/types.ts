@@ -100,7 +100,7 @@ export type ConflictReviewScreenProps = {
   readonly onRetry: () => void;
 };
 
-export type ExportDelivery = "download" | "share";
+export type ExportDelivery = "download" | "share" | "gzip";
 export type ExportWorkflowPhase =
   | "idle"
   | "preparing"

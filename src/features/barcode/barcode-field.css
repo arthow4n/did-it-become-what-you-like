@@ -37,6 +37,29 @@
   pointer-events: none;
 }
 
+.barcode-field__feedback[data-result] {
+  --frame-color: var(--color-accent);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: var(--space-5) solid var(--frame-color);
+  border-top: 0;
+  background: linear-gradient(var(--frame-color) 1.75rem, transparent 1.75rem);
+  color: var(--color-canvas);
+  text-align: center;
+  font-weight: 700;
+  line-height: 1.75rem;
+}
+
+.barcode-field__feedback[data-result="known"] {
+  --frame-color: var(--color-info);
+}
+
+.barcode-field__feedback[data-wide="true"] {
+  border-inline-width: var(--space-8);
+  border-bottom-width: var(--space-7);
+}
+
 .barcode-field__starting {
   position: absolute;
   inset: 0;

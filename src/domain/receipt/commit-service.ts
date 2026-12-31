@@ -25,6 +25,7 @@ import {
   asOrganizationJsonValue,
   defaultReceiptId,
   parsedRecords,
+  saveReusedArticles,
 } from "./records.ts";
 import { ensureOutflowSign } from "./arithmetic.ts";
 import { validateReceiptReviewDraft } from "./draft.ts";
@@ -242,6 +243,18 @@ export function createReceiptCommitService(
             asOrganizationJsonValue(obs),
           );
         }
+        barcodeObservations.push(
+          ...await saveReusedArticles(
+            transaction,
+            parsed,
+            receipt,
+            purchaseLines,
+            barcodeObservations,
+            [],
+            committedAt,
+            nextId,
+          ),
+        );
         return {
           receipt,
           purchaseLines,

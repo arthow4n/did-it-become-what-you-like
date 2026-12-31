@@ -103,7 +103,8 @@ export function BarcodeField({
       }
 
       const currentKeys = new Set(
-        latest.current.map((obs) => identityKey(obs.rawValue, obs.symbology)),
+        latest.current.filter((obs) => obs.captureOrigin !== "catalog_reuse")
+          .map((obs) => identityKey(obs.rawValue, obs.symbology)),
       );
       const additions: BarcodeObservationDraft[] = [];
       const seenBatch = new Set<string>();
@@ -285,6 +286,9 @@ export function BarcodeField({
                         <li key={obs.id ?? `${obs.rawValue}-${index}`}>
                           <span>
                             {obs.fieldName ? `${obs.fieldName}: ` : ""}
+                            {obs.captureOrigin === "catalog_reuse"
+                              ? "Catalog article · "
+                              : null}
                             {obs.rawValue}
                             {hostHint ? ` (${hostHint})` : ""}
                             {label ? ` · ${label}` : ""}
@@ -295,9 +299,11 @@ export function BarcodeField({
                             icon={<X size={16} aria-hidden="true" />}
                             aria-label={`Remove barcode ${obs.rawValue}`}
                             onPress={() => {
-                              suppressed.current.add(
-                                identityKey(obs.rawValue, obs.symbology),
-                              );
+                              if (obs.captureOrigin !== "catalog_reuse") {
+                                suppressed.current.add(
+                                  identityKey(obs.rawValue, obs.symbology),
+                                );
+                              }
                               const next = latest.current.filter(
                                 (_, candidateIndex) => candidateIndex !== index,
                               );

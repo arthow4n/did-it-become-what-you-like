@@ -1,3 +1,6 @@
+import { reuseReceiptArticles } from "../barcodes/receipt-reuse.ts";
+import { exportDataset } from "../schema/index.ts";
+import { importDataset } from "../migrations/index.ts";
 import { expect, test } from "vitest";
 import { buildProductIdentifier } from "../barcodes/index.ts";
 import {
@@ -597,4 +600,131 @@ test("overlay and ingestion apply mutate_barcode_observations and calibrate_prod
   );
   expect(deleteStillLinkedPlan.recordsToDelete).toEqual([]);
   expect(deleteStillLinkedPlan.skippedWarnings.length).toBe(1);
+});
+
+test("verified history reuses only scoped articles and survives inbox and portable round trips", () => {
+  const data = makeBaseDataset();
+  const meta = { status: "verified" as const, updatedAt: T0, sources: [] };
+  const product = {
+    id: "test-product",
+    type: "product" as const,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    name: "Fixture",
+    variant: "Plain",
+    package: { rawText: "1 L" },
+    fieldMeta: {
+      name: meta,
+      variant: meta,
+      package: meta,
+      externalReferences: meta,
+    },
+    externalReferences: [{
+      kind: "article_number",
+      scope: "retailer:ica",
+      value: "0007",
+    }],
+    createdAt: T0,
+    updatedAt: T0,
+  };
+  data.products.push(product);
+  data.productIdentifiers[0]!.productId = product.id;
+  data.receiptPurchaseLines[0]!.description = "Fixture Plain 1 L";
+  data.barcodeAssociations.push({
+    id: "verified-link",
+    type: "barcode-association",
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    receiptId: "rec-1",
+    projectId: "proj-main",
+    targetId: "line-1",
+    targetType: "receipt-purchase-line",
+    observationId: "bobs-existing",
+    relationshipType: "exact_item",
+    verificationStatus: "verified",
+  });
+  const original = structuredClone(data);
+  const receipt = {
+    ...data.receipts[0]!,
+    id: "receipt-repeat",
+    printedTotal: "-36",
+  };
+  const lines = [
+    "Fixture Plain 1 L",
+    "Fixture Plain 1 L Art.nr 0007",
+    "Fixture Plain",
+    "Fixture Plain 2 L Art.nr 0007",
+    "Fixture Lime 1 L Art.nr 0007",
+    "Fixture Plain 1 L Art.nr 7",
+  ].map((description, i) => ({
+    ...data.receiptPurchaseLines[0]!,
+    receiptId: receipt.id,
+    id: "repeat-" + i,
+    description,
+    lineTotal: "-6",
+  }));
+  let n = 0;
+  const run = (merchant = "ICA") =>
+    reuseReceiptArticles(
+      { ...data, purchaseLines: data.receiptPurchaseLines },
+      { ...receipt, merchant },
+      lines,
+      [],
+      [],
+      T1,
+      (kind) => kind + "-" + (++n),
+    );
+  const reuse = run();
+  expect(reuse.observations).toMatchObject([{
+    rawValue: "0007",
+    captureOrigin: "catalog_reuse",
+    metadata: { source: "external_reference" },
+  }]);
+  expect(reuse.associations).toMatchObject([{
+    targetId: "repeat-0",
+    metadata: { evidence: "verified_history" },
+  }, { targetId: "repeat-1", metadata: { evidence: "printed_article" } }]);
+  expect(data).toEqual(original);
+  expect(run("Coop").observations).toEqual([]);
+  const op: McpInboxOperation = {
+    opId: "op-repeat",
+    generation: 1,
+    opType: "add_receipt",
+    createdAt: T1,
+    receipt,
+    purchaseLines: lines,
+    adjustments: [],
+    ...reuse,
+  };
+  const plan = planMcpInboxIngestion(data, 1, [op], T2);
+  expect(plan.acknowledgeOpIds).toEqual(["op-repeat"]);
+  for (
+    const record of [
+      ...lines,
+      ...reuse.observations,
+      ...reuse.associations,
+      ...reuse.identifiers,
+    ]
+  ) expect(plan.recordsToPut).toContainEqual({ key: record.id, value: record });
+  const next = {
+    ...data,
+    receipts: [...data.receipts, receipt],
+    receiptPurchaseLines: [...data.receiptPurchaseLines, ...lines],
+    productIdentifiers: [...data.productIdentifiers, ...reuse.identifiers],
+    barcodeObservations: [...data.barcodeObservations, ...reuse.observations],
+    barcodeAssociations: [...data.barcodeAssociations, ...reuse.associations],
+  };
+  const restored = importDataset(exportDataset(next));
+  expect(restored.barcodeObservations).toEqual(
+    expect.arrayContaining(next.barcodeObservations),
+  );
+  expect(restored.barcodeAssociations).toEqual(
+    expect.arrayContaining(next.barcodeAssociations),
+  );
+  data.barcodeAssociations[0]!.verificationStatus = "inferred";
+  expect(run().associations.map((a) => a.targetId)).toEqual(["repeat-1"]);
+  data.products.push({
+    ...product,
+    id: "duplicate",
+    package: { rawText: "2 L" },
+  });
+  expect(run().observations).toEqual([]);
 });

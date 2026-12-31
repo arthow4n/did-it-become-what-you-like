@@ -113,6 +113,42 @@ and purchase context (`src/domain/barcodes/enrichment.ts`):
   `BarcodeObservation.verifiedProductSnapshot` records what was specifically
   confirmed for a given historical purchase.
 
+## Receipt article reuse
+
+The phone review save (manual and photo), saved item edits and additions,
+merchant corrections and MCP `add_receipt` share the offline matcher in
+`src/domain/barcodes/receipt-reuse.ts`. Send purchase descriptions exactly as
+printed, including any article label, number, size and variant. The existing
+`get_entry_context` receipt lookup can return `lines[].catalogMatch` before
+saving. Keep the original label in `add_receipt`. The write checks the current
+catalog and pending inbox again. No additional call or barcode input is needed.
+
+- A labeled article such as synthetic `Testmilk Plain 1 L Art.nr 00071`
+  requires the exact article string in a matching merchant or retailer scope.
+  ICA and Coop branch names can use the corresponding chain scope. A branch
+  identifier stays specific to its merchant. Bare numbers, prices, fuzzy
+  spelling and category hints cannot identify an article.
+- The remaining label must match a verified or manually confirmed catalog name
+  with its variant and package when present. Case and whitespace are ignored.
+  Conflicting evidence, ambiguous identifiers and competing scoped matches
+  are skipped. A verified singleton `externalReferences` field or an article
+  with `metadata.verification_status` set to `verified` can supply a missing
+  identifier. Existing identifier links take precedence over creation.
+- Without a printed article the same merchant and label need a verified
+  `exact_item` association and a verified size. A prior global GTIN can
+  identify the product only when it leads to one matching scoped article.
+  A previous inference alone never authorizes reuse.
+- Reuse records the scoped article as `captureOrigin: catalog_reuse` with
+  scope, product ID and source in metadata. Its line association is
+  `inferred`, with evidence `printed_article` or `verified_history`.
+  No scan, verified snapshot, quantity, allocation or price is synthesized.
+  Only linked lines use these references for MCP product filtering. Ordinary
+  receipt observations retain their receipt-wide search behavior.
+- The saved phone line shows the catalog match. Correct the description or
+  merchant to refresh untouched automatic matches, or remove a catalog
+  article through the barcode editor. Explicit links and verified history
+  stay intact. Unresolved lines can be saved without a scan.
+
 ## Independent Association Backlog
 
 Product enrichment and receipt-line matching are tracked independently

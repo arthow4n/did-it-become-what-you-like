@@ -65,6 +65,7 @@ export const BarcodeRawValueSchema = z.string().trim().min(1).max(2048).refine(
 export type BarcodeRawValue = z.infer<typeof BarcodeRawValueSchema>;
 
 export const KNOWN_BARCODE_CAPTURE_ORIGINS = [
+  "catalog_reuse",
   "camera",
   "manual",
   "mcp",

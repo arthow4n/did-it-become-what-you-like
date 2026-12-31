@@ -1,3 +1,4 @@
+import { receiptArticleMatcher } from "../src/domain/barcodes/receipt-reuse.ts";
 import { z } from "zod";
 import type { McpOverlayResult } from "../src/domain/mcp/index.ts";
 import { expandExpenseRecords } from "../src/domain/queries/index.ts";
@@ -127,7 +128,7 @@ export function receiptContext(
       for (const token of keywords(label)) words.get(token)?.push(entry);
     }
   }
-  const lines = labels.map((label, index) => {
+  const categoryHints = labels.map((label, index) => {
     const matches = exact.get(label);
     if (matches?.length) {
       const sameShop = shop ? matches.filter((row) => row.shop === shop) : [];
@@ -148,10 +149,29 @@ export function receiptContext(
     }
     return categoryFor(index, related, "shared words");
   });
+  const matcher = overlay.pendingOps.length < 1000
+    ? receiptArticleMatcher({
+      ...overlay,
+      receipts: overlay.source.receipts,
+      purchaseLines: overlay.source.receiptPurchaseLines,
+    }, receipt.merchant)
+    : undefined;
   return {
     projectId: project?.id,
     currency,
-    lines,
+    lines: categoryHints.map((hint, index) => {
+      const match = matcher?.match(receipt.labels[index]);
+      if (!match) return hint;
+      return {
+        ...hint,
+        catalogMatch: {
+          productId: match.product.id,
+          scope: match.identifier.scope,
+          articleNumber: match.identifier.normalizedValue,
+          evidence: match.evidence,
+        },
+      };
+    }),
     possibleDuplicates: possibleDuplicates(
       receipt,
       overlay,

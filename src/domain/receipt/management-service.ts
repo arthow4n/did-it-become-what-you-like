@@ -50,6 +50,7 @@ import {
   defaultReceiptId,
   parsedRecords,
   type ReceiptParsedRecords,
+  saveReusedArticles,
 } from "./records.ts";
 import {
   ensureOutflowSign,
@@ -491,6 +492,60 @@ export function createReceiptManagementService(
   const deviceId = StableIdSchema.parse(options.deviceId ?? "device-local");
   const nextId = options.nextId ?? defaultReceiptId;
 
+  // Refresh only our untouched inferences. A scan, manual correction or
+  // verified association belongs to the owner even after the text changes.
+  async function refreshMatches(
+    transaction: OrganizationTransaction,
+    records: ReceiptParsedRecords,
+    aggregate: ReceiptAggregate,
+    lines: readonly ReceiptPurchaseLine[],
+  ) {
+    const timestamp = now();
+    const targets = new Set(lines.map((l) => l.id));
+    const generated = new Set(
+      aggregate.barcodeObservations.filter((obs) =>
+        obs.captureOrigin === "catalog_reuse" && !obs.verifiedProductSnapshot &&
+        !obs.associationReview
+      ).map((o) => o.id),
+    );
+    const stale = aggregate.barcodeAssociations.filter((a) =>
+      targets.has(a.targetId) && generated.has(a.observationId) &&
+      a.origin === "import" && a.verificationStatus === "inferred" &&
+      a.metadata?.evidence && a.createdAt === a.updatedAt
+    );
+    const retained = aggregate.barcodeAssociations.filter((a) =>
+      !stale.includes(a)
+    );
+    const unused = new Set(stale.map((a) => a.observationId));
+    for (const a of retained) unused.delete(a.observationId);
+    const removed = [
+      ...stale.map((a) => ({ type: "barcode-association" as const, id: a.id })),
+      ...[...unused].map((id) => ({
+        type: "barcode-observation" as const,
+        id,
+      })),
+    ];
+    ensureTombstoneIdsAvailable(records, removed);
+    for (const target of removed) {
+      await deleteReceiptRecord(
+        transaction,
+        target.type,
+        target.id,
+        timestamp,
+        deviceId,
+      );
+    }
+    await saveReusedArticles(
+      transaction,
+      records,
+      aggregate.receipt,
+      lines,
+      aggregate.barcodeObservations.filter((o) => !unused.has(o.id)),
+      retained,
+      timestamp,
+      nextId,
+    );
+  }
   return {
     get(receiptId) {
       return store.transaction("readonly", async (transaction) => {
@@ -693,6 +748,11 @@ export function createReceiptManagementService(
             );
           }
         }
+        if (receipt.merchant !== aggregate.receipt.merchant) {
+          const latest = await readReceiptRecords(transaction);
+          const saved = aggregateFromRecords(latest, receiptId)!;
+          await refreshMatches(transaction, latest, saved, saved.purchaseLines);
+        }
         const lines = new Map<StableId, ReceiptLine>([
           ...aggregate.purchaseLines.map((line) => [line.id, line] as const),
           ...aggregate.adjustments.map((line) => [line.id, line] as const),
@@ -818,6 +878,11 @@ export function createReceiptManagementService(
           ...aggregate.adjustments.map((line) => [line.id, line] as const),
         ]);
         receiptLines.set(updated.id, updated);
+        if (
+          "lineTotal" in updated && updated.description !== current.description
+        ) {
+          await refreshMatches(transaction, records, aggregate, [updated]);
+        }
         for (const expense of aggregate.derivedExpenses) {
           const linkedLine = lineForExpense(expense, aggregate);
           const projected = expenseProjection(
@@ -969,6 +1034,18 @@ export function createReceiptManagementService(
           expense.id,
           asOrganizationJsonValue(expense),
         );
+        if ("lineTotal" in line) {
+          await saveReusedArticles(
+            transaction,
+            records,
+            aggregate.receipt,
+            [line],
+            aggregate.barcodeObservations,
+            aggregate.barcodeAssociations,
+            now(),
+            nextId,
+          );
+        }
         const nextRecords = await readReceiptRecords(transaction);
         return aggregateFromRecords(nextRecords, receiptId)!;
       });

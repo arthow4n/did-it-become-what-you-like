@@ -107,7 +107,7 @@ export type ReceiptCommitRequest = {
 };
 
 export type ReceiptIdGenerator = (
-  kind: "receipt" | "line" | "barcode-observation",
+  kind: "receipt" | "line" | "barcode-observation" | "barcode-association",
 ) => StableId;
 
 export type ReceiptServiceOptions = {

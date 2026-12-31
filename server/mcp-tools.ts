@@ -1,3 +1,4 @@
+import { reuseReceiptArticles } from "../src/domain/barcodes/receipt-reuse.ts";
 import { z } from "zod";
 import {
   classifyAndNormalizeBarcode,
@@ -426,7 +427,12 @@ export const MCP_TOOLS = [
           items: {
             type: "object",
             properties: {
-              description: { type: "string", minLength: 1 },
+              description: {
+                type: "string",
+                minLength: 1,
+                description:
+                  "Keep printed article labels and numbers, sizes and variants verbatim. Verified scoped catalog matches and exact verified repeat purchases can be linked automatically. Never invent a scan or request repeat scans for known items.",
+              },
               categoryId: { type: "string" },
               quantity: { type: "string" },
               unitPrice: { type: "string" },
@@ -1132,7 +1138,11 @@ export async function executeMcpTool(
         : [];
       return {
         direct,
-        receipt: receiptObs,
+        // Keep the receipt-wide query contract for real observations.
+        // Catalog inferences are evidence for their specific line only.
+        receipt: receiptObs.filter((obs) =>
+          obs.captureOrigin !== "catalog_reuse"
+        ),
         associations: lineAssocs,
       };
     };
@@ -1208,6 +1218,7 @@ export async function executeMcpTool(
             rawValue: obs.rawValue,
             symbology: obs.symbology,
             identifierId: obs.identifierId,
+            captureOrigin: obs.captureOrigin,
             ...(obs.productUrl === undefined
               ? {}
               : { productUrl: obs.productUrl }),
@@ -1225,6 +1236,7 @@ export async function executeMcpTool(
             row.associations = info.associations.map((assoc) => ({
               id: assoc.id,
               observationId: assoc.observationId,
+              verificationStatus: assoc.verificationStatus,
               relationshipType: assoc.relationshipType,
               quantity: assoc.quantity,
               allocatedAmount: assoc.allocatedAmount,
@@ -1794,6 +1806,35 @@ export async function executeMcpTool(
           createdAt: nowIso,
           updatedAt: nowIso,
         }));
+      }
+    }
+
+    if (input.merchant) {
+      const rows = await ctx.mcpStore.listInbox(ctx.userEmail, 1000);
+      if (rows.length < 1000) {
+        const overlay = overlayInboxOnSnapshot(
+          snapshot,
+          parseStoredInboxOperations(rows),
+        );
+        const reused = reuseReceiptArticles(
+          {
+            ...overlay,
+            receipts: overlay.source.receipts,
+            purchaseLines: overlay.source.receiptPurchaseLines,
+          },
+          { id: receiptId, merchant: input.merchant, projectId: project.id },
+          purchaseLines,
+          observations,
+          associations,
+          nowIso,
+          (kind) =>
+            ctx.randomId(kind === "barcode-observation" ? "bobs" : "bass"),
+        );
+        for (const identifier of reused.identifiers) {
+          identifiersMap.set(identifier.id, identifier);
+        }
+        observations.push(...reused.observations);
+        associations.push(...reused.associations);
       }
     }
 

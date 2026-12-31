@@ -457,6 +457,20 @@ export function ReceiptDetailScreen({
     }),
   );
 
+  const reusedLabels = new Map<string, string>();
+  for (const obs of aggregate.barcodeObservations) {
+    if (obs.captureOrigin !== "catalog_reuse") continue;
+    const product = aggregate.productSummaries[obs.id];
+    reusedLabels.set(
+      obs.id,
+      [
+        productLabels[obs.id],
+        product?.variant,
+        product?.packageText,
+        "Art. " + obs.rawValue,
+      ].filter(Boolean).join(" · "),
+    );
+  }
   const renderLine = (line: ReceiptPurchaseLine | ReceiptAdjustment) => (
     <div
       key={line.id}
@@ -515,6 +529,13 @@ export function ReceiptDetailScreen({
             lineId: line.id,
           })}
       />
+      {aggregate.barcodeAssociations.filter((a) =>
+        a.targetId === line.id && reusedLabels.has(a.observationId)
+      ).map((a) => (
+        <Text key={a.id} tone="secondary">
+          Catalog match · {reusedLabels.get(a.observationId)}
+        </Text>
+      ))}
     </div>
   );
   const showLines = (value: LineFilter) => {
@@ -603,8 +624,10 @@ export function ReceiptDetailScreen({
         </div>
 
         <ReceiptBarcodeSummary
-          count={aggregate.barcodeObservations.length}
-          labels={Object.values(productLabels)}
+          count={aggregate.barcodeObservations.length - reusedLabels.size}
+          labels={Object.entries(productLabels).filter(([id]) =>
+            !reusedLabels.has(id)
+          ).map(([, label]) => label)}
         />
         {difference === "0"
           ? (

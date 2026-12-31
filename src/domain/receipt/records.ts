@@ -1,6 +1,8 @@
+import { reuseReceiptArticles } from "../barcodes/receipt-reuse.ts";
 import {
   asOrganizationJsonValue,
   type OrganizationJsonValue,
+  type OrganizationTransaction,
 } from "../organization.ts";
 export { asOrganizationJsonValue, type OrganizationJsonValue };
 import {
@@ -34,7 +36,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function defaultReceiptId(
-  kind: "receipt" | "line" | "barcode-observation",
+  kind: "receipt" | "line" | "barcode-observation" | "barcode-association",
 ): StableId {
   const prefix = kind === "barcode-observation" ? "bobs" : kind;
   const suffix = globalThis.crypto?.randomUUID?.() ??
@@ -168,3 +170,49 @@ export function parsedRecords(
 }
 
 export type ReceiptParsedRecords = ReturnType<typeof parsedRecords>;
+
+export async function saveReusedArticles(
+  transaction: OrganizationTransaction,
+  records: ReceiptParsedRecords,
+  receipt: ReceiptParent,
+  lines: readonly ReceiptPurchaseLine[],
+  observations: readonly BarcodeObservation[],
+  associations: readonly BarcodeAssociation[],
+  now: string,
+  nextId: typeof defaultReceiptId,
+) {
+  const result = reuseReceiptArticles(
+    records,
+    receipt,
+    lines,
+    observations,
+    associations,
+    now,
+    nextId,
+  );
+  const used = new Set([
+    receipt.id,
+    ...lines.map((l) => l.id),
+    ...observations.map((o) => o.id),
+  ]);
+  const known = new Set(records.productIdentifiers.map((i) => i.id));
+  for (
+    const record of [
+      ...result.identifiers.filter((i) => !known.has(i.id)),
+      ...result.observations,
+      ...result.associations,
+    ]
+  ) {
+    if (
+      records.ids.has(record.id) || records.tombstonedIds.has(record.id) ||
+      used.has(record.id)
+    ) throw new ReceiptDomainError("conflict");
+    used.add(record.id);
+    await transaction.put(
+      "records",
+      record.id,
+      asOrganizationJsonValue(record),
+    );
+  }
+  return result.observations;
+}

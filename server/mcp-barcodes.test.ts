@@ -1061,3 +1061,138 @@ async function exerciseCalibration(mode: string) {
   expect(pendingCal.isError).not.toBe(true);
   expect(pendingCal.structuredContent?.count).toBe(3);
 }
+
+test("add_receipt reuses pending verified scoped articles only on matching purchase lines", async () => {
+  const { call } = await setupClient(makeMultiProjectSnapshot());
+  const scope = "retailer:coop";
+  const saved = await call("upsert_product_metadata", {
+    items: [{
+      identifiers: [{ articleNumber: "00071", scope }],
+      name: "Testmilk",
+      variant: "Plain",
+      package: { rawText: "1 L" },
+      defaultStatus: "verified",
+      defaultSources: [{
+        reference: "Synthetic fixture",
+        retrievedAt: "2026-12-01T00:00:00.000Z",
+      }],
+    }],
+  });
+  expect(saved.isError).not.toBe(true);
+  const projectId = "proj-sweden";
+  const args = {
+    projectId,
+    date: "2026-12-22",
+    merchant: "Coop Test",
+    purchaseLines: [
+      { description: "Testmilk Plain 1 L Art.nr 00071", lineTotal: "-16.9" },
+      { description: "Testmilk Plain 2 L Art.nr 00071", lineTotal: "-29" },
+      { description: "Testmilk Plain", lineTotal: "-12" },
+    ],
+    idempotencyKey: "article-reuse",
+  };
+  const hint = await call("get_entry_context", {
+    projectId,
+    receipt: {
+      merchant: args.merchant,
+      labels: args.purchaseLines.map((l) => l.description),
+    },
+  });
+  const preview = hint.structuredContent?.receipt as {
+    lines: { catalogMatch?: unknown }[];
+  };
+  expect(preview.lines.map((l) => l.catalogMatch)).toEqual([
+    expect.objectContaining({
+      scope,
+      articleNumber: "00071",
+      evidence: "printed_article",
+    }),
+    undefined,
+    undefined,
+  ]);
+  const created = await call("add_receipt", args);
+  expect(created.isError).not.toBe(true);
+  expect((await call("add_receipt", args)).structuredContent?.deduplicated)
+    .toBe(true);
+  const query = await call("query_expenses", {
+    projectId,
+    barcode: "00071",
+    includeBarcodes: true,
+    includeProductMetadata: true,
+  });
+  expect(query.structuredContent?.items).toMatchObject([{
+    description: args.purchaseLines[0].description,
+    amount: "-16.9",
+    barcodeObservations: [{
+      rawValue: "00071",
+      captureOrigin: "catalog_reuse",
+      metadata: { scope },
+    }],
+    associations: [{ verificationStatus: "inferred" }],
+    products: [{
+      name: "Testmilk",
+      variant: "Plain",
+      package: { rawText: "1 L" },
+    }],
+  }]);
+});
+
+test("an explicit article keeps its observation and a prior line assignment wins over reuse", async () => {
+  const snapshot = makeMultiProjectSnapshot();
+  const now = "2026-12-01T00:00:00.000Z";
+  const meta = { status: "verified" as const, updatedAt: now, sources: [] };
+  const scope = "retailer:ica";
+  snapshot.products.push({
+    id: "synthetic-frozen",
+    type: "product",
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    name: "Frozen test",
+    fieldMeta: { name: meta, externalReferences: meta },
+    externalReferences: [{ kind: "article_number", value: "03-001", scope }],
+    createdAt: now,
+    updatedAt: now,
+  });
+  const { call } = await setupClient(snapshot);
+  const projectId = "proj-sweden";
+  const result = await call("add_receipt", {
+    projectId,
+    merchant: "ICA Test",
+    date: "2026-12-12",
+    purchaseLines: [{ description: "Frozen test", lineTotal: "-5" }, {
+      description: "Frozen test art.nr 03-001",
+      lineTotal: "-7",
+      barcodes: ["MANUAL-TEST"],
+    }],
+    barcodeObservations: [{
+      articleNumber: "03-001",
+      scope,
+      purchaseLineIndexes: [0],
+      metadata: { fixture: true },
+    }],
+  });
+  expect(result.isError).not.toBe(true);
+  const query = await call("query_expenses", {
+    projectId,
+    barcode: "03-001",
+    includeBarcodes: true,
+    includeProductMetadata: true,
+  });
+  const rows = query.structuredContent?.items as {
+    description: string;
+    receiptBarcodeObservations: unknown[];
+    barcodeObservations: unknown[];
+  }[];
+  expect(rows).toHaveLength(2);
+  expect(rows[0].receiptBarcodeObservations).toHaveLength(2);
+  expect(rows.find((r) => r.description === "Frozen test")).toMatchObject({
+    products: [{ id: "synthetic-frozen" }],
+    barcodeObservations: [{
+      rawValue: "03-001",
+      captureOrigin: "mcp",
+      metadata: { fixture: true },
+    }],
+  });
+  expect(
+    rows.find((r) => r.description.includes("art.nr"))?.barcodeObservations,
+  ).toMatchObject([{ rawValue: "MANUAL-TEST" }]);
+});

@@ -1,3 +1,4 @@
+import { SmallerUploads } from "./smaller-uploads.tsx";
 import type { ComponentProps, ReactNode } from "react";
 import { DriveRecovery } from "./drive-recovery.tsx";
 import type { DriveAdapter } from "../../adapters/drive/index.ts";
@@ -163,9 +164,22 @@ export function SyncPortabilityScreenHost({
   cancelDeleteEverywhere,
 }: SyncPortabilityScreenHostProps) {
   if (screen === "sync") {
+    const preference =
+      connectionMode === "persisted" && syncView.mode === "configured" &&
+        syncView.sync !== "retired"
+        ? driveAdapter?.smallerUploads?.()
+        : undefined;
     return (
       <GoogleDriveSyncScreen
         view={syncView}
+        smallerUploads={preference
+          ? (
+            <SmallerUploads
+              key={JSON.stringify([preference.server, preference.accountId])}
+              preference={preference}
+            />
+          )
+          : null}
         recovery={driveAdapter?.status() === "authorized" &&
             syncView.mode === "configured" && syncView.sync !== "retired"
           ? <DriveRecovery key={syncView.accountEmail} drive={driveAdapter} />

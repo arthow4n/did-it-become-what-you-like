@@ -7,12 +7,14 @@ import {
 } from "../../server/crypto.ts";
 import { handleRequest } from "../../server/server.ts";
 import { createTestDatabase } from "../../server/test-database.ts";
-import { CAUSAL_SYNC_FILE_NAME } from "../../src/adapters/sync/causal.ts";
-import { MCP_SNAPSHOT_FILE_NAME } from "../../src/domain/mcp/index.ts";
-
+import { createSyncDrive } from "../../src/test-support/sync-drive.ts";
 const email = "phone@example.test";
 const origin = "http://127.0.0.1:5173";
 const env = {
+  ...(process.env.SYNC_BENCH_DELTA === "1" ||
+      process.env.SYNC_BENCH_PREVIOUS_DIST
+    ? { DRIVE_TRANSFER_V1: "enabled" }
+    : {}),
   FRONTEND_URL: origin + "/did-it-become-what-you-like/",
   SERVER_ORIGIN: origin,
   GOOGLE_CLIENT_ID: "fixture",
@@ -21,83 +23,25 @@ const env = {
   ENCRYPTION_SECRET: "synthetic-only".repeat(4),
 };
 
-type Transfer = { path: string; up: number; down: number };
-
 /** No pass-through. The app and server talk to the same in-memory Drive. */
-export async function installServices(page: Page, initial: string) {
-  const transfers: Transfer[] = [];
-  // Optional reproducible latency and body transfer time on the phone link.
-  // Requests from the Worker to Google stay local in both profiles.
+export async function installServices(
+  page: Page,
+  initial: string | ReturnType<typeof createSyncDrive>,
+  serverOrigin = origin,
+) {
   const link = process.env.SYNC_BENCH_MOBILE === "1" ? "5Mbps-80ms" : "local";
   const phoneTransfer = async (up: number, down: number) => {
     if (link !== "local") await delay(80 + (up + down) * 8 / 5000);
   };
-  const files = [
-    { id: "history", name: CAUSAL_SYNC_FILE_NAME, version: 1, body: initial },
-    { id: "projection", name: MCP_SNAPSHOT_FILE_NAME, version: 0, body: "" },
-  ];
-  const metadata = (file: typeof files[number]) => ({
-    id: file.id,
-    name: file.name,
-    version: String(file.version),
-    mimeType: "application/json",
-    modifiedTime: "2026-12-01T10:00:00.000Z",
-  });
-  const reply = (path: string, response: string, request = "") => {
-    transfers.push({
-      path,
-      up: Buffer.byteLength(request),
-      down: Buffer.byteLength(response),
-    });
-    return new Response(response, {
-      headers: { "content-type": "application/json" },
-    });
-  };
-  const google: typeof fetch = async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    if (url.hostname === "oauth2.googleapis.com") {
-      return reply(
-        "token",
-        JSON.stringify({ access_token: "mock-access", expires_in: 3600 }),
-        String(init?.body),
-      );
-    }
-    if (url.hostname !== "www.googleapis.com") throw Error("Unexpected host");
-    if (url.pathname === "/drive/v3/about") {
-      return reply("about", JSON.stringify({ user: { emailAddress: email } }));
-    }
-    if (url.pathname === "/drive/v3/files") {
-      const query = url.searchParams.get("q");
-      const matches = files.filter((f) =>
-        f.version && (!query || query.includes(f.name))
-      );
-      return reply("list", JSON.stringify({ files: matches.map(metadata) }));
-    }
-    if (url.pathname === "/upload/drive/v3/files" && init?.method === "POST") {
-      const body = String(init.body);
-      const parts = body.split("\r\n");
-      const file = files.find((f) =>
-        !f.version && f.name === JSON.parse(parts[3]).name
-      );
-      if (!file) throw Error("Unexpected file creation");
-      file.body = parts[7];
-      file.version++;
-      return reply("post-" + file.id, JSON.stringify(metadata(file)), body);
-    }
-    const file = files.find((f) => url.pathname.endsWith("/" + f.id));
-    if (!file || !file.version) throw Error("Unknown mock file");
-    if (init?.method === "PATCH") {
-      file.body = String(init.body);
-      file.version++;
-      return reply(
-        "patch-" + file.id,
-        JSON.stringify(metadata(file)),
-        file.body,
-      );
-    }
-    return reply("get-" + file.id, file.body);
-  };
-
+  const upstream = process.env.SYNC_BENCH_UPSTREAM === "1";
+  const drive = typeof initial === "string"
+    ? createSyncDrive(
+      initial,
+      email,
+      upstream ? (up, down) => delay(40 + (up + down) * 8 / 100000) : undefined,
+    )
+    : initial;
+  const { files, transfers, workerTransfers, google, direct } = drive;
   const { store, mcpStore, dispose } = await createTestDatabase();
   const session = randomToken();
   const now = Date.now();
@@ -114,7 +58,7 @@ export async function installServices(page: Page, initial: string) {
   );
   const api = (path: string, method: string, body?: string, bearer?: string) =>
     handleRequest(
-      new Request(origin + path, {
+      new Request(serverOrigin + path, {
         method,
         body,
         headers: {
@@ -125,7 +69,7 @@ export async function installServices(page: Page, initial: string) {
             : { Cookie: "__Host-drive_session=" + session }),
         },
       }),
-      env,
+      { ...env, SERVER_ORIGIN: serverOrigin },
       store,
       google,
       mcpStore,
@@ -138,9 +82,9 @@ export async function installServices(page: Page, initial: string) {
     if (!apiKey) throw Error("Missing synthetic MCP key");
     await page.addInitScript(
       (server) => localStorage.setItem("did_it_sync_server_url", server),
-      origin,
+      serverOrigin,
     );
-    await page.route(origin + "/api/**", async (route) => {
+    await page.route(serverOrigin + "/api/**", async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       const response = await api(
@@ -149,8 +93,14 @@ export async function installServices(page: Page, initial: string) {
         request.postData() ?? undefined,
       );
       const body = await response.text();
+      const transfer = path === "/api/drive-transfer"
+        ? JSON.parse(request.postData()!)
+        : undefined;
       transfers.push({
-        path,
+        path: transfer
+          ? "transfer-" + (transfer.projection ? "projection" : "history") +
+            "-" + transfer.data.kind
+          : path,
         up: Buffer.byteLength(request.postData() ?? ""),
         down: Buffer.byteLength(body),
       });
@@ -160,29 +110,38 @@ export async function installServices(page: Page, initial: string) {
       );
       await route.fulfill({
         status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
         contentType: "application/json",
         body,
       });
     });
     await page.route("https://www.googleapis.com/**", async (route) => {
       const request = route.request();
-      const response = await google(request.url(), {
+      const response = await direct(request.url(), {
         method: request.method(),
         body: request.postData(),
+        headers: request.headers(),
       });
-      const body = await response.text();
+      const body = Buffer.from(await response.arrayBuffer());
       await phoneTransfer(
         Buffer.byteLength(request.postData() ?? ""),
         Buffer.byteLength(body),
       );
       await route.fulfill({
         contentType: "application/json",
-        headers: { "access-control-allow-origin": origin },
+        status: response.status,
+        headers: {
+          "access-control-allow-origin": origin,
+          ...Object.fromEntries(response.headers.entries()),
+        },
         body,
       });
     });
     return {
       dispose,
+      drive,
+      upstream,
+      workerTransfers,
       link,
       files,
       transfers,

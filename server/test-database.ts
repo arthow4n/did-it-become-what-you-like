@@ -1,27 +1,29 @@
 import { readdir, readFile } from "node:fs/promises";
-import { Miniflare } from "miniflare";
+import { Miniflare, type WorkerOptions } from "miniflare";
 import { McpStore } from "./mcp-store.ts";
 import { SessionStore } from "./store.ts";
 
-export async function createTestDatabase() {
+export async function createTestDatabase(worker?: WorkerOptions) {
   const runtime = new Miniflare({
-    workers: [{
-      config: {
-        name: "test",
-        compatibilityDate: "2026-11-17",
-        manifest: {
-          mainModule: "main.js",
-          modules: {
-            "main.js": {
-              type: "esm",
-              contents:
-                "export default { fetch() { return new Response(null); } }",
+    workers: [
+      worker ?? {
+        config: {
+          name: "test",
+          compatibilityDate: "2026-11-17",
+          manifest: {
+            mainModule: "main.js",
+            modules: {
+              "main.js": {
+                type: "esm",
+                contents:
+                  "export default { fetch() { return new Response(null); } }",
+              },
             },
           },
+          env: { DB: { type: "d1", id: "test-database" } },
         },
-        env: { DB: { type: "d1", id: "test-database" } },
       },
-    }],
+    ],
   });
   const db = await runtime.getD1Database("DB");
   const migrationFiles = (await readdir("server/migrations"))
@@ -36,6 +38,7 @@ export async function createTestDatabase() {
     );
   }
   return {
+    runtime,
     db,
     store: new SessionStore(db),
     mcpStore: new McpStore(db),

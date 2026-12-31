@@ -3,7 +3,9 @@ import base from "./playwright.config.ts";
 
 export default defineConfig({
   ...base,
-  testMatch: "e2e/benchmark/sync.bench.ts",
+  testMatch: process.env.SYNC_BENCH_PREVIOUS_DIST
+    ? "e2e/benchmark/mixed.bench.ts"
+    : "e2e/benchmark/sync.bench.ts",
   timeout: 600_000,
   expect: { timeout: 120_000 },
   use: {

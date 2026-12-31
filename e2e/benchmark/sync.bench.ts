@@ -1,7 +1,18 @@
 import { gunzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
-import { parseCanonicalExport } from "../../src/domain/import-export/index.ts";
-import { parseMcpSnapshot } from "../../src/domain/mcp/index.ts";
+import {
+  compactCausalSnapshot,
+  createDatasetChange,
+  expandCausalSnapshot,
+} from "../../src/adapters/sync/causal.ts";
+import {
+  createSerializedCanonicalExport,
+  parseCanonicalExport,
+} from "../../src/domain/import-export/index.ts";
+import {
+  buildMcpSnapshot,
+  parseMcpSnapshot,
+} from "../../src/domain/mcp/index.ts";
 import { expect, test } from "../playwright.ts";
 import { ledgerFixture } from "../../src/test-support/sync-ledger.ts";
 import { installServices } from "./services.ts";
@@ -19,7 +30,8 @@ for (
     const date = new Date("2026-12-27T12:00:00Z");
     await page.clock.setFixedTime(date);
     const services = await installServices(page, body);
-    const { transfers, files } = services;
+    const { transfers, files, workerTransfers } = services;
+    const smaller = process.env.SYNC_BENCH_DELTA === "1";
     const workers: number[] = [];
     page.on("worker", (worker) => {
       const started = performance.now();
@@ -32,6 +44,7 @@ for (
     const start = () => {
       workers.length = 0;
       transfers.length = 0;
+      workerTransfers.length = 0;
       started = performance.now();
     };
     const report = (stage: string, extra = {}) => {
@@ -41,6 +54,12 @@ for (
         records,
         stage,
         link: services.link,
+        upstream: services.upstream,
+        smaller,
+        workerUp: workerTransfers.reduce((sum, t) => sum + t.up, 0),
+        workerDown: workerTransfers.reduce((sum, t) => sum + t.down, 0),
+        workerRequests: workerTransfers.map((t) => t.path),
+        uploads: transfers.filter((t) => t.up > 0),
         elapsedMs: Math.round(performance.now() - started),
         workers,
         up: transfers.reduce((sum, t) => sum + t.up, 0),
@@ -53,10 +72,12 @@ for (
     const published = () =>
       page.waitForResponse(
         (response) =>
-          response.url().includes("/upload/drive/v3/files") &&
           response.status() === 200 &&
-          (response.request().method() === "POST" ||
-            response.url().includes("/projection?")),
+          ((response.url().includes("/upload/drive/v3/files") &&
+            (response.request().method() === "POST" ||
+              response.url().includes("/projection?"))) ||
+            (response.url().endsWith("/api/drive-transfer") &&
+              !!response.request().postDataJSON().projection)),
         { timeout: 180_000 },
       );
     try {
@@ -67,7 +88,9 @@ for (
         // Wait for all inbox work to finish before starting a new sample. A
         // second launch check used to leak into the manual sync measurement.
         // Screen navigation is outside the elapsed time reported for sync.
-        await button("AI inbox").tap();
+        await page.getByRole("button", { name: /^AI inbox/ }).tap({
+          timeout: 8000,
+        });
         await expect(button("Check inbox")).toBeEnabled();
         report(label, { elapsedMs });
         expect(workers).toHaveLength(1);
@@ -92,11 +115,35 @@ for (
         ]);
         await finishSync(label);
       };
+      if (smaller) {
+        await page.getByText("Smaller uploads", { exact: true }).tap({
+          timeout: 5000,
+        });
+        const toggle = page.getByRole("switch", {
+          name: "Use smaller uploads on this device",
+        });
+        await expect(toggle).not.toBeChecked({ timeout: 5000 });
+        await toggle.tap({ timeout: 5000 });
+        await expect(toggle).toBeChecked({ timeout: 5000 });
+        await expect(toggle).toBeEnabled();
+        await page.screenshot({
+          path: test.info().outputPath("smaller-uploads.png"),
+          animations: "disabled",
+        });
+        await page.getByText("Smaller uploads", { exact: true }).tap();
+      } else {
+        await expect(page.getByText("Smaller uploads", { exact: true }))
+          .toHaveCount(0);
+      }
       await sync("unchanged");
       expect(transfers.some((t) => t.up > 0)).toBe(false);
       await page.clock.setFixedTime(new Date(date.valueOf() + 61_000));
       await sync("last-seen");
-      expect(transfers.some((t) => t.path === "patch-history")).toBe(true);
+      expect(
+        transfers.some((t) =>
+          t.path === (smaller ? "transfer-history-delta" : "patch-history")
+        ),
+      ).toBe(true);
       start();
       const entry = await services.queue();
       report("mcp-add");
@@ -129,6 +176,15 @@ for (
       await Promise.all([published(), button("Sync now").tap()]);
       await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
       report("edit-sync");
+      if (smaller) {
+        expect(transfers.map((t) => t.path)).toEqual(
+          expect.arrayContaining([
+            "transfer-history-delta",
+            "transfer-projection-delta",
+          ]),
+        );
+        expect(transfers.reduce((sum, t) => sum + t.up, 0)).toBeLessThan(16384);
+      }
       const purchases = parseMcpSnapshot(files[1].body).expenses;
       expect(
         purchases.filter((e) => e.merchant === "Benchmark café").map((e) =>
@@ -154,9 +210,17 @@ for (
         Math.ceil(expenses / 10),
       );
       expect(document.dataset.tombstones).toHaveLength(1);
-      expect(document.changes).toHaveLength(
-        JSON.parse(files[0].body).snapshot.changes.length,
-      );
+      // Compare all historical values, parents, heads and materialized data.
+      const saved = expandCausalSnapshot(JSON.parse(files[0].body).snapshot);
+      const canonical = createSerializedCanonicalExport({
+        ...saved,
+        changes: saved.changes.map((change) => ({
+          ...change,
+          payload: change.payload as Record<string, unknown>,
+        })),
+        exportedAt: document.exportedAt,
+      });
+      expect(file.equals(Buffer.from(canonical.json))).toBe(true);
       start();
       const [archive] = await Promise.all([
         page.waitForEvent("download", { timeout: 180_000 }),
@@ -182,6 +246,130 @@ for (
         report(stage);
         await button("Choose another file").tap();
       }
+      // A regular v2 peer edits this purchase while the phone is idle.
+      // Compare an older writer that reorders, then one that appends.
+      const baseline = process.env.SYNC_BENCH_BASELINE === "1";
+      await button("Settings").tap();
+      await button("Open Google Drive and sync").tap();
+      for (
+        const [sequence, amount] of [[1, "-52.75"], [2, "-53.81"]] as const
+      ) {
+        const reorder = sequence === 1;
+        const prior = expandCausalSnapshot(JSON.parse(files[0].body).snapshot);
+        const dataset = structuredClone(prior.dataset);
+        dataset.expenses.find((e) => e.merchant === "Benchmark café")!.amount =
+          amount;
+        const other = createDatasetChange({
+          id: reorder ? "before-existing-changes" : "another-peer-change",
+          actorId: "device-peer",
+          sequence,
+          parents: prior.heads,
+          dataset,
+        });
+        const changes = [...prior.changes, other];
+        if (reorder) {
+          changes.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+        }
+        files[0].body = JSON.stringify({
+          schemaVersion: 2,
+          type: "causal-sync-envelope",
+          snapshot: compactCausalSnapshot({
+            ...prior,
+            dataset,
+            heads: [other.id],
+            changes,
+          }),
+        });
+        files[0].version++;
+        files[1].body = JSON.stringify(
+          buildMcpSnapshot(dataset, prior.generation, date.toISOString()),
+        );
+        files[1].version++;
+        const expectedVersion = files[0].version;
+        const publishedVersion = files[1].version;
+        await expect(button("Sync now")).toBeEnabled();
+        start();
+        await Promise.all([
+          baseline ? published() : page.waitForResponse(
+            (response) =>
+              response.status() === 206 &&
+              response.url().includes("/drive/v3/files/projection?"),
+            { timeout: 20000 },
+          ),
+          button("Sync now").tap(),
+        ]);
+        await expect(synced).toBeVisible();
+        report(reorder ? "catch-up" : "append-catch-up");
+        expect(files[0].version).toBe(expectedVersion);
+        expect(transfers.filter((t) => t.path === "get-history")).toHaveLength(
+          baseline || reorder ? 1 : 0,
+        );
+        if (!baseline) {
+          expect(files[1].version).toBe(publishedVersion);
+          expect(transfers.some((t) => t.up > 0)).toBe(false);
+          expect(transfers.filter((t) => t.path === "range-projection"))
+            .toHaveLength(1);
+          if (!reorder) {
+            expect(transfers.filter((t) => t.path === "range-history"))
+              .toHaveLength(3);
+            expect(transfers.reduce((sum, t) => sum + t.down, 0)).toBeLessThan(
+              Buffer.byteLength(files[0].body) / 4,
+            );
+          }
+        }
+        expect(
+          parseMcpSnapshot(files[1].body).expenses.filter((e) =>
+            e.merchant === "Benchmark café"
+          ).map((e) => e.amount),
+        ).toEqual([amount]);
+        await page.getByRole("button", { name: /^AI inbox/ }).tap();
+        await expect(button("Check inbox")).toBeEnabled();
+        await button("Settings").tap();
+        await button("Open Google Drive and sync").tap();
+      }
+      const expectedVersion = files[0].version;
+      start();
+      await Promise.all([
+        page.waitForResponse("**/api/mcp/inbox", { timeout: 30000 }),
+        page.goto("./?sync_connected=persisted&test_reload=1#/settings/sync"),
+      ]);
+      await expect(button("Sync now")).toBeEnabled({ timeout: 15000 });
+      report("reopen");
+      // The one-hour cooldown separates launch from the first manual sync.
+      await sync("reload");
+      expect(transfers.filter((t) => t.path === "get-history")).toHaveLength(
+        baseline ? 1 : 0,
+      );
+      expect(files[0].version).toBe(expectedVersion);
+      await page.getByRole("button", { name: /^AI inbox/ }).tap({
+        timeout: 8000,
+      });
+      await page.getByText("Benchmark café", { exact: true }).tap({
+        timeout: 8000,
+      });
+      const price = page.getByRole("textbox", { name: "Amount", exact: true });
+      await expect(price).toHaveValue(/^[-−]?53[.,]81$/, { timeout: 5000 });
+      // First edit after a reload without a complete projection in memory.
+      await price.fill("62,08");
+      await button("Save expense").tap();
+      await expect(button("Sync now")).toBeEnabled();
+      start();
+      await Promise.all([published(), button("Sync now").tap()]);
+      await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
+      report("cold-edit");
+      if (smaller) {
+        expect(transfers.map((t) => t.path)).toEqual(
+          expect.arrayContaining([
+            "transfer-history-delta",
+            "transfer-projection-gzip",
+          ]),
+        );
+      }
+      expect(
+        parseMcpSnapshot(files[1].body).expenses.find((e) =>
+          e.merchant === "Benchmark café"
+        )?.amount,
+      ).toBe("-62.08");
     } finally {
       await services.dispose();
     }

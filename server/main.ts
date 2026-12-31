@@ -7,6 +7,7 @@ export type WorkerEnv = Env & {
   GOOGLE_CLIENT_SECRET?: string;
   ALLOWED_GOOGLE_EMAILS?: string;
   ENCRYPTION_SECRET?: string;
+  DRIVE_TRANSFER_V1?: string;
 };
 
 export default {

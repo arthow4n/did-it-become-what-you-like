@@ -12,24 +12,16 @@ import {
   type OperationOptions,
 } from "../ports/index.ts";
 import type { DriveAdapter } from "../drive/index.ts";
-import { CAUSAL_STATE_KEY, readLocalDataset } from "../sync/causal.ts";
+import { datasetFromEntries } from "../sync/causal.ts";
+import { readLedgerWithHistory } from "../sync/local-change.ts";
 import {
   appendMcpActivityEntriesInTransaction,
-  readMcpSnapshotHash,
+  MCP_SNAPSHOT_HASH_KEY,
   writeMcpSnapshotHash,
 } from "./activity-store.ts";
 import type { McpServerClient } from "./client.ts";
 
-async function readLocalGeneration(
-  local: LocalPort,
-  options?: OperationOptions,
-): Promise<number> {
-  const raw = await local.transaction(
-    "readonly",
-    (transaction) =>
-      transaction.get<JsonValue>("sync-metadata", CAUSAL_STATE_KEY, options),
-    options,
-  );
+function generationOf(raw: JsonValue | undefined): number {
   if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
     const snapshot = (raw as Record<string, unknown>).snapshot;
     if (
@@ -48,6 +40,30 @@ async function readLocalGeneration(
   return 1;
 }
 
+// Never project records from one generation under another one if a
+// replacement or a write commits between reads in a different tab.
+async function readProjectionSource(
+  local: LocalPort,
+  options?: OperationOptions,
+  includeHash = false,
+) {
+  const [{ entries, stored }, previousHash] = await local.transaction(
+    "readonly",
+    (tx) =>
+      Promise.all([
+        readLedgerWithHistory(tx, options),
+        includeHash
+          ? tx.get("sync-metadata", MCP_SNAPSHOT_HASH_KEY, options)
+          : undefined,
+      ]),
+    options,
+  );
+  return {
+    dataset: datasetFromEntries(entries),
+    generation: generationOf(stored),
+    previousHash,
+  };
+}
 export async function publishMcpSnapshotIfChanged(
   local: LocalPort,
   drive: Pick<DriveAdapter, "listAppData" | "writeAppData" | "deleteAppData">,
@@ -58,11 +74,11 @@ export async function publishMcpSnapshotIfChanged(
   },
 ): Promise<{ readonly published: boolean; readonly hash: string }> {
   const opOptions = options?.operationOptions;
-  const [dataset, generation, previousHash] = await Promise.all([
-    readLocalDataset(local, opOptions),
-    readLocalGeneration(local, opOptions),
-    readMcpSnapshotHash(local, opOptions),
-  ]);
+  const { dataset, generation, previousHash } = await readProjectionSource(
+    local,
+    opOptions,
+    true,
+  );
   const snapshot = buildMcpSnapshot(
     dataset,
     generation,
@@ -75,13 +91,18 @@ export async function publishMcpSnapshotIfChanged(
 
   const body = JSON.stringify(snapshot);
   try {
-    await drive.writeAppData({ name: MCP_SNAPSHOT_FILE_NAME, body }, opOptions);
+    await drive.writeAppData({
+      name: MCP_SNAPSHOT_FILE_NAME,
+      body,
+      ...(options?.force ? {} : { transferGeneration: generation }),
+    }, opOptions);
   } catch (error) {
     if (isAdapterError(error) && error.code === "corrupt-data") {
       // Remove duplicate derived snapshot files and write one clean copy.
       const files = (await drive.listAppData(opOptions)).filter((file) =>
         file.name === MCP_SNAPSHOT_FILE_NAME
       );
+      if (files.length < 2) throw error;
       for (const file of files) {
         await drive.deleteAppData(file.name, file.etag, opOptions);
       }
@@ -156,10 +177,10 @@ export async function reconcileMcpInboxOnSync(input: {
     };
   }
 
-  const [dataset, generation] = await Promise.all([
-    readLocalDataset(input.local, opOptions),
-    readLocalGeneration(input.local, opOptions),
-  ]);
+  const { dataset, generation } = await readProjectionSource(
+    input.local,
+    opOptions,
+  );
   const plan = planMcpInboxIngestion(dataset, generation, pendingOps, now());
 
   const hasRecordMutations = plan.recordsToPut.length > 0 ||

@@ -453,6 +453,9 @@ export function createFakeDrivePorts(
       const current = files.get(request.name);
       if (
         controls.scenario.conflict ||
+        (request.createOnly && current !== undefined) ||
+        (request.expectedId !== undefined &&
+          request.expectedId !== current?.id) ||
         (request.expectedEtag !== undefined &&
           request.expectedEtag !== current?.etag)
       ) {

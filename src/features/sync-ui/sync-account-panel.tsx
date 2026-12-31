@@ -1,3 +1,4 @@
+import { ADAPTER_DIAGNOSTIC_OPERATIONS } from "../../adapters/ports/errors.ts";
 import { PwaUpdateNotice } from "../settings-pwa/pwa-runtime.tsx";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
 import {
@@ -346,6 +347,13 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
             >
               {view.message ??
                 "Your changes are still on this device."}
+              {view.diagnosticOperation ===
+                  ADAPTER_DIAGNOSTIC_OPERATIONS.driveTransferFailed && (
+                <>
+                  <br />Retry sync to check the latest Drive copy. If the
+                  problem continues, turn off Smaller uploads below and retry.
+                </>
+              )}
               {view.diagnosticOperation
                 ? (
                   <>
@@ -413,6 +421,7 @@ function ConfiguredPanel(props: SyncAccountPanelProps) {
           >
             Manage devices ({props.knownDeviceCount})
           </Button>
+          {props.smallerUploads}
           <Disclosure title="Connection and account">
             <Stack gap={2}>
               {props.connectionMode && (

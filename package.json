@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "npm run verify && wrangler deploy --dry-run --outdir dist-worker",
+    "build": "npm run verify && npm run worker:package",
+    "worker:package": "wrangler deploy --dry-run --outdir dist-worker",
+    "test:sync-worker": "npm run worker:package && node --experimental-transform-types scripts/check-sync-transfer.ts",
     "deploy": "wrangler deploy",
     "preview": "wrangler preview",
     "worker:dev": "wrangler dev",

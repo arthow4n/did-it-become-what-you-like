@@ -1,3 +1,9 @@
+import { createSyncDrive } from "../../test-support/sync-drive.ts";
+import { ledgerFixture } from "../../test-support/sync-ledger.ts";
+import { createFakeLocalPort } from "../../test-support/fakes/ports.ts";
+import { compactCausalSnapshot, createDatasetChange } from "../sync/causal.ts";
+import { createDriveHistoryLayout } from "../sync/drive-layout.ts";
+import { HISTORY_NAME } from "./transfer/protocol.ts";
 import { test } from "vitest";
 import {
   adapterError,
@@ -1013,4 +1019,86 @@ test("drive-adapter: fresh versions reuse bodies and invalidation downloads upda
   await adapter.authorize();
   await adapter.readAppData("cached.json");
   assertEquals(mediaCount(), before + 2);
+});
+
+test("Direct sync verifies a peer's ranges or falls back to a complete revision without any relay", async () => {
+  const { snapshot, body } = ledgerFixture(100, 8);
+  const dataset = structuredClone(snapshot.dataset);
+  dataset.expenses[1].amount = "-12.31";
+  const edited = createDatasetChange({
+    actorId: "peer",
+    sequence: 1,
+    id: "peer-edit",
+    parents: snapshot.heads,
+    dataset,
+  });
+  const updated = JSON.stringify({
+    schemaVersion: 2,
+    type: "causal-sync-envelope",
+    snapshot: compactCausalSnapshot({
+      ...snapshot,
+      heads: [edited.id],
+      changes: [...snapshot.changes, edited],
+      dataset,
+    }),
+  });
+  for (
+    const mode of [
+      "partial",
+      "unsupported",
+      "missing-checksum",
+      "race",
+      "truncated",
+    ]
+  ) {
+    const mock = createSyncDrive(body, "direct@example.test");
+    let attempted = false;
+    const fetcher: typeof fetch = async (input, init) => {
+      const response = await mock.direct(input, init);
+      if (mode === "missing-checksum" && String(input).includes("spaces=")) {
+        const list = await response.json<
+          { files: { sha256Checksum?: string }[] }
+        >();
+        for (const f of list.files) delete f.sha256Checksum;
+        return Response.json(list);
+      }
+      if (!attempted && new Headers(init?.headers).has("Range")) {
+        attempted = true;
+        if (mode === "unsupported") return new Response(updated);
+        if (mode === "race") {
+          mock.files[0].version++;
+          mock.files[0].body = updated.replace("-12.31", "-15.15");
+          return new Response("short", { status: 206 });
+        }
+        if (mode === "truncated") return new Response("short", { status: 206 });
+      }
+      return response;
+    };
+    const drive = createDriveAdapter({
+      clientId: "synthetic-client",
+      identity: new SyntheticIdentity(),
+      fetch: fetcher,
+      clock: testClock().adapterClock,
+      isOnline: () => true,
+      historyLayout: createDriveHistoryLayout(createFakeLocalPort()),
+    });
+    await drive.authorize();
+    assertEquals(drive.smallerUploads?.(), undefined);
+    const read = () => drive.readAppData(HISTORY_NAME, { origin: "sync" });
+    assertEquals((await read())?.body, body);
+    mock.files[0].version++;
+    mock.files[0].body = updated;
+    mock.transfers.length = 0;
+    if (mode === "race") {
+      await rejectsWithCode(read(), "partial-transport");
+      assertEquals((await read())?.body, mock.files[0].body);
+    } else assertEquals((await read())?.body, updated);
+    assertEquals(attempted, mode !== "missing-checksum");
+    assertEquals(
+      mock.transfers.some((t) => t.path === "get-history"),
+      mode !== "partial",
+    );
+    assertEquals(mock.workerTransfers, []);
+    assert(!mock.transfers.some((t) => t.up !== 0));
+  }
 });

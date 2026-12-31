@@ -10,6 +10,12 @@ export type DriveAuthSession = {
   readonly scopes: readonly DriveScope[];
 };
 
+export type TransferPreference = {
+  readonly server: string;
+  readonly accountId: string;
+  enabled(): Promise<boolean>;
+  setEnabled(enabled: boolean): Promise<void>;
+};
 export interface DriveAuthorizationPort {
   status(): DriveAuthState;
   authorize(options?: OperationOptions): Promise<DriveAuthSession>;
@@ -29,6 +35,10 @@ export type DriveWriteRequest = {
   readonly name: string;
   readonly body: string;
   readonly expectedEtag?: string;
+  readonly expectedId?: string;
+  readonly createOnly?: boolean;
+  /** Only ordinary same-generation history or derived projection updates. */
+  readonly transferGeneration?: number;
 };
 
 export interface DriveTransportPort {

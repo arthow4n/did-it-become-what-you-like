@@ -1,3 +1,4 @@
+import type { TransferServer } from "./transfer/index.ts";
 import type { OperationOptions } from "../ports/common.ts";
 
 export const DRIVE_APP_DATA_SCOPE =
@@ -11,6 +12,7 @@ export type DriveTokenSuccess = {
   readonly expires_in?: unknown;
   readonly scope?: unknown;
   readonly token_type?: unknown;
+  readonly driveTransferV1?: string;
 };
 
 export type DriveTokenFailure = {
@@ -49,6 +51,7 @@ export interface DriveTokenClient {
 
 /** The only browser OAuth surface needed by the Drive adapter. */
 export interface DriveIdentityProvider {
+  readonly transferServer?: TransferServer;
   initTokenClient(config: DriveTokenClientConfig): DriveTokenClient;
   revoke(
     accessToken: string,

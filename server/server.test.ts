@@ -150,6 +150,11 @@ test("Google callback uses PKCE and browser state; the Drive session can be rede
   );
   const Cookie = firstCookie(established);
   const sessionHash = await hashSessionToken(Cookie.split("=")[1]);
+  const disabled = await request("/api/drive-transfer", {
+    method: "POST",
+    headers: { Origin: origin, Cookie },
+  }, google);
+  expect(disabled.status).toBe(404);
   const row = await store.getSession(sessionHash, Date.now());
   expect(row?.ciphertext).not.toContain("fixture-refresh");
   expect(await decryptToken(row!, env.ENCRYPTION_SECRET)).toBe(

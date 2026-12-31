@@ -1,3 +1,19 @@
+import type { DriveHistoryLayout } from "../sync/drive-layout.ts";
+import type { LocalPort } from "../ports/local.ts";
+import type { TransferPreference } from "../ports/drive.ts";
+import {
+  equivalentProjection,
+  HISTORY_NAME,
+  mediaHash,
+  planTransfer,
+  PROJECTION_NAME,
+  type RangeReader,
+  readPartial,
+  RETIREMENT_NAME,
+  sendTransfer,
+  transferPreference,
+  verifiedHistory,
+} from "./transfer/index.ts";
 import {
   assertValidRetryPolicy,
   type OperationOptions,
@@ -35,8 +51,7 @@ import {
   DRIVE_USER_FIELDS,
 } from "./browser.ts";
 
-export const DRIVE_RETIREMENT_MARKER_NAME =
-  "__did-it-become-what-you-like.retirement.json";
+export const DRIVE_RETIREMENT_MARKER_NAME = RETIREMENT_NAME;
 export const DRIVE_RETIREMENT_SCHEMA_VERSION = 1 as const;
 export const DRIVE_PAGE_SIZE = 1000;
 export const DRIVE_MAX_PAGES = 1000;
@@ -61,6 +76,8 @@ export type DriveAdapterOptions = {
   readonly clock?: ClockPort;
   readonly isOnline?: () => boolean;
   readonly expectedAccountId?: string;
+  readonly transferSettings?: LocalPort;
+  readonly historyLayout?: DriveHistoryLayout;
   readonly retirementMarker?:
     | DriveRetirementMarker
     | (() => DriveRetirementMarker);
@@ -72,6 +89,7 @@ export type DriveAdapter =
   & Omit<DriveAuthorizationPort, "authorize">
   & DriveTransportPort
   & {
+    readonly smallerUploads?: () => TransferPreference | undefined;
     readonly authorize: (
       options?: DriveAuthorizationOptions,
     ) => Promise<DriveAuthSession>;
@@ -84,7 +102,13 @@ export type DriveAdapter =
     ) => Promise<DriveFile>;
   };
 
+type TokenResponse = {
+  readonly value: string;
+  readonly expiresIn: number;
+  readonly transferSession?: string;
+};
 type AccessToken = {
+  readonly transferSession?: string;
   readonly value: string;
   readonly expiresAt: number;
 };
@@ -95,6 +119,8 @@ type DriveMetadata = {
   readonly mimeType?: unknown;
   readonly modifiedTime?: unknown;
   readonly version?: unknown;
+  readonly sha256Checksum?: unknown;
+  readonly size?: unknown;
 };
 
 type AppDataMetadata = {
@@ -106,6 +132,8 @@ type AppDataMetadata = {
    * API does not expose it through CORS.
    */
   readonly etag: string;
+  readonly sha256Checksum?: string;
+  readonly size?: number;
   readonly modifiedTime: string;
   readonly mimeType: "application/json";
 };
@@ -127,7 +155,7 @@ const SAFE_GENERATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const SAFE_ACCOUNT_ID = /^[^\s\0]{1,320}$/u;
 const SAFE_TOKEN_TYPE = "Bearer";
 const DRIVE_METADATA_FIELDS =
-  "nextPageToken,files(id,name,mimeType,modifiedTime,version)";
+  "nextPageToken,incompleteSearch,files(id,name,mimeType,modifiedTime,version)";
 const DRIVE_MUTATION_FIELDS = "id,name,mimeType,modifiedTime,version";
 const DIAGNOSTIC_OPERATIONS = new Set<string>(
   Object.values(ADAPTER_DIAGNOSTIC_OPERATIONS),
@@ -318,6 +346,13 @@ function appDataMetadata(
     id: metadata.id,
     name: metadata.name,
     etag: metadata.version,
+    ...(typeof metadata.size === "string" && /^[0-9]{1,14}$/.test(metadata.size)
+      ? { size: Number(metadata.size) }
+      : {}),
+    ...(typeof metadata.sha256Checksum === "string" &&
+        /^[a-f0-9]{64}$/.test(metadata.sha256Checksum)
+      ? { sha256Checksum: metadata.sha256Checksum }
+      : {}),
     modifiedTime: metadata.modifiedTime,
     mimeType: "application/json",
   };
@@ -340,7 +375,7 @@ function metadataToFile(
 function asTokenResponse(
   response: unknown,
   operation: string,
-): { readonly value: string; readonly expiresIn: number } {
+): TokenResponse {
   const value = record(response);
   if (
     value === undefined || typeof value.access_token !== "string" ||
@@ -358,6 +393,9 @@ function asTokenResponse(
   return {
     value: value.access_token,
     expiresIn: value.expires_in,
+    ...(typeof value.driveTransferV1 === "string"
+      ? { transferSession: value.driveTransferV1 }
+      : {}),
   };
 }
 
@@ -437,6 +475,7 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
   let accountId: string | undefined;
   let accessToken: AccessToken | undefined;
   let authorizationInFlight = false;
+  let preference: TransferPreference | undefined;
   const cachedFiles = new Map<string, DriveFile>();
 
   let cachedRetirementMarker: {
@@ -446,6 +485,7 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
 
   const clearToken = (): void => {
     cachedFiles.clear();
+    preference = undefined;
     accessToken = undefined;
     authState = "signed-out";
     cachedRetirementMarker = undefined;
@@ -467,6 +507,23 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
     return accessToken!;
   };
 
+  const smallerUploads = () => {
+    const server = options.identity.transferServer;
+    if (
+      !server || !accountId || !accessToken?.transferSession ||
+      !options.transferSettings || authState !== "authorized"
+    ) return undefined;
+    return preference ??= transferPreference(
+      options.transferSettings,
+      accountId,
+      server.server,
+    );
+  };
+  function checkSession(token: AccessToken, operation: string) {
+    if (requireToken(operation) !== token) {
+      throw adapterError("aborted", operation);
+    }
+  }
   const mapped = (error: unknown, operation: string): AdapterError => {
     const result = safeOperationError(error, operation, isOnline);
     if (result.code === "unauthorized") clearToken();
@@ -624,7 +681,11 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
                   }' and trashed = false`,
                 }),
                 pageSize: String(pageSize),
-                fields: DRIVE_METADATA_FIELDS,
+                fields: (options.historyLayout && name === HISTORY_NAME &&
+                    optionsForOperation?.origin === "sync") ||
+                    name === PROJECTION_NAME
+                  ? "nextPageToken,incompleteSearch,files(id,name,mimeType,modifiedTime,version,sha256Checksum,size)"
+                  : DRIVE_METADATA_FIELDS,
                 ...(pageToken === undefined ? {} : { pageToken }),
               },
             },
@@ -635,6 +696,9 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
       const response = jsonKeys(pageResult.value);
       if (response === undefined || !Array.isArray(response.files)) {
         throw adapterError("corrupt-data", "drive.list");
+      }
+      if (response.incompleteSearch) {
+        throw adapterError("partial-transport", "drive.list");
       }
       for (const item of response.files) {
         const metadata = appDataMetadata(item, "drive.list");
@@ -684,16 +748,57 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
       ).then((response) => ({ body: response.body, etag: metadata.etag })));
   }
 
+  function rangeReader(
+    metadata: AppDataMetadata,
+    token: AccessToken,
+    op?: OperationOptions,
+  ): RangeReader {
+    return async (start, end) => {
+      checkSession(token, "drive.read");
+      throwIfAborted(op?.signal);
+      const response = await responseFor(
+        token,
+        {
+          path: "files/" + encodeURIComponent(metadata.id),
+          parameters: { alt: "media" },
+          headers: { Range: "bytes=" + start + "-" + (end - 1) },
+        },
+        "drive.read",
+        op,
+      );
+      return readPartial(response, end - start);
+    };
+  }
+  async function cacheFile(
+    file: DriveFile,
+    token: AccessToken,
+    operation: string,
+    op?: OperationOptions,
+    remember = true,
+  ) {
+    checkSession(token, operation);
+    if (
+      remember && options.historyLayout && file.name === HISTORY_NAME &&
+      accountId && op?.origin === "sync"
+    ) {
+      // A best-effort layout hint can never turn a completed operation into
+      // a storage error or hide a missing Drive file.
+      await options.historyLayout.remember(accountId, file, op).catch(() =>
+        undefined
+      );
+      checkSession(token, operation);
+    }
+    cachedFiles.set(file.name, file);
+    return { ...file };
+  }
   async function readAppDataInternal(
     name: string,
-    optionsForOperation: OperationOptions | undefined,
+    op: OperationOptions | undefined,
   ): Promise<DriveFile | undefined> {
     validFileName(name, "drive.read");
-    const metadata = await metadataForName(
-      name,
-      "drive.read",
-      optionsForOperation,
-    );
+    const token = requireToken("drive.read");
+    const metadata = await metadataForName(name, "drive.read", op);
+    checkSession(token, "drive.read");
     if (metadata === undefined) {
       cachedFiles.delete(name);
       return undefined;
@@ -702,74 +807,214 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
     if (cached?.id === metadata.id && cached.etag === metadata.etag) {
       return { ...cached };
     }
-    const response = await bodyFor(metadata, optionsForOperation);
-    const file = metadataToFile(metadata, response.body, response.etag);
-    cachedFiles.set(name, file);
-    return { ...file };
+    if (
+      name === HISTORY_NAME && options.historyLayout && accountId &&
+      metadata.sha256Checksum && op?.origin === "sync"
+    ) {
+      const base = cached?.id === metadata.id
+        ? cached
+        : await options.historyLayout.base(accountId, metadata.id, op).catch(
+          () => undefined,
+        );
+      const body = base &&
+        await verifiedHistory(base, metadata, rangeReader(metadata, token, op))
+          .catch(() => undefined);
+      checkSession(token, "drive.read");
+      throwIfAborted(op.signal);
+      if (body !== undefined) {
+        return cacheFile(
+          metadataToFile(metadata, body),
+          token,
+          "drive.read",
+          op,
+          base?.etag !== metadata.etag,
+        );
+      }
+    }
+    const response = await bodyFor(metadata, op);
+    // A changed file or a torn fallback GET cannot enter the cache under
+    // the revision observed before the speculative range requests.
+    if (
+      name === HISTORY_NAME && metadata.sha256Checksum &&
+      op?.origin === "sync" && globalThis.crypto?.subtle &&
+      await mediaHash(new TextEncoder().encode(response.body)) !==
+        metadata.sha256Checksum
+    ) throw adapterError("partial-transport", "drive.read");
+    return cacheFile(
+      metadataToFile(metadata, response.body, response.etag),
+      token,
+      "drive.read",
+      op,
+    );
+  }
+
+  async function probeProjection(
+    request: DriveWriteRequest,
+    metadata: AppDataMetadata,
+    token: AccessToken,
+    op?: OperationOptions,
+  ) {
+    let probed = false;
+    const range = rangeReader(metadata, token, op);
+    const equivalent = await equivalentProjection(
+      request.body,
+      metadata,
+      (start, end) => {
+        probed = true;
+        return range(start, end);
+      },
+    ).catch(() => undefined);
+    checkSession(token, "drive.write");
+    throwIfAborted(op?.signal);
+    if (equivalent !== undefined) {
+      return cacheFile(
+        metadataToFile(metadata, equivalent),
+        token,
+        "drive.write",
+        op,
+      );
+    }
+    // Avoid widening the stale-write window on a failed range read.
+    if (probed) {
+      const latest = await metadataForName(request.name, "drive.write", op);
+      if (latest?.id !== metadata.id || latest.etag !== metadata.etag) {
+        throw adapterError("conflict", "drive.write");
+      }
+    }
   }
 
   function writeRaw(
     request: DriveWriteRequest,
-    optionsForOperation: OperationOptions | undefined,
+    op: OperationOptions | undefined,
   ): Promise<DriveFile> {
     validFileName(request.name, "drive.write");
     if (typeof request.body !== "string") {
       throw adapterError("invalid-request", "drive.write");
     }
+    const token = requireToken("drive.write");
     let attempted = false;
-    // Drive v3 exposes a monotonic `version` in JSON, but GitHub Pages cannot
-    // read the response ETag header. The metadata read immediately before the
-    // mutation therefore provides the browser-compatible stale-write check;
-    // never send the version value as If-Match because it is not an ETag.
-    return withRetry(
-      "drive.write",
-      optionsForOperation,
-      async () => {
-        const metadata = await metadataForName(
-          request.name,
-          "drive.write",
-          optionsForOperation,
-        );
-        if (request.expectedEtag !== undefined) {
-          if (metadata === undefined) {
-            throw adapterError("not-found", "drive.write");
-          }
-          if (metadata.etag !== request.expectedEtag) {
-            if (attempted) {
-              const currentBody = await bodyFor(metadata, optionsForOperation);
-              if (currentBody.body === request.body) {
-                return metadataToFile(
-                  metadata,
-                  currentBody.body,
-                  currentBody.etag,
-                );
-              }
-            }
-            throw adapterError("conflict", "drive.write");
+    let attemptedRevision: AppDataMetadata | undefined;
+    let plan: Awaited<ReturnType<typeof planTransfer>>;
+    return withRetry("drive.write", op, async () => {
+      checkSession(token, "drive.write");
+      if (attempted && request.name !== DRIVE_RETIREMENT_MARKER_NAME) {
+        cachedRetirementMarker = undefined;
+        if (await readRetirementMarker(op)) {
+          throw adapterError("retired", "drive.write");
+        }
+        checkSession(token, "drive.write");
+      }
+      const server = options.identity.transferServer;
+      const choice = request.transferGeneration ? smallerUploads() : undefined;
+      const session = server && token.transferSession && choice &&
+          await choice.enabled().catch(() => false)
+        ? token.transferSession
+        : undefined;
+      checkSession(token, "drive.write");
+      // The coordinator already read this revision. Skip a redundant phone
+      // request only for a first guarded attempt which rechecks Drive twice.
+      let prior: AppDataMetadata | undefined;
+      const cached = cachedFiles.get(request.name);
+      if (
+        !attempted && session && request.name === HISTORY_NAME && cached &&
+        request.expectedId === cached.id && request.expectedEtag === cached.etag
+      ) {
+        plan = await planTransfer(request, cached, cachedFiles, session);
+        if (plan) {
+          prior = {
+            id: cached.id,
+            etag: cached.etag,
+            name: cached.name,
+            modifiedTime: cached.updatedAt,
+            mimeType: "application/json",
+          };
+        }
+      }
+      const metadata = prior ??
+        await metadataForName(request.name, "drive.write", op);
+      checkSession(token, "drive.write");
+      // A retry can only acknowledge exactly the attempted media on the
+      // same file, never apply stale instructions to a replacement.
+      const expectedId = request.expectedId ?? attemptedRevision?.id;
+      const expectedEtag = request.expectedEtag ?? attemptedRevision?.etag;
+      if (expectedId !== undefined && metadata?.id !== expectedId) {
+        throw adapterError("conflict", "drive.write");
+      }
+      if (expectedEtag !== undefined && !metadata) {
+        throw adapterError("not-found", "drive.write");
+      }
+      const creating = attempted && attemptedRevision === undefined;
+      if (creating && !metadata) {
+        throw adapterError("partial-transport", "drive.create");
+      }
+      if (
+        metadata &&
+        (creating || request.createOnly ||
+          (expectedEtag !== undefined && metadata.etag !== expectedEtag))
+      ) {
+        if (attempted) {
+          const current = await bodyFor(metadata, op);
+          checkSession(token, "drive.write");
+          if (current.body === request.body) {
+            return cacheFile(
+              metadataToFile(metadata, current.body),
+              token,
+              "drive.write",
+              op,
+            );
           }
         }
-        const operation = metadata === undefined
-          ? "drive.create"
-          : "drive.update";
-        const token = requireToken(operation);
-        const isCreate = metadata === undefined;
-        const multipart = isCreate
-          ? multipartBody(
-            {
-              mimeType: "application/json",
-              name: request.name,
-              parents: ["appDataFolder"],
-            },
-            request.body,
-          )
-          : undefined;
-        attempted = true;
-        const response = await responseJson(
+        throw adapterError("conflict", "drive.write");
+      }
+      if (
+        !attempted && metadata && request.transferGeneration &&
+        request.name === PROJECTION_NAME && metadata.sha256Checksum &&
+        (cached?.id !== metadata.id || cached.etag !== metadata.etag)
+      ) {
+        const current = await probeProjection(request, metadata, token, op);
+        if (current) return current;
+      }
+      const operation = metadata === undefined
+        ? "drive.create"
+        : "drive.update";
+      const isCreate = metadata === undefined;
+      const multipart = isCreate
+        ? multipartBody({
+          mimeType: "application/json",
+          name: request.name,
+          parents: ["appDataFolder"],
+        }, request.body)
+        : undefined;
+      if (
+        !attempted && session && metadata && request.name === PROJECTION_NAME
+      ) plan = await planTransfer(request, metadata, cachedFiles, session);
+      // Consent can be revoked while hashing or waiting on Drive. Do not
+      // reinterpret a retry as a plain upload or submit it to a new session.
+      if (
+        plan &&
+        (!session || !choice || !await choice.enabled().catch(() => false))
+      ) throw adapterError("aborted", operation);
+      throwIfAborted(op?.signal);
+      checkSession(token, operation);
+      attempted = true;
+      attemptedRevision = metadata;
+      // Browser PATCH uses Drive v3 version checks. Never pass a numeric
+      // version as If-Match, which requires an actual HTTP entity tag.
+      const response = plan && server
+        ? {
+          value: await sendTransfer(server, plan, op?.signal).catch((error) => {
+            throw mapped(
+              error,
+              ADAPTER_DIAGNOSTIC_OPERATIONS.driveTransferFailed,
+            );
+          }),
+        }
+        : await responseJson(
           token,
           {
             path: isCreate
               ? "files"
-              : `files/${encodeURIComponent(metadata.id)}`,
+              : "files/" + encodeURIComponent(metadata.id),
             root: DRIVE_UPLOAD_ROOT,
             parameters: {
               uploadType: isCreate ? "multipart" : "media",
@@ -784,17 +1029,46 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
             },
           },
           ADAPTER_DIAGNOSTIC_OPERATIONS.driveUploadFailed,
-          optionsForOperation,
+          op,
         );
-        const next = appDataMetadata(
+      let next: AppDataMetadata;
+      try {
+        next = appDataMetadata(
           response.value,
           ADAPTER_DIAGNOSTIC_OPERATIONS.driveUploadFailed,
         );
-        const file = metadataToFile(next, request.body);
-        cachedFiles.set(request.name, file);
-        return { ...file };
-      },
-    );
+      } catch (error) {
+        // A bad receipt is never evidence of a corrupt Drive file.
+        if (plan) {
+          throw adapterError(
+            "invalid-output",
+            ADAPTER_DIAGNOSTIC_OPERATIONS.driveTransferFailed,
+          );
+        }
+        throw error;
+      }
+      checkSession(token, operation);
+      if (
+        plan &&
+        (!metadata || !/^[0-9]{1,24}$/.test(next.etag) ||
+          !/^[0-9]{1,24}$/.test(metadata.etag) ||
+          BigInt(next.etag) <= BigInt(metadata.etag))
+      ) {
+        throw adapterError(
+          "invalid-output",
+          ADAPTER_DIAGNOSTIC_OPERATIONS.driveTransferFailed,
+        );
+      }
+      if (next.name !== request.name || (metadata && next.id !== metadata.id)) {
+        throw adapterError("invalid-output", operation);
+      }
+      return cacheFile(
+        metadataToFile(next, request.body),
+        token,
+        operation,
+        op,
+      );
+    });
   }
 
   async function deleteRaw(
@@ -917,7 +1191,7 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
 
   function requestToken(
     optionsForOperation: DriveAuthorizationOptions | undefined,
-  ): Promise<{ readonly value: string; readonly expiresIn: number }> {
+  ): Promise<TokenResponse> {
     throwIfAborted(optionsForOperation?.signal);
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -942,9 +1216,7 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
             void options.identity.revoke(parsed.value).catch(() => undefined);
             return;
           }
-          finish(() =>
-            resolve({ value: parsed.value, expiresIn: parsed.expiresIn })
-          );
+          finish(() => resolve(parsed));
         } catch (error) {
           finish(() => reject(error));
         }
@@ -1003,6 +1275,7 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
   }
 
   const api: DriveAdapter = {
+    smallerUploads,
     status: () => authState,
 
     authorize: async (optionsForOperation) => {
@@ -1021,12 +1294,13 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
       authorizationInFlight = true;
       authState = "authorizing";
       let acquired:
-        | { readonly value: string; readonly expiresIn: number }
+        | TokenResponse
         | undefined;
       try {
         acquired = await requestToken(optionsForOperation);
         const tokenForIdentity: AccessToken = {
           value: acquired.value,
+          transferSession: acquired.transferSession,
           expiresAt: Date.parse(clock.now()) + acquired.expiresIn * 1000,
         };
         const response = await withRetry(
@@ -1123,7 +1397,9 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
       if (request.name === DRIVE_RETIREMENT_MARKER_NAME) {
         throw adapterError("forbidden", "drive.write");
       }
+      const token = requireToken("drive.write");
       const marker = await readRetirementMarker(optionsForOperation);
+      checkSession(token, "drive.write");
       if (marker !== undefined) throw adapterError("retired", "drive.write");
       return writeRaw(request, optionsForOperation);
     },

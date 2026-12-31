@@ -538,6 +538,33 @@ and multi-device synchronization according to the agreed sync design.
 - Drive authorization must request the least-privilege hidden application-data
   scope and must not request general access to the owner's Drive files.
 
+#### Incremental transfers
+
+- The PWA remains the only merge peer. Drive keeps a complete readable causal
+  history and a separate ordinary MCP projection. Preserve earlier records,
+  changes, decimal strings, parents, conflicts, tombstones and generations.
+  Existing clients must be able to exchange these same files while offline
+  edits are outstanding. No ledger conversion or history pruning is required.
+- Ordinary synchronization may reuse local history or fetch parts of a newer
+  revision. Require fresh account and file metadata and match the SHA-256 of
+  the complete bytes before accepting a reconstruction. Use ordinary reads
+  for recovery and when reuse cannot be verified. A publication may be
+  skipped after verifying a peer's entire equivalent projection, allowing
+  only the export timestamp to differ. Forced publication remains available.
+- **Smaller uploads** is optional and off by default. It requires both an
+  enabled compatible Via server deployment and the user's consent for this
+  account, server and browser. Disclose the server address and that the
+  server processes full history and the assistant copy. Direct mode remains
+  browser-only. Keep the preference and reconstruction hints out of exports,
+  synchronized records and assistant results.
+- The Worker may rebuild exact bytes in memory for an existing file in the
+  authorized account. Accept only the PWA session, its matching transfer
+  identifier and the permitted frontend origin. Reject stale, ambiguous or
+  retired destinations. Require verified input and output and a conditional
+  update. Never turn an uncertain transfer into an unconditional write. A
+  projection failure must be recoverable on a later sync without duplicating
+  an acknowledged inbox operation or rolling back committed history.
+
 ### Import and Synchronization
 
 - Import is an explicit workflow with validating, previewing, preparing,

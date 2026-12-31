@@ -114,6 +114,56 @@ before publishing the migration to `master`, so the old URL remains available
 for rollback. Decommission the old deployment separately after a successful
 cutover.
 
+## Optional smaller uploads
+
+Leave `DRIVE_TRANSFER_V1` **unset** in production. The PWA can reuse verified
+Drive downloads without a Worker upgrade. Smaller uploads add a separate,
+experimental transport on the existing Via server Worker. Neither deployment
+of this code nor the presence of the new table opts anyone in. The default
+Wrangler configuration does not advertise this capability.
+
+Before considering an operator rollout, verify conditional **media** updates
+under contention on an independently authorized, disposable test account.
+A stale strong ETag must actually prevent a Drive v2 media PUT and leave
+the intervening revision intact. The [Drive file metadata](https://developers.google.com/workspace/drive/api/reference/rest/v2/files)
+includes the tag. The [update reference](https://developers.google.com/workspace/drive/api/reference/rest/v2/files/update)
+does not promise this behavior for the upload endpoint. This branch tests
+the precondition against mocks only. Leave the feature disabled if it cannot
+be established. The lease serializes cooperating Workers only. A Direct
+client or older writer retains its existing last-check-to-write race.
+
+Check the target [Worker limits](https://developers.cloudflare.com/workers/platform/limits/)
+for CPU, concurrent memory, subrequests and D1 calls with synthetic full-size
+payloads before enabling. The Worker reads and rewrites complete media for
+a delta. This saves phone traffic at the expense of additional Google calls
+and total traffic. Use a trusted Worker with request body logging disabled.
+Do not log session identifiers, recipes, token responses or media. The
+implementation keeps no extra copy of the ledger. Local workerd tests
+cannot certify live service quotas or latency.
+
+The following steps describe a separately approved rollout after those checks.
+
+1. Apply the additive `server/migrations/0004_drive_transfer.sql` through the
+   existing D1 migration process. It contains only an account hash, random
+   lease holder and expiration. No file or ledger migration is involved.
+2. With the new Worker, set its runtime variable `DRIVE_TRANSFER_V1` to
+   `enabled`. Only a supported table plus this exact value advertises the
+   transfer identifier on an authorized `/api/google-drive-token` response.
+   A missing table or older Worker still permits ordinary sync.
+3. Refresh the browser session. In **Settings → Google Drive sync → Smaller
+   uploads**, check the displayed server and enable it for this account and
+   browser. Only the matching web session can POST `/api/drive-transfer`.
+   MCP keys and assistant OAuth tokens do not grant this access.
+4. To roll back, turn off the setting or remove the Worker variable, refresh
+   the app and run **Sync now**. An interrupted update can keep a 60-second
+   lease until expiry. Retry from current Drive state. Keep the table in
+   place and leave both ordinary JSON files alone. Existing clients can
+   read them directly. A previously saved opt-in for the same account and
+   server can apply again if support is restored.
+
+See [measurements and limitations](docs/sync-performance.md) and run
+`npm run test:sync-worker` for the packaged, isolated smoke test.
+
 ## Remote MCP server and D1 migration `0002_mcp.sql`
 
 The Cloudflare Worker also serves a stateless Streamable HTTP MCP endpoint at

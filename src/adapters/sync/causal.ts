@@ -1,3 +1,4 @@
+import { HISTORY_NAME } from "../drive/transfer/protocol.ts";
 import * as Automerge from "@automerge/automerge";
 import {
   adapterError,
@@ -30,7 +31,7 @@ import {
 } from "../../domain/index.ts";
 
 export const CAUSAL_SYNC_SCHEMA_VERSION = 1 as const;
-export const CAUSAL_SYNC_FILE_NAME = "__did-it-become-what-you-like.sync.json";
+export const CAUSAL_SYNC_FILE_NAME = HISTORY_NAME;
 
 const EMPTY_DATASET = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -978,11 +979,30 @@ export function expandCausalSnapshot(value: unknown): CausalSnapshot {
   });
 }
 
-function envelopeBody(snapshot: CausalSnapshot): string {
+function envelopeBody(
+  snapshot: CausalSnapshot,
+  previous: CausalSnapshot,
+): string {
+  // Preserve the Drive tables when a randomly generated ID sorts first.
+  // Wire order has no causal meaning. Local merge and export ordering stay
+  // unchanged. The previous prefix enables verified partial downloads.
+  let ordered = snapshot;
+  if (previous.generation === snapshot.generation && previous.changes.length) {
+    const known = new Set(previous.changes.map((change) => change.id));
+    if (known.size === previous.changes.length) {
+      ordered = {
+        ...snapshot,
+        changes: [
+          ...previous.changes,
+          ...snapshot.changes.filter((change) => !known.has(change.id)),
+        ],
+      };
+    }
+  }
   return JSON.stringify({
     schemaVersion: 2,
     type: "causal-sync-envelope",
-    snapshot: compactCausalSnapshot(snapshot),
+    snapshot: compactCausalSnapshot(ordered),
   });
 }
 
@@ -992,11 +1012,11 @@ function envelopeBody(snapshot: CausalSnapshot): string {
 export function readDriveRecoveryDataset(
   body: string,
 ): { dataset: PortableDataset; generation: number } {
-  const snapshot = parseEnvelope(body, true);
+  const { snapshot } = parseEnvelope(body, true);
   return { dataset: snapshot.dataset, generation: snapshot.generation };
 }
 
-function parseEnvelope(body: string, datasetOnly = false): CausalSnapshot {
+function parseEnvelope(body: string, datasetOnly = false) {
   try {
     const parsed = JSON.parse(body) as unknown;
     const object = asJsonRecord(parsed);
@@ -1007,9 +1027,12 @@ function parseEnvelope(body: string, datasetOnly = false): CausalSnapshot {
     const value = datasetOnly
       ? { ...asJsonRecord(object.snapshot), changes: [] }
       : object.snapshot;
-    return object.schemaVersion === 2
-      ? expandCausalSnapshot(value)
-      : parseCausalSnapshot(value);
+    return {
+      compact: object.schemaVersion === 2,
+      snapshot: object.schemaVersion === 2
+        ? expandCausalSnapshot(value)
+        : parseCausalSnapshot(value),
+    };
   } catch (error) {
     if (error instanceof Error && error.name === "AdapterError") throw error;
     throw adapterError("corrupt-data", "sync.remote-envelope");
@@ -1022,6 +1045,7 @@ export function createDriveCausalSyncPort(
   const fileName = options.fileName ?? CAUSAL_SYNC_FILE_NAME;
   let knownFile: DriveFile | undefined;
   let knownSnapshot: CausalSnapshot | undefined;
+  let compact = false;
 
   const readRemote = async (
     operationOptions?: OperationOptions,
@@ -1029,12 +1053,15 @@ export function createDriveCausalSyncPort(
     const marker = await options.drive.readRetirementMarker(operationOptions);
     if (marker !== undefined) throw adapterError("retired", "sync.remote-read");
     const file = await options.drive.readAppData(fileName, operationOptions);
-    knownFile = file;
-    const snapshot = file === undefined
-      ? initialSnapshot(options.initialSnapshot)
+    knownFile = undefined;
+    knownSnapshot = undefined;
+    const parsed = file === undefined
+      ? { snapshot: initialSnapshot(options.initialSnapshot), compact: false }
       : parseEnvelope(file.body);
-    knownSnapshot = snapshot;
-    return cloneSnapshot(snapshot);
+    knownFile = file;
+    compact = parsed.compact;
+    knownSnapshot = parsed.snapshot;
+    return cloneSnapshot(parsed.snapshot);
   };
 
   return {
@@ -1071,8 +1098,14 @@ export function createDriveCausalSyncPort(
         }
         const written = await options.drive.writeAppData({
           name: fileName,
-          body: envelopeBody(merged.snapshot),
-          ...(knownFile === undefined ? {} : { expectedEtag: knownFile.etag }),
+          body: envelopeBody(merged.snapshot, remote),
+          ...(knownFile === undefined ? { createOnly: true } : {
+            expectedId: knownFile.id,
+            expectedEtag: knownFile.etag,
+            ...(merged.snapshot.generation === remote.generation && compact
+              ? { transferGeneration: remote.generation }
+              : {}),
+          }),
         }, operationOptions);
         knownFile = written;
         return {

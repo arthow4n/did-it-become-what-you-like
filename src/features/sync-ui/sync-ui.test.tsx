@@ -242,6 +242,24 @@ test("sync screen covers authorization, retryable, generic error, retired, and c
       const alert = view.getByRole("alert");
       assert(alert.textContent?.includes("Drive is unavailable."));
       assert(alert.textContent?.includes("Diagnostic code: drive.metadata"));
+      rerender(createElement(SyncAccountPanel, {
+        view: {
+          ...syncedView,
+          sync: "error",
+          diagnosticOperation: "drive.transport.transfer_failed",
+        },
+        smallerUploads: createElement("span", {}, "Smaller uploads"),
+        knownDeviceCount: 1,
+        onConnect: () => undefined,
+      }));
+      assert(
+        view.getByRole("alert").textContent?.includes(
+          "turn off Smaller uploads",
+        ),
+      );
+      assert(
+        !view.queryByRole("button", { name: "Reset hidden Drive sync file" }),
+      );
 
       rerender(
         createElement(SyncAccountPanel, {

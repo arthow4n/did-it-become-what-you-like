@@ -1,3 +1,5 @@
+import { createDriveHistoryLayout } from "../../adapters/sync/drive-layout.ts";
+import type { LocalPort } from "../../adapters/ports/local.ts";
 import type {
   CausalSyncRecoveryPort,
   DriveAuthState,
@@ -93,6 +95,7 @@ export function createConfiguredDriveAdapter(
   boundary: SyncRuntimeBoundary = configuredRuntimeBoundary(),
   connectionMode: "persisted" | "direct" = "direct",
   syncServerUrl?: string,
+  local?: LocalPort,
 ): DriveAdapter | null {
   if (boundary.drive !== undefined) return boundary.drive;
   const clientId = boundary.clientId ?? browserConfiguredClientId();
@@ -109,6 +112,8 @@ export function createConfiguredDriveAdapter(
         createServerIdentityProvider({ serverUrl });
       return createDriveAdapter({
         clientId: clientId ?? "server-managed",
+        transferSettings: local,
+        historyLayout: local && createDriveHistoryLayout(local),
         identity,
         isOnline: () => globalThis.navigator?.onLine !== false,
       });
@@ -122,6 +127,7 @@ export function createConfiguredDriveAdapter(
     const identity = boundary.identity ?? createGoogleIdentityProvider();
     return createDriveAdapter({
       clientId,
+      historyLayout: local && createDriveHistoryLayout(local),
       identity,
       isOnline: () => globalThis.navigator?.onLine !== false,
     });

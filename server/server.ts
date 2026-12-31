@@ -1,4 +1,10 @@
 import {
+  type Transfer,
+  TRANSFER_PATH,
+} from "../src/adapters/drive/transfer/protocol.ts";
+import { readTransfer } from "./drive-transfer-body.ts";
+import { publishTransfer, transferSession } from "./drive-transfer.ts";
+import {
   decryptToken,
   encryptToken,
   hashSessionToken,
@@ -23,6 +29,7 @@ type ServerEnv = {
   GOOGLE_CLIENT_SECRET?: string;
   ALLOWED_GOOGLE_EMAILS?: string;
   ENCRYPTION_SECRET?: string;
+  DRIVE_TRANSFER_V1?: string;
 };
 
 const GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo";
@@ -34,6 +41,7 @@ const SESSION_SECONDS = 180 * 24 * 60 * 60;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const CORS_PATHS = new Map<string, readonly string[]>([
   ["/api/google-drive-token", ["GET"]],
+  [TRANSFER_PATH, ["POST"]],
   ["/auth/google-drive/session", ["POST"]],
   ["/auth/google-drive/logout", ["POST"]],
   ["/api/mcp/key", ["GET", "POST", "DELETE"]],
@@ -107,6 +115,11 @@ export async function handleRequest(
   try {
     const frontend = new URL(env.FRONTEND_URL);
     const origin = req.headers.get("Origin");
+    // Neither a code deployment nor the D1 table alone turns this on.
+    const advertised = env.DRIVE_TRANSFER_V1 === "enabled";
+    if (path === TRANSFER_PATH && !advertised) {
+      return fail(404, "not_found", "Not found");
+    }
     const allowedMethods = CORS_PATHS.get(path);
     if (origin === frontend.origin) {
       headers.set("Access-Control-Allow-Origin", origin);
@@ -428,6 +441,20 @@ export async function handleRequest(
         headers,
       );
     }
+    let transfer: Transfer | undefined;
+    if (path === TRANSFER_PATH) {
+      if (!await store.supportsDriveTransfers()) {
+        return fail(503, "unavailable", "Drive transfers are not available");
+      }
+      try {
+        transfer = await readTransfer(req);
+      } catch {
+        return fail(400, "invalid_request", "Invalid transfer");
+      }
+      if (transfer.session !== await transferSession(sessionHash)) {
+        return fail(401, "unauthorized", "Drive session changed");
+      }
+    }
     const refreshToken = await decryptToken(saved, encryptionSecret);
     const refreshed = await refreshGoogleAccessToken(
       refreshToken,
@@ -445,8 +472,22 @@ export async function handleRequest(
       }
       return fail(502, "upstream_error", "Google Drive token refresh failed");
     }
+    if (transfer) {
+      return await publishTransfer(
+        transfer,
+        saved.email,
+        sessionHash,
+        refreshed.accessToken,
+        store,
+        fetcher,
+        headers,
+      );
+    }
     return Response.json(
       {
+        ...(advertised && await store.supportsDriveTransfers()
+          ? { driveTransferV1: await transferSession(sessionHash) }
+          : {}),
         accessToken: refreshed.accessToken,
         expiresIn: refreshed.expiresIn,
         email: saved.email,

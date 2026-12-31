@@ -275,8 +275,9 @@ export function SyncPortabilityRuntime({
         runtimeBoundary,
         connectionMode,
         syncServerUrl,
+        repository,
       ),
-    [runtimeBoundary, connectionMode, syncServerUrl],
+    [runtimeBoundary, connectionMode, syncServerUrl, repository],
   );
   const causal = useMemo(
     () =>

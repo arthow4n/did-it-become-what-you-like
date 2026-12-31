@@ -10,6 +10,19 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
   test.setTimeout(60_000);
   const page = await isolatedContext.newPage();
   await page.addInitScript(() => {
+    // Keep evidence across the expense reload and receipt navigation.
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (!this.muted) sessionStorage.setItem("scan-audio", this.tagName);
+      return play.call(this);
+    };
+    globalThis.AudioContext = class extends AudioContext {
+      constructor(options?: AudioContextOptions) {
+        super(options);
+        sessionStorage.setItem("scan-audio", "Web Audio");
+      }
+    };
+
     // Use real video frames and a synthetic detector; this does not require
     // either a physical camera or image decoding to test the app integration.
     class FixtureDetector {
@@ -19,6 +32,9 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
 
       async detect() {
         const fixture = sessionStorage.getItem("scan-fixture");
+        if (fixture === "receipt") {
+          return [{ format: "code_128", rawValue: "RECEIPT-DEMO" }];
+        }
         if (fixture === "first") {
           return [{ format: "upc_a", rawValue: "036000291452" }];
         }
@@ -145,12 +161,13 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
   await item.getByLabel("Description").fill("Receipt item");
   await item.getByLabel("Amount paid").fill("5");
   await item.getByRole("button", { name: "Save line" }).click();
+  await page.evaluate(() => sessionStorage.setItem("scan-fixture", "receipt"));
   await page.getByRole("button", { name: "Barcodes", exact: true })
     .click();
-  await page.getByRole("textbox", { name: "Enter barcode" }).fill(
-    "RECEIPT-DEMO",
-  );
-  await page.getByRole("button", { name: "Add barcode" }).click();
+  await expect(added).toBeInViewport();
+  await expect(added).toHaveCount(0);
+  await expect(scanner.getByRole("listitem")).toHaveCount(1);
+  await page.evaluate(() => sessionStorage.removeItem("scan-fixture"));
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Save receipt with 1 item" }).click();
   const receiptGroup = page.locator("[data-receipt-group-id]");
@@ -176,6 +193,9 @@ test("barcode capture stays with a saved expense and receipt", async ({ isolated
   await savedScanner.getByRole("button", { name: "Add barcode" }).click();
   await savedScanner.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.getByText("2 barcodes", { exact: true })).toBeVisible();
+
+  expect(await page.evaluate(() => sessionStorage.getItem("scan-audio")))
+    .toBeNull();
 
   const editLine = page.getByRole("region", { name: "Purchase lines" })
     .getByRole("button", { name: "Edit Receipt item", exact: true });

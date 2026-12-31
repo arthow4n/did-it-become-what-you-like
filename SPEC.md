@@ -551,19 +551,8 @@ and multi-device synchronization according to the agreed sync design.
   for recovery and when reuse cannot be verified. A publication may be
   skipped after verifying a peer's entire equivalent projection, allowing
   only the export timestamp to differ. Forced publication remains available.
-- **Smaller uploads** is optional and off by default. It requires both an
-  enabled compatible Via server deployment and the user's consent for this
-  account, server and browser. Disclose the server address and that the
-  server processes full history and the assistant copy. Direct mode remains
-  browser-only. Keep the preference and reconstruction hints out of exports,
-  synchronized records and assistant results.
-- The Worker may rebuild exact bytes in memory for an existing file in the
-  authorized account. Accept only the PWA session, its matching transfer
-  identifier and the permitted frontend origin. Reject stale, ambiguous or
-  retired destinations. Require verified input and output and a conditional
-  update. Never turn an uncertain transfer into an unconditional write. A
-  projection failure must be recoverable on a later sync without duplicating
-  an acknowledged inbox operation or rolling back committed history.
+- Keep reconstruction hints local and out of backups. Upload complete files
+  directly to Drive. Retry an interrupted projection independently.
 
 ### Import and Synchronization
 

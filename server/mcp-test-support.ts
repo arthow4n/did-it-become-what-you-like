@@ -16,7 +16,6 @@ import type { SessionStore } from "./store.ts";
 import { createTestDatabase } from "./test-database.ts";
 
 const env = {
-  DRIVE_TRANSFER_V1: "enabled",
   FRONTEND_URL: "https://example.github.io/app/",
   SERVER_ORIGIN: "https://sync.example.workers.dev",
   GOOGLE_CLIENT_ID: "fixture-client",

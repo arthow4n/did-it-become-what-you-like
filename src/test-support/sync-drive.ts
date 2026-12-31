@@ -28,22 +28,9 @@ export function createSyncDrive(
   const endpoint =
     (traffic: Transfer[]): typeof fetch => async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
-      const fields = url.searchParams.get("fields"),
-        v2 = url.pathname.includes("/drive/v2/");
-      const etag = (file: File) =>
-        "\"fixture-" + file.id + "-" + file.version + "\"";
+      const fields = url.searchParams.get("fields");
       const info = (file: File) => ({
-        ...(v2
-          ? {
-            id: file.id,
-            title: file.name,
-            mimeType: "application/json",
-            modifiedDate: metadata(file).modifiedTime,
-            version: String(file.version),
-            appDataContents: true,
-            etag: etag(file),
-          }
-          : metadata(file)),
+        ...metadata(file),
         ...(fields?.includes(",size")
           ? { size: String(Buffer.byteLength(file.body)) }
           : {}),
@@ -79,25 +66,21 @@ export function createSyncDrive(
         );
       }
       if (
-        url.pathname === "/drive/v3/files" || url.pathname === "/drive/v2/files"
+        url.pathname === "/drive/v3/files"
       ) {
         const query = url.searchParams.get("q");
-        if (
-          v2 &&
-          (url.searchParams.get("spaces") !== "appDataFolder" ||
-            !query?.includes("title = ") || !fields?.includes("items("))
-        ) throw Error("Unexpected v2 list");
         const matches = files.filter((f) =>
           f.version && (!query || query.includes(f.name))
         );
         return reply(
           "list",
-          JSON.stringify({ [v2 ? "items" : "files"]: matches.map(info) }),
+          JSON.stringify({ files: matches.map(info) }),
         );
       }
       if (
         url.pathname === "/upload/drive/v3/files" && init?.method === "POST"
       ) {
+        if (traffic !== transfers) throw Error("Unexpected server upload");
         const body = String(init.body), parts = body.split("\r\n");
         const file = files.find((f) =>
           !f.version && f.name === JSON.parse(parts[3]).name
@@ -109,26 +92,15 @@ export function createSyncDrive(
       }
       const file = files.find((f) => url.pathname.endsWith("/" + f.id));
       if (!file || !file.version) throw Error("Unknown mock file");
-      if (init?.method === (v2 ? "PUT" : "PATCH")) {
+      if (init?.method === "PATCH") {
         if (
-          url.pathname !==
-            (v2 ? "/upload/drive/v2/files/" : "/upload/drive/v3/files/") +
-              file.id || url.searchParams.get("uploadType") !== "media"
+          url.pathname !== "/upload/drive/v3/files/" + file.id ||
+          url.searchParams.get("uploadType") !== "media" ||
+          traffic !== transfers
         ) throw Error("Unexpected update");
-        if (
-          v2 &&
-          (url.searchParams.get("newRevision") !== "true" ||
-            new Headers(init.headers).get("If-Match") !== etag(file))
-        ) return new Response(null, { status: 412 });
-        file.body = init.body instanceof Uint8Array
-          ? new TextDecoder("utf-8", { fatal: true }).decode(init.body)
-          : String(init.body);
+        file.body = String(init.body);
         file.version++;
-        return reply(
-          (v2 ? "put-" : "patch-") + file.id,
-          JSON.stringify(info(file)),
-          file.body,
-        );
+        return reply("patch-" + file.id, JSON.stringify(info(file)), file.body);
       }
       if (url.searchParams.get("alt") !== "media") {
         throw Error("Unexpected download");

@@ -1,4 +1,3 @@
-import { transferServer } from "./transfer/index.ts";
 import type { OperationOptions } from "../ports/common.ts";
 import {
   DRIVE_APP_DATA_SCOPE,
@@ -27,7 +26,6 @@ export function createServerIdentityProvider(
   const baseUrl = raw;
 
   return {
-    transferServer: transferServer(baseUrl, fetcher),
     initTokenClient: (config: DriveTokenClientConfig): DriveTokenClient => {
       return {
         requestAccessToken: () => {
@@ -54,21 +52,13 @@ export function createServerIdentityProvider(
               }
 
               const data = await res.json<
-                {
-                  accessToken: string;
-                  expiresIn?: number;
-                  driveTransferV1?: string;
-                }
+                { accessToken: string; expiresIn?: number }
               >();
               config.callback({
                 access_token: data.accessToken,
                 expires_in: data.expiresIn ?? 3600,
                 scope: DRIVE_APP_DATA_SCOPE,
                 token_type: "Bearer",
-                ...(typeof data.driveTransferV1 === "string" &&
-                    /^[a-f0-9]{64}$/.test(data.driveTransferV1)
-                  ? { driveTransferV1: data.driveTransferV1 }
-                  : {}),
               });
             } catch (err) {
               console.error(

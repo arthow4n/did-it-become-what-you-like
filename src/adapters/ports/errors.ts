@@ -29,7 +29,6 @@ export const ADAPTER_DIAGNOSTIC_OPERATIONS = {
   importMigrationFailure: "import.migration_failure",
   driveAuthPopupClosed: "drive.auth.popup_closed",
   driveAuthAccessDenied: "drive.auth.access_denied",
-  driveTransferFailed: "drive.transport.transfer_failed",
   driveUploadFailed: "drive.transport.upload_failed",
   driveQuotaExceeded: "drive.transport.quota_exceeded",
   localQuotaExceeded: "local.quota_exceeded",

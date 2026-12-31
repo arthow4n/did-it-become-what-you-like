@@ -94,7 +94,7 @@ export async function publishMcpSnapshotIfChanged(
     await drive.writeAppData({
       name: MCP_SNAPSHOT_FILE_NAME,
       body,
-      ...(options?.force ? {} : { transferGeneration: generation }),
+      ...(options?.force ? {} : { reuseProjection: true }),
     }, opOptions);
   } catch (error) {
     if (isAdapterError(error) && error.code === "corrupt-data") {

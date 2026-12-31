@@ -31,7 +31,6 @@ for (
     await page.clock.setFixedTime(date);
     const services = await installServices(page, body);
     const { transfers, files, workerTransfers } = services;
-    const smaller = process.env.SYNC_BENCH_DELTA === "1";
     const workers: number[] = [];
     page.on("worker", (worker) => {
       const started = performance.now();
@@ -55,7 +54,6 @@ for (
         stage,
         link: services.link,
         upstream: services.upstream,
-        smaller,
         workerUp: workerTransfers.reduce((sum, t) => sum + t.up, 0),
         workerDown: workerTransfers.reduce((sum, t) => sum + t.down, 0),
         workerRequests: workerTransfers.map((t) => t.path),
@@ -73,11 +71,9 @@ for (
       page.waitForResponse(
         (response) =>
           response.status() === 200 &&
-          ((response.url().includes("/upload/drive/v3/files") &&
-            (response.request().method() === "POST" ||
-              response.url().includes("/projection?"))) ||
-            (response.url().endsWith("/api/drive-transfer") &&
-              !!response.request().postDataJSON().projection)),
+          response.url().includes("/upload/drive/v3/files") &&
+          (response.request().method() === "POST" ||
+            response.url().includes("/projection?")),
         { timeout: 180_000 },
       );
     try {
@@ -115,34 +111,14 @@ for (
         ]);
         await finishSync(label);
       };
-      if (smaller) {
-        await page.getByText("Smaller uploads", { exact: true }).tap({
-          timeout: 5000,
-        });
-        const toggle = page.getByRole("switch", {
-          name: "Use smaller uploads on this device",
-        });
-        await expect(toggle).not.toBeChecked({ timeout: 5000 });
-        await toggle.tap({ timeout: 5000 });
-        await expect(toggle).toBeChecked({ timeout: 5000 });
-        await expect(toggle).toBeEnabled();
-        await page.screenshot({
-          path: test.info().outputPath("smaller-uploads.png"),
-          animations: "disabled",
-        });
-        await page.getByText("Smaller uploads", { exact: true }).tap();
-      } else {
-        await expect(page.getByText("Smaller uploads", { exact: true }))
-          .toHaveCount(0);
-      }
+      await expect(page.getByText("Smaller uploads", { exact: true }))
+        .toHaveCount(0);
       await sync("unchanged");
       expect(transfers.some((t) => t.up > 0)).toBe(false);
       await page.clock.setFixedTime(new Date(date.valueOf() + 61_000));
       await sync("last-seen");
       expect(
-        transfers.some((t) =>
-          t.path === (smaller ? "transfer-history-delta" : "patch-history")
-        ),
+        transfers.some((t) => t.path === "patch-history"),
       ).toBe(true);
       start();
       const entry = await services.queue();
@@ -176,15 +152,10 @@ for (
       await Promise.all([published(), button("Sync now").tap()]);
       await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
       report("edit-sync");
-      if (smaller) {
-        expect(transfers.map((t) => t.path)).toEqual(
-          expect.arrayContaining([
-            "transfer-history-delta",
-            "transfer-projection-delta",
-          ]),
-        );
-        expect(transfers.reduce((sum, t) => sum + t.up, 0)).toBeLessThan(16384);
-      }
+      expect(transfers.map((t) => t.path)).toEqual(
+        expect.arrayContaining(["patch-history", "patch-projection"]),
+      );
+      expect(workerTransfers).toHaveLength(0);
       const purchases = parseMcpSnapshot(files[1].body).expenses;
       expect(
         purchases.filter((e) => e.merchant === "Benchmark café").map((e) =>
@@ -357,14 +328,6 @@ for (
       await Promise.all([published(), button("Sync now").tap()]);
       await expect(page.getByText(/ChatGPT updated/)).toBeVisible();
       report("cold-edit");
-      if (smaller) {
-        expect(transfers.map((t) => t.path)).toEqual(
-          expect.arrayContaining([
-            "transfer-history-delta",
-            "transfer-projection-gzip",
-          ]),
-        );
-      }
       expect(
         parseMcpSnapshot(files[1].body).expenses.find((e) =>
           e.merchant === "Benchmark café"

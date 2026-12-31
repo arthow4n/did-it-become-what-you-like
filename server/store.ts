@@ -97,32 +97,6 @@ export class SessionStore {
       .bind(sessionHash).run();
   }
 
-  async supportsDriveTransfers(): Promise<boolean> {
-    // Older deployments can continue issuing ordinary tokens.
-    return this.db.prepare("SELECT 1 FROM drive_transfer_leases LIMIT 0").run()
-      .then(() => true, () => false);
-  }
-  async isActiveSession(session: string, email: string, now: number) {
-    return await this.db.prepare(
-      "SELECT 1 FROM sessions WHERE session_hash = ? AND email = ? AND expires_at > ?",
-    ).bind(session, email, now).first() !== null;
-  }
-  async takeDriveLease(
-    account: string,
-    holder: string,
-    now: number,
-    expiresAt: number,
-  ): Promise<boolean> {
-    const result = await this.db.prepare(
-      "INSERT INTO drive_transfer_leases (account_hash,holder,expires_at) VALUES (?,?,?) ON CONFLICT(account_hash) DO UPDATE SET holder=excluded.holder, expires_at=excluded.expires_at WHERE drive_transfer_leases.expires_at <= ?",
-    ).bind(account, holder, expiresAt, now).run();
-    return result.meta.changes === 1;
-  }
-  async releaseDriveLease(account: string, holder: string): Promise<void> {
-    await this.db.prepare(
-      "DELETE FROM drive_transfer_leases WHERE account_hash = ? AND holder = ?",
-    ).bind(account, holder).run();
-  }
   async removeExpired(now: number): Promise<void> {
     await this.db.batch([
       this.db.prepare("DELETE FROM oauth_states WHERE expires_at <= ?").bind(
@@ -132,10 +106,5 @@ export class SessionStore {
         .bind(now),
       this.db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     ]);
-    if (await this.supportsDriveTransfers()) {
-      await this.db.prepare(
-        "DELETE FROM drive_transfer_leases WHERE expires_at <= ?",
-      ).bind(now).run();
-    }
   }
 }

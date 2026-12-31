@@ -11,10 +11,6 @@ import { createSyncDrive } from "../../src/test-support/sync-drive.ts";
 const email = "phone@example.test";
 const origin = "http://127.0.0.1:5173";
 const env = {
-  ...(process.env.SYNC_BENCH_DELTA === "1" ||
-      process.env.SYNC_BENCH_PREVIOUS_DIST
-    ? { DRIVE_TRANSFER_V1: "enabled" }
-    : {}),
   FRONTEND_URL: origin + "/did-it-become-what-you-like/",
   SERVER_ORIGIN: origin,
   GOOGLE_CLIENT_ID: "fixture",
@@ -93,14 +89,8 @@ export async function installServices(
         request.postData() ?? undefined,
       );
       const body = await response.text();
-      const transfer = path === "/api/drive-transfer"
-        ? JSON.parse(request.postData()!)
-        : undefined;
       transfers.push({
-        path: transfer
-          ? "transfer-" + (transfer.projection ? "projection" : "history") +
-            "-" + transfer.data.kind
-          : path,
+        path,
         up: Buffer.byteLength(request.postData() ?? ""),
         down: Buffer.byteLength(body),
       });

@@ -82,32 +82,13 @@ test("current and previous production clients, separate local stores, one synthe
     await load(phone);
     await button(phone, "Settings").tap();
     await button(phone, "Open Google Drive and sync").tap();
-    await phone.getByText("Smaller uploads", { exact: true }).tap();
-    const toggle = phone.getByRole("switch", {
-      name: "Use smaller uploads on this device",
-    });
-    await toggle.tap();
-    await expect(toggle).toBeChecked();
-    await expect(toggle).toBeEnabled();
-    await expect(phone.getByText(server, { exact: true })).toBeVisible();
-    expect(
-      await phone.evaluate(() =>
-        globalThis.document.documentElement.scrollWidth <= innerWidth
-      ),
-    ).toBe(true);
-    await phone.screenshot({
-      animations: "disabled",
-      path: test.info().outputPath("smaller-uploads-long-server.png"),
-    });
     await button(phone, /^AI inbox/).tap();
     expect((await newServices.queue()).status).toBe("queued");
     await button(phone, "Check inbox").tap();
     await expect.poll(() => price(merchant)).toEqual(["-35"]);
     await correct("45,50");
     await expect.poll(() => price(merchant)).toEqual(["-45.5"]);
-    expect(transfers.some((t) => t.path === "transfer-history-delta")).toBe(
-      true,
-    );
+    expect(transfers.some((t) => t.path === "patch-history")).toBe(true);
     const original = ledger().changes;
     transfers.length = 0;
     await load(peer);
@@ -130,7 +111,6 @@ test("current and previous production clients, separate local stores, one synthe
     await expect.poll(() => price("Offline peer")).toEqual(["-12.34"]);
     expect(price(merchant)).toEqual(["-52.75"]);
     expect(transfers.some((t) => t.path === "patch-history")).toBe(true);
-    expect(transfers.some((t) => t.path.startsWith("transfer-"))).toBe(false);
     await sync(phone);
     await expect(phone.getByText("Synced", { exact: true })).toBeVisible();
     await button(phone, "Expenses").tap();

@@ -112,7 +112,6 @@ export function createConfiguredDriveAdapter(
         createServerIdentityProvider({ serverUrl });
       return createDriveAdapter({
         clientId: clientId ?? "server-managed",
-        transferSettings: local,
         historyLayout: local && createDriveHistoryLayout(local),
         identity,
         isOnline: () => globalThis.navigator?.onLine !== false,

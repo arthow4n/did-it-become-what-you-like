@@ -1083,7 +1083,6 @@ test("Direct sync verifies a peer's ranges or falls back to a complete revision 
       historyLayout: createDriveHistoryLayout(createFakeLocalPort()),
     });
     await drive.authorize();
-    assertEquals(drive.smallerUploads?.(), undefined);
     const read = () => drive.readAppData(HISTORY_NAME, { origin: "sync" });
     assertEquals((await read())?.body, body);
     mock.files[0].version++;

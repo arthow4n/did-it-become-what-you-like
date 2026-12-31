@@ -1,17 +1,12 @@
 import type { DriveHistoryLayout } from "../sync/drive-layout.ts";
-import type { LocalPort } from "../ports/local.ts";
-import type { TransferPreference } from "../ports/drive.ts";
 import {
   equivalentProjection,
   HISTORY_NAME,
   mediaHash,
-  planTransfer,
   PROJECTION_NAME,
   type RangeReader,
   readPartial,
   RETIREMENT_NAME,
-  sendTransfer,
-  transferPreference,
   verifiedHistory,
 } from "./transfer/index.ts";
 import {
@@ -76,7 +71,6 @@ export type DriveAdapterOptions = {
   readonly clock?: ClockPort;
   readonly isOnline?: () => boolean;
   readonly expectedAccountId?: string;
-  readonly transferSettings?: LocalPort;
   readonly historyLayout?: DriveHistoryLayout;
   readonly retirementMarker?:
     | DriveRetirementMarker
@@ -89,7 +83,6 @@ export type DriveAdapter =
   & Omit<DriveAuthorizationPort, "authorize">
   & DriveTransportPort
   & {
-    readonly smallerUploads?: () => TransferPreference | undefined;
     readonly authorize: (
       options?: DriveAuthorizationOptions,
     ) => Promise<DriveAuthSession>;
@@ -105,10 +98,8 @@ export type DriveAdapter =
 type TokenResponse = {
   readonly value: string;
   readonly expiresIn: number;
-  readonly transferSession?: string;
 };
 type AccessToken = {
-  readonly transferSession?: string;
   readonly value: string;
   readonly expiresAt: number;
 };
@@ -393,9 +384,6 @@ function asTokenResponse(
   return {
     value: value.access_token,
     expiresIn: value.expires_in,
-    ...(typeof value.driveTransferV1 === "string"
-      ? { transferSession: value.driveTransferV1 }
-      : {}),
   };
 }
 
@@ -475,7 +463,6 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
   let accountId: string | undefined;
   let accessToken: AccessToken | undefined;
   let authorizationInFlight = false;
-  let preference: TransferPreference | undefined;
   const cachedFiles = new Map<string, DriveFile>();
 
   let cachedRetirementMarker: {
@@ -485,7 +472,6 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
 
   const clearToken = (): void => {
     cachedFiles.clear();
-    preference = undefined;
     accessToken = undefined;
     authState = "signed-out";
     cachedRetirementMarker = undefined;
@@ -507,18 +493,6 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
     return accessToken!;
   };
 
-  const smallerUploads = () => {
-    const server = options.identity.transferServer;
-    if (
-      !server || !accountId || !accessToken?.transferSession ||
-      !options.transferSettings || authState !== "authorized"
-    ) return undefined;
-    return preference ??= transferPreference(
-      options.transferSettings,
-      accountId,
-      server.server,
-    );
-  };
   function checkSession(token: AccessToken, operation: string) {
     if (requireToken(operation) !== token) {
       throw adapterError("aborted", operation);
@@ -894,7 +868,6 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
     const token = requireToken("drive.write");
     let attempted = false;
     let attemptedRevision: AppDataMetadata | undefined;
-    let plan: Awaited<ReturnType<typeof planTransfer>>;
     return withRetry("drive.write", op, async () => {
       checkSession(token, "drive.write");
       if (attempted && request.name !== DRIVE_RETIREMENT_MARKER_NAME) {
@@ -904,34 +877,8 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
         }
         checkSession(token, "drive.write");
       }
-      const server = options.identity.transferServer;
-      const choice = request.transferGeneration ? smallerUploads() : undefined;
-      const session = server && token.transferSession && choice &&
-          await choice.enabled().catch(() => false)
-        ? token.transferSession
-        : undefined;
-      checkSession(token, "drive.write");
-      // The coordinator already read this revision. Skip a redundant phone
-      // request only for a first guarded attempt which rechecks Drive twice.
-      let prior: AppDataMetadata | undefined;
       const cached = cachedFiles.get(request.name);
-      if (
-        !attempted && session && request.name === HISTORY_NAME && cached &&
-        request.expectedId === cached.id && request.expectedEtag === cached.etag
-      ) {
-        plan = await planTransfer(request, cached, cachedFiles, session);
-        if (plan) {
-          prior = {
-            id: cached.id,
-            etag: cached.etag,
-            name: cached.name,
-            modifiedTime: cached.updatedAt,
-            mimeType: "application/json",
-          };
-        }
-      }
-      const metadata = prior ??
-        await metadataForName(request.name, "drive.write", op);
+      const metadata = await metadataForName(request.name, "drive.write", op);
       checkSession(token, "drive.write");
       // A retry can only acknowledge exactly the attempted media on the
       // same file, never apply stale instructions to a replacement.
@@ -967,7 +914,7 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
         throw adapterError("conflict", "drive.write");
       }
       if (
-        !attempted && metadata && request.transferGeneration &&
+        !attempted && metadata && request.reuseProjection &&
         request.name === PROJECTION_NAME && metadata.sha256Checksum &&
         (cached?.id !== metadata.id || cached.etag !== metadata.etag)
       ) {
@@ -985,80 +932,37 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
           parents: ["appDataFolder"],
         }, request.body)
         : undefined;
-      if (
-        !attempted && session && metadata && request.name === PROJECTION_NAME
-      ) plan = await planTransfer(request, metadata, cachedFiles, session);
-      // Consent can be revoked while hashing or waiting on Drive. Do not
-      // reinterpret a retry as a plain upload or submit it to a new session.
-      if (
-        plan &&
-        (!session || !choice || !await choice.enabled().catch(() => false))
-      ) throw adapterError("aborted", operation);
       throwIfAborted(op?.signal);
       checkSession(token, operation);
       attempted = true;
       attemptedRevision = metadata;
       // Browser PATCH uses Drive v3 version checks. Never pass a numeric
       // version as If-Match, which requires an actual HTTP entity tag.
-      const response = plan && server
-        ? {
-          value: await sendTransfer(server, plan, op?.signal).catch((error) => {
-            throw mapped(
-              error,
-              ADAPTER_DIAGNOSTIC_OPERATIONS.driveTransferFailed,
-            );
-          }),
-        }
-        : await responseJson(
-          token,
-          {
-            path: isCreate
-              ? "files"
-              : "files/" + encodeURIComponent(metadata.id),
-            root: DRIVE_UPLOAD_ROOT,
-            parameters: {
-              uploadType: isCreate ? "multipart" : "media",
-              fields: DRIVE_MUTATION_FIELDS,
-            },
-            method: isCreate ? "POST" : "PATCH",
-            body: isCreate ? multipart!.body : request.body,
-            headers: {
-              "Content-Type": isCreate
-                ? multipart!.contentType
-                : "application/json",
-            },
+      const response = await responseJson(
+        token,
+        {
+          path: isCreate ? "files" : "files/" + encodeURIComponent(metadata.id),
+          root: DRIVE_UPLOAD_ROOT,
+          parameters: {
+            uploadType: isCreate ? "multipart" : "media",
+            fields: DRIVE_MUTATION_FIELDS,
           },
-          ADAPTER_DIAGNOSTIC_OPERATIONS.driveUploadFailed,
-          op,
-        );
-      let next: AppDataMetadata;
-      try {
-        next = appDataMetadata(
-          response.value,
-          ADAPTER_DIAGNOSTIC_OPERATIONS.driveUploadFailed,
-        );
-      } catch (error) {
-        // A bad receipt is never evidence of a corrupt Drive file.
-        if (plan) {
-          throw adapterError(
-            "invalid-output",
-            ADAPTER_DIAGNOSTIC_OPERATIONS.driveTransferFailed,
-          );
-        }
-        throw error;
-      }
+          method: isCreate ? "POST" : "PATCH",
+          body: isCreate ? multipart!.body : request.body,
+          headers: {
+            "Content-Type": isCreate
+              ? multipart!.contentType
+              : "application/json",
+          },
+        },
+        ADAPTER_DIAGNOSTIC_OPERATIONS.driveUploadFailed,
+        op,
+      );
+      const next = appDataMetadata(
+        response.value,
+        ADAPTER_DIAGNOSTIC_OPERATIONS.driveUploadFailed,
+      );
       checkSession(token, operation);
-      if (
-        plan &&
-        (!metadata || !/^[0-9]{1,24}$/.test(next.etag) ||
-          !/^[0-9]{1,24}$/.test(metadata.etag) ||
-          BigInt(next.etag) <= BigInt(metadata.etag))
-      ) {
-        throw adapterError(
-          "invalid-output",
-          ADAPTER_DIAGNOSTIC_OPERATIONS.driveTransferFailed,
-        );
-      }
       if (next.name !== request.name || (metadata && next.id !== metadata.id)) {
         throw adapterError("invalid-output", operation);
       }
@@ -1275,7 +1179,6 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
   }
 
   const api: DriveAdapter = {
-    smallerUploads,
     status: () => authState,
 
     authorize: async (optionsForOperation) => {
@@ -1300,7 +1203,6 @@ export function createDriveAdapter(options: DriveAdapterOptions): DriveAdapter {
         acquired = await requestToken(optionsForOperation);
         const tokenForIdentity: AccessToken = {
           value: acquired.value,
-          transferSession: acquired.transferSession,
           expiresAt: Date.parse(clock.now()) + acquired.expiresIn * 1000,
         };
         const response = await withRetry(

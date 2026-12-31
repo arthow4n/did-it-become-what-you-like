@@ -1012,11 +1012,11 @@ function envelopeBody(
 export function readDriveRecoveryDataset(
   body: string,
 ): { dataset: PortableDataset; generation: number } {
-  const { snapshot } = parseEnvelope(body, true);
+  const snapshot = parseEnvelope(body, true);
   return { dataset: snapshot.dataset, generation: snapshot.generation };
 }
 
-function parseEnvelope(body: string, datasetOnly = false) {
+function parseEnvelope(body: string, datasetOnly = false): CausalSnapshot {
   try {
     const parsed = JSON.parse(body) as unknown;
     const object = asJsonRecord(parsed);
@@ -1027,12 +1027,9 @@ function parseEnvelope(body: string, datasetOnly = false) {
     const value = datasetOnly
       ? { ...asJsonRecord(object.snapshot), changes: [] }
       : object.snapshot;
-    return {
-      compact: object.schemaVersion === 2,
-      snapshot: object.schemaVersion === 2
-        ? expandCausalSnapshot(value)
-        : parseCausalSnapshot(value),
-    };
+    return object.schemaVersion === 2
+      ? expandCausalSnapshot(value)
+      : parseCausalSnapshot(value);
   } catch (error) {
     if (error instanceof Error && error.name === "AdapterError") throw error;
     throw adapterError("corrupt-data", "sync.remote-envelope");
@@ -1045,7 +1042,6 @@ export function createDriveCausalSyncPort(
   const fileName = options.fileName ?? CAUSAL_SYNC_FILE_NAME;
   let knownFile: DriveFile | undefined;
   let knownSnapshot: CausalSnapshot | undefined;
-  let compact = false;
 
   const readRemote = async (
     operationOptions?: OperationOptions,
@@ -1055,13 +1051,12 @@ export function createDriveCausalSyncPort(
     const file = await options.drive.readAppData(fileName, operationOptions);
     knownFile = undefined;
     knownSnapshot = undefined;
-    const parsed = file === undefined
-      ? { snapshot: initialSnapshot(options.initialSnapshot), compact: false }
+    const snapshot = file === undefined
+      ? initialSnapshot(options.initialSnapshot)
       : parseEnvelope(file.body);
     knownFile = file;
-    compact = parsed.compact;
-    knownSnapshot = parsed.snapshot;
-    return cloneSnapshot(parsed.snapshot);
+    knownSnapshot = snapshot;
+    return cloneSnapshot(snapshot);
   };
 
   return {
@@ -1102,9 +1097,6 @@ export function createDriveCausalSyncPort(
           ...(knownFile === undefined ? { createOnly: true } : {
             expectedId: knownFile.id,
             expectedEtag: knownFile.etag,
-            ...(merged.snapshot.generation === remote.generation && compact
-              ? { transferGeneration: remote.generation }
-              : {}),
           }),
         }, operationOptions);
         knownFile = written;

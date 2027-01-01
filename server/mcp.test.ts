@@ -976,11 +976,31 @@ test("multi-user isolation, read-after-write overlay, receipt normalization, ide
     },
     fetcher,
   )).json<{ result: { protocolVersion: string; instructions: string } }>();
-  expect(initRes.result.instructions).toContain("get_entry_context");
+  const { instructions } = initRes.result;
+  for (
+    const rule of [
+      "get_entry_context once",
+      "default to the full, stable restaurant or store display name",
+      "merchant 'Orbit Crust Pizzeria'",
+      "Pizza Nova with plum sauce, Zingray energy drink",
+      "If Orbit is ambiguous or the user requests the exact name 'Orbit', keep 'Orbit'",
+      "Never send private purchase details to external searches",
+      "Keep a total-only restaurant purchase as one expense",
+      "original purchase labels in order",
+      "Check possibleDuplicates for the whole receipt",
+      "Reuse the same idempotency key on retry",
+    ]
+  ) {
+    expect(instructions).toContain(rule);
+  }
   expect(initRes.result.protocolVersion).toBe("2025-11-25");
 
   const listTools = await (await rpcCall(aliceKey, "tools/list", {}, fetcher))
-    .json<{ result: { tools: { name: string }[] } }>();
+    .json<{ result: { tools: { name: string; description: string }[] } }>();
+  const expense = listTools.result.tools.find((t) => t.name === "add_expense");
+  expect(expense?.description).toContain(
+    "Default to the full verified merchant name and describe each dish or product by type and name",
+  );
   expect(listTools.result.tools.map((t) => t.name)).toEqual([
     "list_projects",
     "list_categories",

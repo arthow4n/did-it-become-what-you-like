@@ -289,7 +289,7 @@ export const MCP_TOOLS = [
   {
     name: "add_expense",
     description:
-      "Use get_entry_context for IDs and missing details. Queue a standalone expense into the inbox (synced automatically when the owner opens the app). Use negative decimal strings for purchases/outflows (e.g. '-45.5') and positive decimal strings for refunds/inflows (e.g. '25'). Optionally attach barcode observations preserving leading zeros.",
+      "Use get_entry_context for IDs and missing details. Default to the full verified merchant name and describe each dish or product by type and name. Keep explicit or uncertain wording. Use one expense for a restaurant total without item prices. Queue a standalone expense into the inbox (synced automatically when the owner opens the app). Use negative decimal strings for purchases/outflows (e.g. '-45.5') and positive decimal strings for refunds/inflows (e.g. '25'). Optionally attach barcode observations preserving leading zeros.",
     inputSchema: {
       type: "object",
       properties: {
